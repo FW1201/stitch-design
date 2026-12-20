@@ -19,3 +19,4 @@
 *.dll
 __pycache__/
 !/assets/NotoSansTC-Regular.otf
+*.stitchfont

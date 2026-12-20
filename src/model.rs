@@ -169,7 +169,6 @@ pub fn lettering(text: &str, s: &Style, font: &[u8]) -> Result<Layer> {
         !text.is_empty() && text.chars().count() <= 100,
         "請輸入 1 至 100 字"
     );
-    let face = ttf_parser::Face::parse(font, 0).map_err(|_| anyhow::anyhow!("字型格式不符"))?;
     ensure!(
         (3.0..=100.).contains(&s.height)
             && (3.0..=500.).contains(&s.width)
@@ -179,6 +178,10 @@ pub fn lettering(text: &str, s: &Style, font: &[u8]) -> Result<Layer> {
             && (0.2..=2.).contains(&s.spacing),
         "排版設定錯誤"
     );
+    if font.starts_with(b"STF1\n") || font.starts_with(b"BX001") {
+        return crate::glyph::layout(text, s, font);
+    }
+    let face = ttf_parser::Face::parse(font, 0).map_err(|_| anyhow::anyhow!("字型格式不符"))?;
     let scale = s.height / face.units_per_em() as f32;
     let mut body = String::new();
     let mut notes = vec![];

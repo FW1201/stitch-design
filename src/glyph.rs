@@ -1,0 +1,150 @@
+//! Local stitch alphabets. Only deliberately mapped runs are saved.
+use crate::{
+    dst::*,
+    model::{Layer, Style},
+};
+use anyhow::{Context, Result, ensure};
+use serde::{Deserialize, Serialize};
+use std::collections::BTreeMap;
+use zigzag_core::formats::bx::BxFont;
+
+#[derive(Serialize, Deserialize)]
+struct Alphabet {
+    letters: BTreeMap<char, Vec<Point>>,
+}
+
+pub fn library(layers: &[Layer]) -> Result<Vec<u8>> {
+    let mut letters = BTreeMap::new();
+    for l in layers {
+        ensure!(l.name.chars().count() == 1, "請把每個物件命名為一個字");
+        let key = l.name.chars().next().unwrap();
+        ensure!(
+            !key.is_whitespace() && letters.insert(key, l.points.clone()).is_none(),
+            "字元重複或空白"
+        );
+        ensure!(l.points.iter().any(|p| p.op == Kind::Sew), "沒有落針");
+    }
+    ensure!(!letters.is_empty(), "請先加入要對應的字形");
+    let mut data = b"STF1\n".to_vec();
+    data.extend(serde_json::to_vec(&Alphabet { letters })?);
+    Ok(data)
+}
+pub fn validate(data: &[u8]) -> bool {
+    if let Some(bytes) = data.strip_prefix(b"STF1\n") {
+        return serde_json::from_slice::<Alphabet>(bytes).is_ok();
+    }
+    if data.starts_with(b"BX001") {
+        return BxFont::parse(data, "BX").is_ok();
+    }
+    ttf_parser::Face::parse(data, 0).is_ok()
+}
+pub fn layout(text: &str, s: &Style, font: &[u8]) -> Result<Layer> {
+    let mut map = BTreeMap::new();
+    if let Some(data) = font.strip_prefix(b"STF1\n") {
+        map = serde_json::from_slice::<Alphabet>(data)?.letters;
+    } else {
+        let bx = BxFont::parse(font, "BX")?;
+        for ch in text.chars().filter(|c| !c.is_whitespace()) {
+            let g = bx
+                .glyphs
+                .get(&ch)
+                .with_context(|| format!("BX 缺字「{ch}」"))?;
+            let mut pts = vec![];
+            for run in &g.runs {
+                if let Some(&(x, y)) = run.first() {
+                    if let Some(&Point { x, y, .. }) = pts.last() {
+                        pts.push(Point::new(x, y, Kind::Trim))
+                    }
+                    pts.push(Point::new(x, y, Kind::Jump));
+                    pts.extend(run.iter().map(|&(x, y)| Point::new(x, y, Kind::Sew)));
+                }
+            }
+            map.insert(ch, pts);
+        }
+    }
+    ensure!(!text.contains('\n'), "針跡字庫請分行加入");
+    let mut items = vec![];
+    let mut length = 0.;
+    let h = s.height * 10.;
+    for ch in text.chars() {
+        if ch.is_whitespace() {
+            length += h / 2.;
+            items.push((vec![], h / 2.));
+            continue;
+        }
+        let glyph = map.get(&ch).with_context(|| format!("字庫缺字「{ch}」"))?;
+        ensure!(
+            glyph
+                .iter()
+                .all(|p| p.x.unsigned_abs() <= 99999 && p.y.unsigned_abs() <= 99999),
+            "字形座標超出限制"
+        );
+        let ink: Vec<_> = glyph.iter().filter(|p| p.op == Kind::Sew).collect();
+        let min_x = ink.iter().map(|p| p.x).min().context("字形無落針")?;
+        let max_x = ink.iter().map(|p| p.x).max().unwrap();
+        let min_y = ink.iter().map(|p| p.y).min().unwrap();
+        let max_y = ink.iter().map(|p| p.y).max().unwrap();
+        let scale = h / if max_y == min_y {
+            (max_x - min_x).max(1)
+        } else {
+            max_y - min_y
+        } as f32;
+        let width = (max_x - min_x) as f32 * scale;
+        let advance = if s.vertical { h } else { width.max(h * 0.2) };
+        let at = |x, y| {
+            (
+                ((x - min_x) as f32 * scale - width / 2.),
+                ((y - min_y) as f32 * scale - h / 2.),
+            )
+        };
+        let mut pts = vec![];
+        let (x, y) = at(0, 0);
+        if !font.starts_with(b"BX001") {
+            pts.push((x, y, Kind::Jump))
+        }
+        for p in glyph {
+            let (x, y) = at(p.x, p.y);
+            pts.push((x, y, p.op));
+        }
+        length += advance;
+        items.push((pts, advance));
+    }
+    let gaps = (items.len() - 1) as f32;
+    let limit = s.width * 10.;
+    let gap = if s.fit_gap && gaps > 0. {
+        (s.gap * 10.).min(((limit - length) / gaps).max(0.))
+    } else {
+        s.gap * 10.
+    };
+    let total = length + gap * gaps;
+    let ratio = (limit / total).min(1.);
+    ensure!(
+        ratio >= 1. || (s.fit_width && ratio * 100. >= s.minimum),
+        "字庫排版過長"
+    );
+    let mut pos = -total / 2.;
+    let mut points = vec![];
+    for (pts, advance) in items {
+        if let Some(&Point { x, y, .. }) = points.last()
+            && !pts.is_empty()
+        {
+            points.push(Point::new(x, y, Kind::Trim))
+        }
+        for (x, y, op) in pts {
+            let offset = pos + advance / 2.;
+            let (a, b) = if s.vertical {
+                (x, (y - offset) * ratio)
+            } else {
+                ((x + offset) * ratio, y)
+            };
+            ensure!(a.abs() <= 99999. && b.abs() <= 99999., "字形超出可用範圍");
+            points.push(Point::new(a.round() as i32, b.round() as i32, op));
+        }
+        pos += advance + gap;
+    }
+    let mut l = Layer::new(text, points);
+    l.x = s.x;
+    l.y = s.y;
+    l.note = "針跡字庫依字高縮放，請檢查針距與基線".into();
+    Ok(l)
+}

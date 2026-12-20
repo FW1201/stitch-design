@@ -106,6 +106,11 @@ impl Project {
             }
         }
         let mut pending = vec![];
+        let mut free = if let Some(d) = sink.as_ref() {
+            d.remaining()?
+        } else {
+            usize::MAX
+        };
         let mut errors = 0;
         let mut total = 0;
         for i in 0..self.rows.len() {
@@ -116,7 +121,15 @@ impl Project {
             let result = if dup.contains(&r.code) {
                 Err(anyhow::anyhow!("代碼重複"))
             } else {
-                self.compose(r, font)
+                self.compose(r, font).and_then(|(b, n)| {
+                    if let Some(d) = sink.as_ref()
+                        && d.check(&r.code, &b)?
+                    {
+                        ensure!(free > 0, "資料夾超出試驗版 255 項上限，請分批");
+                        free -= 1;
+                    }
+                    Ok((b, n))
+                })
             };
             match result {
                 Ok((data, note)) => {
@@ -151,4 +164,27 @@ impl Project {
         }
         Ok((count, errors))
     }
+}
+
+pub fn report(rows: &[Row], path: &Path) -> Result<()> {
+    let mut w = csv::Writer::from_writer(vec![0xef, 0xbb, 0xbf]);
+    w.write_record(["列", "代碼", "姓名", "編號", "狀態", "預檢"])?;
+    let safe = |s: &str| {
+        if s.trim_start().starts_with(['=', '+', '-', '@']) || s.starts_with(['\t', '\n', '\r']) {
+            format!("'{s}")
+        } else {
+            s.to_string()
+        }
+    };
+    for (i, r) in rows.iter().enumerate() {
+        w.write_record([
+            (i + 2).to_string(),
+            safe(&r.code),
+            safe(&r.name),
+            safe(&r.id),
+            if r.done { "已送出" } else { "未送出" }.into(),
+            safe(&r.issue),
+        ])?;
+    }
+    crate::transfer::save_new(path, &w.into_inner()?)
 }

@@ -109,6 +109,9 @@ struct Studio {
     redo: Vec<Project>,
     trial: Vec<Point>,
     frames: u32,
+    export_library: bool,
+    preview_row: Option<usize>,
+    row_view: Option<(usize, Vec<Point>)>,
 }
 impl Studio {
     fn new() -> Self {
@@ -143,6 +146,9 @@ impl Studio {
             redo: vec![],
             trial,
             frames: 0,
+            export_library: false,
+            preview_row: None,
+            row_view: None,
         }
     }
     fn checkpoint(&mut self) {
@@ -202,6 +208,9 @@ impl Studio {
                     if ui.button("新建").clicked() {
                         self.checkpoint();
                         self.p = Project::default();
+                        self.font = None;
+                        self.font_name = "Noto Sans TC".into();
+                        self.text.clear();
                         self.confirmed = false;
                         self.tab = 0;
                         self.chosen = 0;
@@ -278,11 +287,11 @@ impl Studio {
         ui.horizontal(|ui| {
             if ui.button("外加字型").clicked()
                 && let Some(path) = FileDialog::new()
-                    .add_filter("字型", &["ttf", "otf", "ttc"])
+                    .add_filter("字型", &["ttf", "otf", "ttc", "bx", "stitchfont"])
                     .pick_file()
             {
                 if let Ok(data) = std::fs::read(&path)
-                    && ttf_parser::Face::parse(&data, 0).is_ok()
+                    && stitch_design::glyph::validate(&data)
                 {
                     self.font = Some(data);
                     self.font_name = path.file_name().unwrap().to_string_lossy().into_owned();
@@ -373,6 +382,14 @@ impl Studio {
             if primary(ui, "逐件預檢") {
                 self.run_batch(false)
             }
+            if ui.button("另存本機檢查表").clicked()
+                && let Some(p) = FileDialog::new().set_file_name("Report.csv").save_file()
+            {
+                self.notify(
+                    batch::report(&self.p.rows, &p.with_extension("csv")),
+                    "名單報表已儲存，請妥善保管",
+                );
+            }
         } else {
             title(ui, "02    圖案與繡檔");
             ui.collapsing("點陣圖描圖設定", |ui| {
@@ -407,6 +424,21 @@ impl Studio {
                 ui.colored_label(MUTED, "尚未加入物件");
             }
             self.layer(ui);
+            if std::mem::take(&mut self.export_library) {
+                match stitch_design::glyph::library(&self.p.layers) {
+                    Ok(data) => {
+                        if let Some(path) =
+                            FileDialog::new().set_file_name("My.stitchfont").save_file()
+                        {
+                            self.notify(
+                                save_new(&path.with_extension("stitchfont"), &data),
+                                "已建立針跡字庫，請由外加字型載入",
+                            )
+                        }
+                    }
+                    Err(e) => self.status = e.to_string(),
+                }
+            }
         }
     }
     fn layer(&mut self, ui: &mut Ui) {
@@ -424,6 +456,14 @@ impl Studio {
         if !l.note.is_empty() {
             ui.colored_label(ORANGE, &l.note);
         }
+        ui.collapsing("自建針跡字庫", |ui| {
+            ui.label("每個物件分別命名為一字，匯出全體字形。");
+            ui.text_edit_singleline(&mut l.name);
+            if ui.button("匯出字庫").clicked() {
+                self.status = "準備匯出".into();
+                self.export_library = true;
+            }
+        });
         let mut action = 0;
         ui.horizontal(|ui| {
             if i > 0 && ui.button("提前").clicked() {
@@ -469,6 +509,9 @@ impl Studio {
                 });
             });
         }
+        if ui.button("在此針後換色").clicked() && !l.points.is_empty() {
+            action = 6
+        }
         if action > 0 {
             self.checkpoint();
             let v = &mut self.p.layers[i].points;
@@ -480,9 +523,13 @@ impl Studio {
                 2 => {
                     self.p.layers.remove(i);
                 }
-                3 | 5 => {
+                3 | 5 | 6 => {
                     let mut p = v[self.point];
-                    p.op = if action == 3 { Kind::Sew } else { Kind::Trim };
+                    p.op = match action {
+                        3 => Kind::Sew,
+                        6 => Kind::Color,
+                        _ => Kind::Trim,
+                    };
                     v.insert(self.point + 1, p);
                     self.point += 1
                 }
@@ -663,7 +710,8 @@ impl Studio {
                 .striped(true)
                 .spacing([8., 7.])
                 .show(ui, |ui| {
-                    for k in ["選取", "列", "代碼", "姓名", "編號", "檢查結果"] {
+                    for k in ["選取", "列", "代碼", "姓名", "編號", "檢查結果", "預覽"]
+                    {
                         ui.strong(k);
                     }
                     ui.end_row();
@@ -676,7 +724,12 @@ impl Studio {
                         ui.label((i + 2).to_string());
                         for v in [&mut r.code, &mut r.name, &mut r.id] {
                             if ui
-                                .add_enabled(!r.done, TextEdit::singleline(v).desired_width(86.))
+                                .add_enabled(
+                                    !r.done,
+                                    TextEdit::singleline(v)
+                                        .min_size(vec2(98., 26.))
+                                        .desired_width(98.),
+                                )
                                 .changed()
                             {
                                 r.issue.clear()
@@ -697,16 +750,33 @@ impl Studio {
                                 &r.issue,
                             );
                         }
+                        if ui.button("檢視").clicked() {
+                            self.preview_row = Some(i)
+                        }
                         ui.end_row();
                     }
                 });
         });
+        if let Some(i) = self.preview_row.take()
+            && let Some(r) = self.p.rows.get(i)
+        {
+            match self
+                .font()
+                .and_then(|f| self.p.compose(r, f))
+                .and_then(|(b, _)| read(&b))
+            {
+                Ok(d) => self.row_view = Some((i, d.points)),
+                Err(e) => self.status = format!("第 {} 列 · {e}", i + 2),
+            }
+        }
     }
     fn canvas(&mut self, ui: &mut Ui, v: &[Point]) {
-        let demo = self.p.layers.is_empty();
+        let demo = self.p.layers.is_empty() && self.row_view.is_none();
         let v = if demo { &self.trial[..] } else { v };
         ui.horizontal(|ui| {
-            ui.strong(if demo {
+            ui.strong(if self.row_view.is_some() {
+                "名單試排"
+            } else if demo {
                 "範例預覽 · 尚未加入作品"
             } else {
                 "針跡預覽"
@@ -868,8 +938,38 @@ impl eframe::App for Studio {
                     self.table(ui)
                 }
             });
+        if let Some((i, data)) = self.row_view.take() {
+            let mut open = true;
+            eg::Window::new(format!("第 {} 列 · 試排預覽", i + 2))
+                .open(&mut open)
+                .default_size(vec2(720., 480.))
+                .show(ctx, |ui| {
+                    self.row_view = Some((i, vec![]));
+                    self.canvas(ui, &data);
+                });
+            self.row_view = open.then_some((i, data));
+        }
         self.frames += 1;
         if let Some(path) = std::env::var_os("STITCH_UI_CHECK") {
+            if self.frames == 1 && std::env::var_os("STITCH_CHECK_BATCH").is_some() {
+                self.tab = 1;
+                self.p.rows = vec![
+                    Row {
+                        name: "青山".into(),
+                        code: "A0000001".into(),
+                        id: "001".into(),
+                        selected: true,
+                        ..Default::default()
+                    },
+                    Row {
+                        code: "A0000002".into(),
+                        id: "002".into(),
+                        selected: true,
+                        ..Default::default()
+                    },
+                ];
+                self.run_batch(false);
+            }
             if self.frames == 4 {
                 ctx.send_viewport_cmd(ViewportCommand::Screenshot(Default::default()));
             }

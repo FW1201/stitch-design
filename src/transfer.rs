@@ -2,6 +2,13 @@ use crate::dst::*;
 use anyhow::{Result, ensure};
 use std::{fs, io::Write, path::Path};
 pub trait Transport {
+    fn check(&self, code: &str, data: &[u8]) -> Result<bool> {
+        verify(code, data)?;
+        Ok(true)
+    }
+    fn remaining(&self) -> Result<usize> {
+        Ok(usize::MAX)
+    }
     fn deliver(&mut self, code: &str, data: &[u8]) -> Result<bool>;
 }
 pub struct Folder<'a>(pub &'a Path);
@@ -15,13 +22,32 @@ fn verify(code: &str, data: &[u8]) -> Result<()> {
     Ok(())
 }
 impl Transport for Folder<'_> {
-    fn deliver(&mut self, code: &str, data: &[u8]) -> Result<bool> {
+    fn remaining(&self) -> Result<usize> {
+        let mut used = 0;
+        for e in fs::read_dir(self.0)? {
+            let _ = e?;
+            used += 1;
+        }
+        Ok(255usize.saturating_sub(used))
+    }
+    fn check(&self, code: &str, data: &[u8]) -> Result<bool> {
         verify(code, data)?;
         let path = self.0.join(format!("{code}.DST"));
         if path.exists() {
             ensure!(fs::read(path)? == data, "{code} 已有不同內容，請改代碼");
             return Ok(false);
         }
+        Ok(true)
+    }
+    fn deliver(&mut self, code: &str, data: &[u8]) -> Result<bool> {
+        if !self.check(code, data)? {
+            return Ok(false);
+        }
+        ensure!(
+            self.remaining()? > 0,
+            "目的地已有 255 個項目，請分批使用空資料夾"
+        );
+        let path = self.0.join(format!("{code}.DST"));
         save_new(&path, data)?;
         Ok(true)
     }
@@ -29,10 +55,16 @@ impl Transport for Folder<'_> {
 #[derive(Default)]
 pub struct Simulator(pub std::collections::BTreeMap<String, Vec<u8>>);
 impl Transport for Simulator {
-    fn deliver(&mut self, code: &str, data: &[u8]) -> Result<bool> {
+    fn check(&self, code: &str, data: &[u8]) -> Result<bool> {
         verify(code, data)?;
         if let Some(old) = self.0.get(code) {
             ensure!(old == data, "代碼衝突");
+            return Ok(false);
+        }
+        Ok(true)
+    }
+    fn deliver(&mut self, code: &str, data: &[u8]) -> Result<bool> {
+        if !self.check(code, data)? {
             return Ok(false);
         }
         self.0.insert(code.into(), data.to_vec());
