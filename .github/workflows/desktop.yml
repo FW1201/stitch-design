@@ -23,6 +23,12 @@ jobs:
           path: work/HILL0001.DST
           if-no-files-found: error
       - run: cargo build --release --locked --bin stitch-design
+      - run: cargo run --release --locked --example curve -- --proof --release-check
+      - uses: actions/upload-artifact@v4
+        with:
+          name: optimized-${{ matrix.os }}
+          path: work/optimized/HILL0001.DST
+          if-no-files-found: error
       - if: runner.os == 'macOS'
         run: bash scripts/package-mac.sh
       - if: runner.os == 'Windows'
@@ -42,6 +48,11 @@ jobs:
       - uses: actions/download-artifact@v4
         with:
           pattern: curve-*
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: optimized-*
       - run: |
-          sha256sum curve-*/HILL0001.DST
+          sha256sum */HILL0001.DST
+          cmp optimized-macos-latest/HILL0001.DST optimized-windows-latest/HILL0001.DST
+          cmp optimized-macos-latest/HILL0001.DST curve-macos-latest/HILL0001.DST
           cmp curve-macos-latest/HILL0001.DST curve-windows-latest/HILL0001.DST

@@ -289,10 +289,17 @@ pub fn lettering(text: &str, s: &Style, font: &[u8]) -> Result<Layer> {
             let transform = if let Some(c) = &curve {
                 let mid = *advance * ratio * 0.5;
                 let (cx, cy, angle) = c.at(offset_along + x + mid);
+                // Compose the glyph matrix here, avoiding OS-specific SVG rotate math.
+                // Stabilize to far below a single DST step before planning stitches.
+                let (sn, cs) = (libm::sinf(angle), libm::cosf(angle));
+                let base = s.height * 0.38;
+                let (tx, ty) = (cx - mid * cs - base * sn, cy - mid * sn + base * cs);
                 format!(
-                    "translate({cx} {cy}) rotate({angle}) translate({} {}) scale({sx} {sy})",
-                    -mid,
-                    s.height * 0.38
+                    "matrix({:.8} {:.8} {:.8} {:.8} {tx:.5} {ty:.5})",
+                    cs * sx,
+                    sn * sx,
+                    -sn * sy,
+                    cs * sy
                 )
             } else {
                 let (x, y) = if s.vertical {

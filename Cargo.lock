@@ -2487,6 +2487,7 @@ dependencies = [
  "eframe",
  "encoding_rs",
  "image",
+ "libm",
  "rfd",
  "serde",
  "serde_json",

@@ -5,7 +5,11 @@ use stitch_design::{
     model::*,
 };
 fn main() -> anyhow::Result<()> {
-    let dir = Path::new("work");
+    let dir = Path::new(if std::env::args().any(|a| a == "--release-check") {
+        "work/optimized"
+    } else {
+        "work"
+    });
     std::fs::create_dir_all(dir)?;
     let path = dir.join("山海弧字.stitch");
     let mut p = Project::default();

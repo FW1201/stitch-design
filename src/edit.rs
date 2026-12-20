@@ -36,13 +36,13 @@ impl Baseline {
             (0..=128)
                 .map(|i| {
                     let a = angle * (i as f32 / 128. - 0.5);
-                    (r * a.sin(), r * (1. - a.cos()))
+                    (r * libm::sinf(a), r * (1. - libm::cosf(a)))
                 })
                 .collect()
         };
         let length = points
             .windows(2)
-            .map(|v| (v[1].0 - v[0].0).hypot(v[1].1 - v[0].1))
+            .map(|v| libm::hypotf(v[1].0 - v[0].0, v[1].1 - v[0].1))
             .sum::<f32>();
         ensure!(
             length > 0.1
@@ -58,13 +58,9 @@ impl Baseline {
         for v in self.points.windows(2) {
             let (x, y) = v[0];
             let (dx, dy) = (v[1].0 - x, v[1].1 - y);
-            let len = dx.hypot(dy);
+            let len = libm::hypotf(dx, dy);
             if len > 0. && d <= len {
-                return (
-                    x + dx * d / len,
-                    y + dy * d / len,
-                    dy.atan2(dx).to_degrees(),
-                );
+                return (x + dx * d / len, y + dy * d / len, libm::atan2f(dy, dx));
             }
             d -= len;
         }

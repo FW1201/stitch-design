@@ -8,8 +8,10 @@ fn workflow() {
         csv.push_str(&format!("{},00{i}\n", if i < 28 { "山" } else { "" }))
     }
     std::fs::write(&path, csv).unwrap();
-    let mut p = Project::default();
-    p.rows = batch::import(&path).unwrap();
+    let mut p = Project {
+        rows: batch::import(&path).unwrap(),
+        ..Default::default()
+    };
     assert_eq!(p.rows[0].id, "000");
     let mut dest = Simulator::default();
     assert_eq!(p.batch(FONT, true, Some(&mut dest)).unwrap(), (0, 2));

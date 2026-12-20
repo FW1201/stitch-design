@@ -152,9 +152,11 @@ struct Studio {
 impl Studio {
     fn new() -> Self {
         let p = Project::default();
-        let mut s = stitch_design::model::Style::default();
-        s.height = 18.;
-        s.gap = 3.;
+        let s = stitch_design::model::Style {
+            height: 18.,
+            gap: 3.,
+            ..Default::default()
+        };
         let trial = lettering("山海工坊", &s, FONT)
             .and_then(|l| expand(&l.points, 4))
             .unwrap_or_default();
