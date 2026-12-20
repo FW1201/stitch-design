@@ -45,3 +45,7 @@ macOS 可再執行 `bash scripts/package-mac.sh`。Windows 執行檔位於 `targ
 ## 來源與授權
 
 Stitch Design 以 [GPL-3.0-only](LICENSE) 釋出。以獨立 egui 介面呼叫 [ZigZag v0.1.26](https://github.com/simpsoka/zigzag/tree/ef902527ed875e9eb801f1a0b25bf985220ac9ed) 的向量、描圖及針跡規劃核心，保留其 [Apache-2.0 授權](licenses/LICENSE)、[NOTICE](licenses/NOTICE) 及 [第三方聲明](licenses/THIRD-PARTY-NOTICES.md)。內建 [Noto Sans TC](https://github.com/notofonts/noto-cjk/tree/main/Sans/SubsetOTF/TC) 依 [OFL 1.1](licenses/OFL.txt) 散布。未包含 ProFont 程式、私有字庫、實際繡檔或名單。
+
+## 驗收及重現
+
+[試繡版驗證記錄](docs/VERIFICATION.md) 包含已驗項目、尚待實測的功能、可重現的 30 筆練習資料及兩平台打包步驟。
