@@ -11,13 +11,17 @@ use zigzag_core::formats::bx::BxFont;
 #[derive(Serialize, Deserialize)]
 struct Alphabet {
     letters: BTreeMap<char, Vec<Point>>,
+    #[serde(default)]
+    baseline: BTreeMap<char, f32>,
 }
 
 pub fn library(layers: &[Layer]) -> Result<Vec<u8>> {
     let mut letters = BTreeMap::new();
+    let mut baseline = BTreeMap::new();
     for l in layers {
         ensure!(l.name.chars().count() == 1, "請把每個物件命名為一個字");
         let key = l.name.chars().next().unwrap();
+        baseline.insert(key, l.baseline);
         ensure!(
             !key.is_whitespace() && letters.insert(key, l.points.clone()).is_none(),
             "字元重複或空白"
@@ -26,7 +30,7 @@ pub fn library(layers: &[Layer]) -> Result<Vec<u8>> {
     }
     ensure!(!letters.is_empty(), "請先加入要對應的字形");
     let mut data = b"STF1\n".to_vec();
-    data.extend(serde_json::to_vec(&Alphabet { letters })?);
+    data.extend(serde_json::to_vec(&Alphabet { letters, baseline })?);
     Ok(data)
 }
 pub fn validate(data: &[u8]) -> bool {
@@ -39,9 +43,13 @@ pub fn validate(data: &[u8]) -> bool {
     ttf_parser::Face::parse(data, 0).is_ok()
 }
 pub fn layout(text: &str, s: &Style, font: &[u8]) -> Result<Layer> {
+    ensure!(s.arc == 0. && s.path.is_empty(), "沿路徑排版請使用輪廓字型");
     let mut map = BTreeMap::new();
+    let mut base = BTreeMap::new();
     if let Some(data) = font.strip_prefix(b"STF1\n") {
-        map = serde_json::from_slice::<Alphabet>(data)?.letters;
+        let alphabet = serde_json::from_slice::<Alphabet>(data)?;
+        map = alphabet.letters;
+        base = alphabet.baseline;
     } else {
         let bx = BxFont::parse(font, "BX")?;
         for ch in text.chars().filter(|c| !c.is_whitespace()) {
@@ -94,7 +102,7 @@ pub fn layout(text: &str, s: &Style, font: &[u8]) -> Result<Layer> {
         let at = |x, y| {
             (
                 ((x - min_x) as f32 * scale - width / 2.),
-                ((y - min_y) as f32 * scale - h / 2.),
+                ((y - min_y) as f32 * scale - h / 2. + base.get(&ch).copied().unwrap_or(0.) * 10.),
             )
         };
         let mut pts = vec![];

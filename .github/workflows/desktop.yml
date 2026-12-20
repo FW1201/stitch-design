@@ -16,6 +16,12 @@ jobs:
       - run: rustup component add rustfmt
       - run: cargo fmt --check
       - run: cargo test --locked
+      - run: cargo run --locked --example curve -- --proof
+      - uses: actions/upload-artifact@v4
+        with:
+          name: curve-${{ matrix.os }}
+          path: work/HILL0001.DST
+          if-no-files-found: error
       - run: cargo build --release --locked --bin stitch-design
       - if: runner.os == 'macOS'
         run: bash scripts/package-mac.sh
@@ -29,3 +35,13 @@ jobs:
           name: Stitch-Design-${{ matrix.os }}
           path: dist/
 
+  compare:
+    needs: desktop
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: curve-*
+      - run: |
+          sha256sum curve-*/HILL0001.DST
+          cmp curve-macos-latest/HILL0001.DST curve-windows-latest/HILL0001.DST

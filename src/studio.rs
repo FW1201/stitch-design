@@ -1,0 +1,850 @@
+use super::*;
+use stitch_design::edit::{Edit, warnings};
+impl Studio {
+    pub(super) fn workspace(&mut self, ctx: &eg::Context) {
+        let frame = || {
+            Frame::new()
+                .fill(Color32::from_rgb(21, 29, 39))
+                .inner_margin(15)
+        };
+        if self.tab == 0 {
+            SidePanel::left("objects")
+                .exact_width(244.)
+                .resizable(false)
+                .frame(frame())
+                .show(ctx, |ui| {
+                    ScrollArea::vertical()
+                        .id_salt("objects")
+                        .show(ui, |ui| self.files(ui));
+                });
+        }
+        let points = combine(&self.p.layers).and_then(|p| expand(&p, self.p.trim));
+        SidePanel::right("properties")
+            .exact_width(if self.tab == 1 { 310. } else { 280. })
+            .resizable(false)
+            .frame(frame())
+            .show(ctx, |ui| {
+                ScrollArea::vertical()
+                    .id_salt(("inspect", self.tab, self.ctl.review))
+                    .show(ui, |ui| {
+                        if self.ctl.review {
+                            if ui.button("返回編輯").clicked() {
+                                self.ctl.review = false
+                            }
+                            self.output(ui, &points);
+                        } else {
+                            match self.tab {
+                                0 => {
+                                    self.tools(ui);
+                                    ui.separator();
+                                    self.nodes(ui);
+                                    self.threads(ui, &points);
+                                }
+                                1 => self.batch_panel(ui),
+                                _ => {
+                                    self.inspect(ui, points.as_deref().unwrap_or_default());
+                                }
+                            }
+                        }
+                    });
+            });
+        if self.tab == 2 {
+            TopBottomPanel::bottom("sequence")
+                .frame(frame())
+                .show(ctx, |ui| {
+                    self.timeline(ui, points.as_deref().unwrap_or_default());
+                });
+        }
+        CentralPanel::default()
+            .frame(
+                Frame::new()
+                    .fill(if self.tab == 1 {
+                        Color32::from_rgb(240, 246, 249)
+                    } else {
+                        BG
+                    })
+                    .inner_margin(16),
+            )
+            .show(ctx, |ui| {
+                if self.tab == 1 {
+                    self.table(ui)
+                } else {
+                    if let Err(e) = &points {
+                        ui.colored_label(ORANGE, e.to_string());
+                    }
+                    self.canvas(ui, points.as_deref().unwrap_or_default());
+                }
+            });
+        self.preview_dialogs(ctx)
+    }
+    fn preview_dialogs(&mut self, ctx: &eg::Context) {
+        if let Some((path, pages)) = self.ctl.picker.take() {
+            let mut open = true;
+            let mut pick = None;
+            eg::Window::new("選擇名單工作表")
+                .open(&mut open)
+                .show(ctx, |ui| {
+                    for (i, name) in pages.iter().enumerate() {
+                        if ui.button(name).clicked() {
+                            pick = Some(i)
+                        }
+                    }
+                });
+            if let Some(i) = pick {
+                self.import_page(&path, i)
+            } else if open {
+                self.ctl.picker = Some((path, pages))
+            }
+        }
+        if let Some((path, mut layer)) = self.ctl.trace.take() {
+            let mut open = true;
+            let mut add = false;
+            eg::Window::new("描圖確認")
+                .default_size(vec2(640., 560.))
+                .open(&mut open)
+                .show(ctx, |ui| {
+                    ui.horizontal_wrapped(|ui| {
+                        ui.label("分色");
+                        val(ui, &mut self.colors, 2, 10, 1., " 色");
+                        ui.label("寬度");
+                        val(ui, &mut self.width, 5., 400., 1., " mm");
+                        ui.checkbox(&mut self.white, "移除白色");
+                        ui.label("移除細節");
+                        val(ui, &mut self.ctl.speckle, 0., 5., 0.1, " mm");
+                        if ui.button("重新描圖").clicked() {
+                            match Layer::trace_raster(
+                                &layer.name,
+                                layer.raster.clone().unwrap_or_default(),
+                                self.width,
+                                self.colors,
+                                self.white,
+                                self.ctl.speckle,
+                            ) {
+                                Ok(l) => layer = l,
+                                Err(e) => self.status = e.to_string(),
+                            }
+                        }
+                        add = ui.button("加入目前預覽").clicked();
+                    });
+                    let s = stats(&layer.points);
+                    ui.label(format!(
+                        "{} 色段　{} 針　{}",
+                        s.changes + 1,
+                        s.stitches,
+                        layer.note
+                    ));
+                    if let Ok(v) = expand(&layer.points, self.p.trim) {
+                        self.row_view = Some((0, vec![]));
+                        self.canvas(ui, &v);
+                        self.row_view = None;
+                    }
+                });
+            if add {
+                self.add(Ok(layer))
+            } else if open {
+                self.ctl.trace = Some((path, layer))
+            }
+        }
+    }
+    fn nodes(&mut self, ui: &mut Ui) {
+        let Some(l) = self.p.layers.get(self.chosen) else {
+            return;
+        };
+        if l.source.is_none() {
+            return;
+        }
+        if l.raster.is_some() && ui.button("用原圖重新描圖並新增").clicked() {
+            self.ctl.trace = Some((PathBuf::new(), l.clone()));
+        }
+        let mut edit = None;
+        let mut restyle = false;
+        ui.collapsing("向量節點與控制柄", |ui| {
+            ui.small("編號由 1 開始。位移以毫米計，Y 正值向上。");
+            for (text, value) in [
+                ("圖形", &mut self.ctl.shape),
+                ("輪廓", &mut self.ctl.subpath),
+                ("節點", &mut self.ctl.node),
+            ] {
+                ui.horizontal(|ui| {
+                    ui.label(text);
+                    let mut n = *value + 1;
+                    if val(ui, &mut n, 1, 100000, 0.2, "") {
+                        *value = n - 1
+                    }
+                });
+            }
+            let c = &mut self.ctl;
+            ui.horizontal(|ui| {
+                val(ui, &mut c.dx, -500., 500., 0.1, " X");
+                val(ui, &mut c.dy, -500., 500., 0.1, " Y");
+            });
+            ui.horizontal_wrapped(|ui| {
+                if ui.button("移動").clicked() {
+                    edit = Some(Edit::Shift(c.dx, c.dy))
+                }
+                if ui.button("插入中點").clicked() {
+                    edit = Some(Edit::Split)
+                }
+                if ui.button("刪節點").clicked() {
+                    edit = Some(Edit::Delete)
+                }
+                if ui.button("設入柄").clicked() {
+                    edit = Some(Edit::Incoming(c.dx, c.dy))
+                }
+                if ui.button("設出柄").clicked() {
+                    edit = Some(Edit::Outgoing(c.dx, c.dy))
+                }
+            });
+            ui.horizontal(|ui| {
+                ui.color_edit_button_srgb(&mut c.swatch);
+                restyle = ui.button("套用上方針法及此線色").clicked();
+            });
+            if l.modified || l.recipe.is_some() {
+                ui.checkbox(&mut c.overwrite, "轉輪廓重算，取代文字與手改針跡");
+            }
+        });
+        if restyle || edit.is_some() {
+            if (l.modified || l.recipe.is_some()) && !self.ctl.overwrite {
+                self.status = "請確認取代此物件的手改針跡及文字設定".into();
+                return;
+            }
+            let result = if restyle {
+                l.redigitize(self.ctl.shape, &self.p.style, self.ctl.swatch)
+            } else {
+                l.edited(
+                    self.ctl.shape,
+                    self.ctl.subpath,
+                    self.ctl.node,
+                    edit.unwrap(),
+                )
+            };
+            match result {
+                Ok(next) => {
+                    self.checkpoint();
+                    self.p.layers[self.chosen] = next;
+                    self.ctl.overwrite = false;
+                    self.status = "已重算選定物件，其他物件保留".into()
+                }
+                Err(e) => self.status = format!("節點編輯失敗 · {e:#}"),
+            }
+        }
+    }
+    pub(super) fn thread_color(&self, i: usize) -> Color32 {
+        let [r, g, b] = self.p.threads.get(i).map(|e| e.0).unwrap_or(
+            [
+                [103, 220, 205],
+                [255, 165, 103],
+                [155, 184, 255],
+                [227, 157, 253],
+                [239, 240, 214],
+            ][i % 5],
+        );
+        Color32::from_rgb(r, g, b)
+    }
+    pub(super) fn threads(&mut self, ui: &mut Ui, points: &Result<Vec<Point>>) {
+        let Ok(v) = points else { return };
+        if v.is_empty() && self.tab != 1 {
+            return;
+        }
+        let count = stats(v).changes + 1 + usize::from(self.tab == 1 && !v.is_empty());
+        if count > 999 {
+            ui.colored_label(ORANGE, "色段過多");
+            return;
+        }
+        ui.separator();
+        title(ui, "繡線順序");
+        ui.small("預覽色與線號另存，DST 只記錄換色。");
+        for i in 0..count {
+            let c = self.thread_color(i);
+            if self.p.threads.len() <= i {
+                self.p.threads.push(([c.r(), c.g(), c.b()], String::new()))
+            }
+            let (rgb, t) = &mut self.p.threads[i];
+            ui.horizontal(|ui| {
+                ui.label(format!("{:02}", i + 1));
+                ui.color_edit_button_srgb(rgb);
+                ui.add(
+                    TextEdit::singleline(t)
+                        .hint_text("線號或針位")
+                        .desired_width(126.),
+                );
+            });
+        }
+        if ui.button("另存線序表").clicked()
+            && let Some(path) = FileDialog::new().set_file_name("Threads.csv").save_file()
+        {
+            let result = (|| -> Result<()> {
+                let mut w = csv::Writer::from_writer(vec![0xef, 0xbb, 0xbf]);
+                w.write_record(["色段", "預覽色", "線號或針位"])?;
+                for (i, (c, t)) in self.p.threads.iter().take(count).enumerate() {
+                    w.write_record([
+                        (i + 1).to_string(),
+                        format!("#{:02X}{:02X}{:02X}", c[0], c[1], c[2]),
+                        if t.trim_start().starts_with(['=', '-', '+', '@']) {
+                            format!("'{t}")
+                        } else {
+                            t.clone()
+                        },
+                    ])?;
+                }
+                save_new(&path.with_extension("csv"), &w.into_inner()?)
+            })();
+            self.notify(result, "已另存線序表");
+        }
+    }
+    fn timeline(&mut self, ui: &mut Ui, v: &[Point]) {
+        ui.horizontal(|ui| {
+            ui.strong("色段時間軸");
+            ui.small("點色段跳至起點　·　畫布可拖曳落針");
+        });
+        if v.is_empty() {
+            ui.label("請先在主工作台加入物件");
+            return;
+        }
+        let mut start = vec![0];
+        start.extend(
+            v.iter()
+                .enumerate()
+                .filter(|(_, p)| p.op == Kind::Color)
+                .map(|(i, _)| i + 1),
+        );
+        start.push(v.len());
+        let width = (ui.available_width() - start.len() as f32 * 8.).max(80.);
+        ScrollArea::horizontal().id_salt("time").show(ui, |ui| {
+            ui.horizontal(|ui| {
+                for (i, s) in start.windows(2).enumerate() {
+                    let n = s[1] - s[0];
+                    let w = (width * n as f32 / v.len() as f32).max(95.);
+                    let c = self.thread_color(i);
+                    let ink = if c.r() as f32 * 0.3 + c.g() as f32 * 0.6 + c.b() as f32 * 0.1 > 145.
+                    {
+                        BG
+                    } else {
+                        Color32::WHITE
+                    };
+                    if ui
+                        .add_sized(
+                            [w, 32.],
+                            Button::new(
+                                RichText::new(format!("{:02}   ·   {n}", i + 1))
+                                    .color(ink)
+                                    .strong(),
+                            )
+                            .fill(c),
+                        )
+                        .clicked()
+                    {
+                        self.locate(s[0], v.len())
+                    }
+                }
+            });
+        });
+    }
+    fn locate(&mut self, at: usize, total: usize) {
+        self.play = false;
+        self.ctl.hotspot = Some(at);
+        self.progress = ((at + 1) as f32 / total.max(1) as f32).min(1.);
+    }
+    fn inspect(&mut self, ui: &mut Ui, v: &[Point]) {
+        title(ui, "逐針定位");
+        if v.is_empty() {
+            ui.label("請加入圖案或修正無效的針點");
+            self.layer(ui);
+            return;
+        }
+        let cur = (self.progress * v.len() as f32).round() as usize;
+        ui.label(
+            RichText::new(format!("{cur} / {}", v.len()))
+                .size(23.)
+                .color(ORANGE),
+        );
+        ui.horizontal(|ui| {
+            if ui.button("前一針").clicked() {
+                self.locate(cur.saturating_sub(2), v.len())
+            }
+            if ui.button("後一針").clicked() {
+                self.locate(cur.min(v.len() - 1), v.len())
+            }
+        });
+        ui.horizontal(|ui| {
+            ui.label("密度提示");
+            val(ui, &mut self.ctl.jump_count, 2, 100, 0.2, " 針/mm²");
+        });
+        let issues = warnings(v, self.p.trim, self.ctl.jump_count);
+        ui.strong(format!("定位提示　{} 處", issues.len()));
+        if !issues.is_empty() {
+            self.ctl.warning = self.ctl.warning.min(issues.len() - 1);
+            ui.horizontal(|ui| {
+                if ui.button("上一處").clicked() {
+                    self.ctl.warning = self.ctl.warning.checked_sub(1).unwrap_or(issues.len() - 1);
+                    self.locate(issues[self.ctl.warning].record - 1, v.len());
+                }
+                if ui.button("下一處").clicked() {
+                    self.ctl.warning = (self.ctl.warning + 1) % issues.len();
+                    self.locate(issues[self.ctl.warning].record - 1, v.len());
+                }
+            });
+            let warn = &issues[self.ctl.warning];
+            if ui
+                .button(format!("#{}　{}", warn.record, warn.reason))
+                .clicked()
+            {
+                self.locate(warn.record - 1, v.len())
+            }
+            ui.small(format!(
+                "X {:.1}　Y {:.1} mm",
+                warn.pos.0 as f32 / 10.,
+                warn.pos.1 as f32 / 10.
+            ));
+        }
+        ui.separator();
+        ui.strong("編輯來源物件");
+        for (i, l) in self.p.layers.iter().enumerate() {
+            if ui.selectable_value(&mut self.chosen, i, &l.name).clicked() {
+                self.point = 0;
+                self.ctl.overwrite = false
+            }
+        }
+        self.layer(ui);
+    }
+    pub(super) fn drag_needle(&mut self, r: &Response, paint: &Painter, mid: Pos2, k: f32) {
+        let Some(l) = self.p.layers.get(self.chosen) else {
+            return;
+        };
+        let pos = |p: &Point| mid + vec2((p.x + l.x) as f32, -((p.y + l.y) as f32)) * k / 10.;
+        if let Some(p) = l.points.get(self.point) {
+            paint.circle_stroke(pos(p), 6., Stroke::new(2.0_f32, FG));
+        }
+        if r.drag_started() || r.clicked() {
+            let Some(q) = r.interact_pointer_pos() else {
+                return;
+            };
+            let q = q - r.drag_delta();
+            if let Some((i, _)) = l
+                .points
+                .iter()
+                .enumerate()
+                .filter(|(_, p)| p.op == Kind::Sew)
+                .map(|(i, p)| (i, pos(p).distance(q)))
+                .filter(|(_, d)| *d < 10.)
+                .min_by(|a, b| a.1.total_cmp(&b.1))
+            {
+                self.point = i;
+                if r.drag_started() {
+                    self.checkpoint();
+                    self.ctl.drag = Some((self.chosen, i));
+                }
+            }
+        }
+        if r.dragged()
+            && let Some((a, i)) = self.ctl.drag
+            && let Some(q) = r.interact_pointer_pos()
+        {
+            let Some(l) = self.p.layers.get_mut(a) else {
+                return;
+            };
+            let Some(p) = l.points.get_mut(i) else { return };
+            p.x = (((q.x - mid.x) * 10. / k).round() as i32 - l.x).clamp(-9999, 9999);
+            p.y = (((mid.y - q.y) * 10. / k).round() as i32 - l.y).clamp(-9999, 9999);
+            l.modified = true;
+            l.reusable = false;
+        }
+        if r.drag_stopped() {
+            self.ctl.drag = None
+        }
+    }
+    pub(super) fn run_batch(&mut self, send: bool) {
+        if self.p.custom && self.font.is_none() {
+            self.status = "請先指定外加字型".into();
+            return;
+        }
+        let output = if send {
+            let Some(dir) = FileDialog::new().set_title("選擇 DST 目的地").pick_folder()
+            else {
+                return;
+            };
+            let Some(path) = FileDialog::new()
+                .set_title("在電腦另存可恢復的進度檔")
+                .set_file_name("Batch-progress.stitch")
+                .save_file()
+            else {
+                return;
+            };
+            Some((dir, path.with_extension("stitch")))
+        } else {
+            None
+        };
+        self.ctl.preview = None;
+        self.ctl.progress = 0;
+        self.ctl.job = Some(Job::start(
+            self.p.clone(),
+            if self.p.custom {
+                self.font.clone()
+            } else {
+                None
+            },
+            self.strict,
+            output,
+        ));
+        self.status = "正在預檢名單".into();
+    }
+    pub(super) fn busy(&mut self, ctx: &eg::Context) -> bool {
+        let Some(job) = &self.ctl.job else {
+            return false;
+        };
+        loop {
+            match job.rx.try_recv() {
+                Ok(Update::Progress(i, done)) => {
+                    self.ctl.progress = i;
+                    self.status = if done {
+                        "寫入及回讀"
+                    } else {
+                        "逐件檢查"
+                    }
+                    .into();
+                }
+                Ok(Update::Finished(p, t)) => {
+                    self.p = *p;
+                    self.status = t;
+                    self.ctl.job = None;
+                    self.ctl.review = false;
+                    self.history.clear();
+                    self.redo.clear();
+                    return false;
+                }
+                Err(std::sync::mpsc::TryRecvError::Empty) => break,
+                Err(_) => {
+                    self.ctl.job = None;
+                    self.status = "批次意外中止，請開啟進度檔".into();
+                    return false;
+                }
+            }
+        }
+        CentralPanel::default().show(ctx, |ui| {
+            ui.vertical_centered(|ui| {
+                ui.set_max_width(460.);
+                ui.add_space(125.);
+                title(ui, "批次工單");
+                ui.label(format!(
+                    "{}　{} / {}",
+                    self.status,
+                    self.ctl.progress,
+                    self.p.rows.len()
+                ));
+                ui.add(ProgressBar::new(
+                    self.ctl.progress as f32 / self.p.rows.len().max(1) as f32,
+                ));
+                if ui.button("完成目前這筆後停止").clicked() {
+                    job.stop()
+                }
+            });
+        });
+        ctx.request_repaint_after(std::time::Duration::from_millis(80));
+        true
+    }
+    fn import_page(&mut self, path: &std::path::Path, page: usize) {
+        match batch::import_sheet(path, page) {
+            Ok(rows) => {
+                self.checkpoint();
+                self.p.rows = rows;
+                self.confirmed = false;
+                self.ctl.filter = 0;
+                self.ctl.query.clear();
+                self.ctl.preview = None;
+                self.status = "已讀取名單，請先核對欄位與前導零".into()
+            }
+            Err(e) => self.status = format!("{e:#}"),
+        }
+    }
+    fn batch_panel(&mut self, ui: &mut Ui) {
+        title(ui, "工單設定");
+        if ui.button("匯入 CSV 或 Excel").clicked()
+            && let Some(p) = FileDialog::new()
+                .add_filter("名單", &["csv", "xlsx"])
+                .pick_file()
+        {
+            match batch::sheets(&p) {
+                Ok(v) if v.len() > 1 => self.ctl.picker = Some((p, v)),
+                Ok(_) => self.import_page(&p, 0),
+                Err(e) => self.status = e.to_string(),
+            }
+        }
+        ui.checkbox(&mut self.p.print_id, "姓名後加編號");
+        ui.checkbox(&mut self.strict, "有異常就整批暫停");
+        if primary(ui, "逐件預檢") {
+            self.run_batch(false)
+        }
+        if ui.button("另存本機檢查表").clicked()
+            && let Some(p) = FileDialog::new().set_file_name("Report.csv").save_file()
+        {
+            self.notify(
+                batch::report(&self.p.rows, &p.with_extension("csv")),
+                "已儲存，請妥善保管個資",
+            )
+        }
+        if let Some((i, v)) = self.ctl.preview.take()
+            && let Some(r) = self.p.rows.get(i)
+        {
+            ui.separator();
+            ui.horizontal(|ui| {
+                ui.strong(format!("{}　{}", r.code, r.name));
+            });
+            let (w, h) = stats(&v).size();
+            let (rect, _) =
+                ui.allocate_exact_size(vec2(ui.available_width(), 156.), Sense::hover());
+            let paint = ui.painter_at(rect);
+            paint.rect_filled(rect, 5., BG);
+            let scale = (rect.width() / self.p.hoop[0]).min(rect.height() / self.p.hoop[1]) * 0.09;
+            let mut last = rect.center();
+            let mut col = 0;
+            for p in &v {
+                let q = rect.center() + vec2(p.x as f32, -(p.y as f32)) * scale;
+                if p.op == Kind::Sew {
+                    paint.line_segment([last, q], Stroke::new(0.9_f32, self.thread_color(col)));
+                }
+                if p.op == Kind::Color {
+                    col += 1
+                }
+                last = q
+            }
+            ui.label(format!("{w:.1} × {h:.1} mm　·　{} 針", stats(&v).stitches));
+            if ui.button("放大預覽").clicked() {
+                self.row_view = Some((i, v.clone()))
+            }
+            self.ctl.preview = Some((i, v));
+        }
+        ui.separator();
+        self.tools(ui);
+        ui.small("共用圖案保留，請勿將範例姓名留在工作台。個別排版可在表格中設定。");
+    }
+    fn table(&mut self, ui: &mut Ui) {
+        *ui.visuals_mut() = eg::Visuals::light();
+        ui.visuals_mut().override_text_color = Some(Color32::from_rgb(22, 48, 67));
+        ui.visuals_mut().selection.bg_fill = Color32::from_rgb(173, 228, 216);
+        ui.visuals_mut().extreme_bg_color = Color32::WHITE;
+        let bad = |r: &Row| r.hold || r.issue.starts_with("異常") || r.issue.starts_with("未送出");
+        let ok = |r: &Row| !bad(r) && !r.done && !r.issue.is_empty();
+        let counts = [
+            self.p.rows.len(),
+            self.p.rows.iter().filter(|r| ok(r)).count(),
+            self.p.rows.iter().filter(|r| bad(r)).count(),
+            self.p.rows.iter().filter(|r| r.done).count(),
+        ];
+        ui.horizontal(|ui| {
+            ui.heading("批次工單");
+            ui.label("搜尋");
+            ui.add(
+                TextEdit::singleline(&mut self.ctl.query)
+                    .hint_text("姓名、學號、代碼")
+                    .desired_width(160.),
+            );
+            if ui
+                .add_enabled(self.p.rows.len() < 10_000, Button::new("新增一列"))
+                .clicked()
+            {
+                self.checkpoint();
+                self.p.rows.push(Row {
+                    code: format!("A{:07}", self.p.rows.len() + 1),
+                    selected: true,
+                    ..Default::default()
+                });
+                self.ctl.filter = 0;
+                self.ctl.query.clear();
+            }
+        });
+        ui.add_space(6.);
+        ui.horizontal_wrapped(|ui| {
+            for (i, t) in ["全部", "通過", "待修正", "已完成"].iter().enumerate() {
+                ui.selectable_value(&mut self.ctl.filter, i, format!("{t}   {}", counts[i]));
+            }
+        });
+        let indices: Vec<_> = self
+            .p
+            .rows
+            .iter()
+            .enumerate()
+            .filter(|(_, r)| {
+                let q = &self.ctl.query;
+                (r.name.contains(q) || r.code.contains(q) || r.id.contains(q))
+                    && match self.ctl.filter {
+                        1 => ok(r),
+                        2 => bad(r),
+                        3 => r.done,
+                        _ => true,
+                    }
+            })
+            .map(|(i, _)| i)
+            .collect();
+        ui.horizontal_wrapped(|ui| {
+            for (txt, sel) in [("勾選顯示列", true), ("取消顯示列", false)] {
+                if ui.button(txt).clicked() {
+                    for i in &indices {
+                        if !self.p.rows[*i].done {
+                            self.p.rows[*i].selected = sel
+                        }
+                    }
+                }
+            }
+            ui.label(format!(
+                "待送 {} 筆（含隱藏列）",
+                self.p.rows.iter().filter(|r| r.selected && !r.done).count()
+            ));
+        });
+        ui.separator();
+        ui.horizontal(|ui| {
+            ui.add_space(6.);
+            for (k, w) in [
+                ("列", 56.),
+                ("機台代碼", 108.),
+                ("姓名", 108.),
+                ("編號", 108.),
+                ("試排與欄位核對", 150.),
+            ] {
+                ui.add_sized(
+                    [w, 22.],
+                    Label::new(RichText::new(k).strong()).halign(Align::Min),
+                );
+            }
+        });
+        if indices.is_empty() {
+            ui.add_space(38.);
+            ui.heading(if self.p.rows.is_empty() {
+                "匯入名單或新增一列"
+            } else {
+                "沒有符合的資料"
+            });
+            ui.label("表格第一列使用「姓名」「編號」「代碼」，後兩項可省略。");
+        }
+        let mut preview = None;
+        ScrollArea::vertical()
+            .id_salt(("order", self.ctl.filter))
+            .show_rows(ui, 82., indices.len(), |ui, range| {
+                for pos in range {
+                    let i = indices[pos];
+                    let r = &mut self.p.rows[i];
+                    ui.push_id(i, |ui| {
+                        Frame::new()
+                            .fill(if self.ctl.preview.as_ref().is_some_and(|a| a.0 == i) {
+                                Color32::from_rgb(217, 241, 237)
+                            } else {
+                                Color32::WHITE
+                            })
+                            .inner_margin(6)
+                            .corner_radius(5)
+                            .show(ui, |ui| {
+                                ui.set_width(ui.available_width());
+                                ui.horizontal(|ui| {
+                                    let line = if r.line > 0 { r.line } else { i + 2 };
+                                    if r.done {
+                                        ui.add_sized([56., 28.], Label::new("完成"));
+                                    } else {
+                                        ui.add_sized(
+                                            [56., 28.],
+                                            Checkbox::new(&mut r.selected, line.to_string()),
+                                        );
+                                    }
+                                    for field in [&mut r.code, &mut r.name, &mut r.id] {
+                                        if ui
+                                            .add_enabled(
+                                                !r.done,
+                                                TextEdit::singleline(field).desired_width(100.),
+                                            )
+                                            .changed()
+                                        {
+                                            r.issue.clear();
+                                            self.ctl.preview = None;
+                                        }
+                                    }
+                                    if ui.button("試排").clicked() {
+                                        preview = Some(i)
+                                    }
+                                    if r.hold && ui.button("確認欄位").clicked() {
+                                        r.hold = false;
+                                        r.issue.clear()
+                                    }
+                                });
+                                ui.horizontal(|ui| {
+                                    if !r.done {
+                                        let mut custom = r.layout.is_some();
+                                        if ui.checkbox(&mut custom, "個別").changed() {
+                                            r.layout = custom.then(|| self.p.style.clone());
+                                            self.ctl.preview = None;
+                                            r.issue.clear();
+                                        }
+                                        if let Some(s) = &mut r.layout {
+                                            let a = val(ui, &mut s.height, 3., 100., 0.1, " mm 高");
+                                            let b = val(ui, &mut s.width, 3., 500., 0.1, " mm 長");
+                                            if a || b {
+                                                r.issue.clear();
+                                                self.ctl.preview = None;
+                                            }
+                                        }
+                                    }
+                                    let color = if bad(r) {
+                                        Color32::from_rgb(161, 59, 20)
+                                    } else {
+                                        Color32::from_rgb(0, 99, 88)
+                                    };
+                                    ui.add(
+                                        Label::new(
+                                            RichText::new(if r.issue.is_empty() {
+                                                "待預檢"
+                                            } else {
+                                                &r.issue
+                                            })
+                                            .color(color),
+                                        )
+                                        .truncate(),
+                                    )
+                                    .on_hover_text(&r.issue);
+                                });
+                            });
+                    });
+                }
+            });
+        if let Some(i) = preview {
+            let r = &self.p.rows[i];
+            match self
+                .font()
+                .and_then(|font| self.p.compose(r, font))
+                .and_then(|(b, _)| read(&b))
+            {
+                Ok(d) => self.ctl.preview = Some((i, d.points)),
+                Err(e) => {
+                    self.ctl.preview = None;
+                    self.status = e.to_string();
+                    if !self.p.rows[i].done {
+                        self.p.rows[i].issue = format!("異常 · {e}")
+                    }
+                }
+            }
+        }
+    }
+    pub(super) fn screenshot_fixture(&mut self) {
+        if std::env::var_os("STITCH_UI_CHECK").is_none() {
+            return;
+        }
+        let Ok(scene) = std::env::var("STITCH_SCENE") else {
+            return;
+        };
+        if let Ok(p) = Project::load(std::path::Path::new(if scene == "C" {
+            "work/批次練習.stitch"
+        } else {
+            "work/山海弧字.stitch"
+        })) {
+            self.p = p;
+            self.chosen = self.p.layers.len().saturating_sub(1);
+            self.tab = match scene.as_str() {
+                "C" => 1,
+                "E" => 2,
+                _ => 0,
+            };
+            if self.tab == 1
+                && let Some(r) = self.p.rows.first()
+                && let Ok((b, _)) = self.p.compose(r, FONT)
+            {
+                self.ctl.preview = Some((0, read(&b).unwrap().points));
+            }
+        }
+    }
+}

@@ -3,6 +3,22 @@ use anyhow::{Context, Result, ensure};
 use calamine::{Data, Reader, open_workbook_auto};
 use std::{collections::HashSet, path::Path};
 pub fn import(path: &Path) -> Result<Vec<Row>> {
+    import_sheet(path, 0)
+}
+pub fn sheets(path: &Path) -> Result<Vec<String>> {
+    ensure!(std::fs::metadata(path)?.len() < 20_000_000, "表格過大");
+    if path
+        .extension()
+        .unwrap_or_default()
+        .eq_ignore_ascii_case("csv")
+    {
+        return Ok(vec!["CSV".into()]);
+    }
+    Ok(open_workbook_auto(path)?.sheet_names())
+}
+pub fn import_sheet(path: &Path, page: usize) -> Result<Vec<Row>> {
+    let mut origin = 0usize;
+    let mut formulas = HashSet::new();
     ensure!(std::fs::metadata(path)?.len() < 20_000_000, "表格過大");
     let mut numeric = HashSet::new();
     let data: Vec<Vec<String>> = if path
@@ -10,16 +26,37 @@ pub fn import(path: &Path) -> Result<Vec<Row>> {
         .unwrap_or_default()
         .eq_ignore_ascii_case("csv")
     {
+        let bytes = std::fs::read(path)?;
+        let decoded = match std::str::from_utf8(&bytes) {
+            Ok(s) => s.into(),
+            Err(_) => encoding_rs::BIG5
+                .decode_without_bom_handling_and_without_replacement(&bytes)
+                .context("無法解讀 CSV，請改用 UTF-8 或 Big5")?,
+        };
         let mut csv = csv::ReaderBuilder::new()
             .has_headers(false)
             .flexible(true)
-            .from_path(path)?;
+            .from_reader(decoded.as_bytes());
         csv.records()
             .map(|r| r.map(|r| r.iter().map(str::to_owned).collect()))
             .collect::<Result<_, _>>()?
     } else {
         let mut x = open_workbook_auto(path)?;
-        let sheet = x.worksheet_range_at(0).context("沒有工作表")??;
+        let sheet = x.worksheet_range_at(page).context("沒有工作表")??;
+        let (y0, x0) = sheet.start().context("空工作表")?;
+        origin = y0 as usize;
+        let name = x.sheet_names()[page].clone();
+        let formula = x.worksheet_formula(&name)?;
+        let (fy, fx) = formula.start().unwrap_or_default();
+        for (r, c, t) in formula.used_cells() {
+            if !t.is_empty() {
+                formulas.insert((
+                    (r + fy as usize).saturating_sub(y0 as usize),
+                    (c + fx as usize).saturating_sub(x0 as usize),
+                ));
+            }
+        }
+
         sheet
             .rows()
             .enumerate()
@@ -49,13 +86,20 @@ pub fn import(path: &Path) -> Result<Vec<Row>> {
         .map(|(i, v)| {
             let get = |j: usize| v.get(j).cloned().unwrap_or_default().trim().to_owned();
             let mut row = Row {
+                line: origin + i + 1,
                 code: code.map(get).unwrap_or_else(|| format!("A{i:07}")),
                 name: get(name),
                 id: id.map(get).unwrap_or_default(),
                 selected: true,
                 ..Default::default()
             };
-            if id.is_some_and(|j| numeric.contains(&(i, j)))
+            if formulas.contains(&(i, name))
+                || id.is_some_and(|j| formulas.contains(&(i, j)))
+                || code.is_some_and(|j| formulas.contains(&(i, j)))
+            {
+                row.issue = "公式欄位，請核對結果或手動填值".into();
+                row.hold = true;
+            } else if id.is_some_and(|j| numeric.contains(&(i, j)))
                 || numeric.contains(&(i, name))
                 || code.is_some_and(|j| numeric.contains(&(i, j)))
             {
@@ -77,26 +121,50 @@ impl Project {
         } else {
             row.name.clone()
         };
-        let mut extra = lettering(&text, &self.style, font)?;
+        let mut extra = lettering(&text, row.layout.as_ref().unwrap_or(&self.style), font)?;
         extra.color = !self.layers.is_empty();
         let note = extra.note.clone();
         let mut layers = self.layers.clone();
         layers.push(extra);
         let pts = combine(&layers)?;
         let bytes = encode(&pts, &row.code, self.trim)?;
-        let s = stats(&read(&bytes)?.points);
+        let decoded = read(&bytes)?;
+        let s = stats(&decoded.points);
         ensure!(s.fits(self.hoop[0], self.hoop[1]), "移框超出範圍");
         let (w, h) = s.size();
+        let advisory = crate::edit::warnings(&decoded.points, self.trim, 12);
+        let warning = advisory
+            .first()
+            .map(|a| {
+                format!(
+                    " · 提示 {} 處，首筆 #{} {}（{:.1}, {:.1} mm）",
+                    advisory.len(),
+                    a.record,
+                    a.reason,
+                    a.pos.0 as f32 / 10.,
+                    a.pos.1 as f32 / 10.
+                )
+            })
+            .unwrap_or_default();
         Ok((
             bytes,
-            format!("{w:.1} × {h:.1} mm · {} 針 {note}", s.stitches),
+            format!("{w:.1} × {h:.1} mm · {} 針 {note}{warning}", s.stitches),
         ))
     }
     pub fn batch(
         &mut self,
         font: &[u8],
         strict: bool,
+        sink: Option<&mut dyn Transport>,
+    ) -> Result<(usize, usize)> {
+        self.batch_with(font, strict, sink, |_, _, _| Ok(()))
+    }
+    pub fn batch_with(
+        &mut self,
+        font: &[u8],
+        strict: bool,
         mut sink: Option<&mut dyn Transport>,
+        mut event: impl FnMut(&Project, usize, bool) -> Result<()>,
     ) -> Result<(usize, usize)> {
         let mut seen = HashSet::new();
         let mut dup = HashSet::new();
@@ -118,6 +186,7 @@ impl Project {
             if r.done || !r.selected {
                 continue;
             }
+            event(self, i, false)?;
             let result = if dup.contains(&r.code) {
                 Err(anyhow::anyhow!("代碼重複"))
             } else {
@@ -149,6 +218,7 @@ impl Project {
         }
         let mut count = 0;
         for (i, data) in pending {
+            event(self, i, false)?;
             let row = &mut self.rows[i];
             if let Some(dest) = sink.as_mut() {
                 match dest.deliver(&row.code, &data) {
@@ -161,6 +231,9 @@ impl Project {
                 }
             }
             count += 1;
+            if sink.is_some() {
+                event(self, i, true)?;
+            }
         }
         Ok((count, errors))
     }
@@ -178,7 +251,7 @@ pub fn report(rows: &[Row], path: &Path) -> Result<()> {
     };
     for (i, r) in rows.iter().enumerate() {
         w.write_record([
-            (i + 2).to_string(),
+            (if r.line > 0 { r.line } else { i + 2 }).to_string(),
             safe(&r.code),
             safe(&r.name),
             safe(&r.id),

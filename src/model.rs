@@ -10,7 +10,11 @@ use std::{
 use zigzag_core::{document::Document, formats, trace};
 pub const FONT: &[u8] = include_bytes!("../assets/NotoSansTC-Regular.otf");
 #[derive(Clone, Serialize, Deserialize, Debug)]
+#[serde(default)]
 pub struct Style {
+    pub arc: f32,
+    pub path: String,
+    pub align: u8,
     pub height: f32,
     pub gap: f32,
     pub width: f32,
@@ -30,6 +34,9 @@ impl Default for Style {
     fn default() -> Self {
         Self {
             height: 13.,
+            arc: 0.,
+            path: String::new(),
+            align: 1,
             gap: 1.,
             width: 80.,
             minimum: 65.,
@@ -48,6 +55,18 @@ impl Default for Style {
 }
 #[derive(Clone, Serialize, Deserialize, Debug)]
 pub struct Layer {
+    #[serde(default)]
+    pub raster: Option<Vec<u8>>,
+    #[serde(default)]
+    pub reusable: bool,
+    #[serde(default)]
+    pub font_id: Option<u32>,
+    #[serde(default)]
+    pub recipe: Option<(String, Style)>,
+    #[serde(default)]
+    pub baseline: f32,
+    #[serde(default)]
+    pub modified: bool,
     pub name: String,
     pub points: Vec<Point>,
     pub x: i32,
@@ -61,6 +80,12 @@ impl Layer {
     pub fn new(name: &str, points: Vec<Point>) -> Self {
         Self {
             name: name.into(),
+            recipe: None,
+            raster: None,
+            reusable: false,
+            font_id: None,
+            baseline: 0.,
+            modified: false,
             points,
             x: 0,
             y: 0,
@@ -127,22 +152,34 @@ impl Layer {
             layer.original = Some(bytes);
             return Ok(layer);
         }
-        let svg = if name.to_ascii_lowercase().ends_with(".svg") {
-            String::from_utf8(bytes)?
-        } else {
-            trace::trace_bytes(
-                &bytes,
-                &trace::TraceOptions {
-                    width_mm: width,
-                    colors,
-                    remove_background: white,
-                    ..Default::default()
-                },
-            )
-            .context("無法描圖，請改用清晰的圖案")?
-            .svg
-        };
-        Self::svg(&name, svg)
+        if name.to_ascii_lowercase().ends_with(".svg") {
+            return Self::svg(&name, String::from_utf8(bytes)?);
+        }
+        Self::trace_raster(&name, bytes, width, colors, white, 0.5)
+    }
+    pub fn trace_raster(
+        name: &str,
+        bytes: Vec<u8>,
+        width: f64,
+        colors: u32,
+        white: bool,
+        speckle: f64,
+    ) -> Result<Self> {
+        let svg = trace::trace_bytes(
+            &bytes,
+            &trace::TraceOptions {
+                width_mm: width,
+                speckle_mm: speckle,
+                colors,
+                remove_background: white,
+                ..Default::default()
+            },
+        )
+        .context("無法描圖，請改用清晰的圖案")?
+        .svg;
+        let mut l = Self::svg(name, svg)?;
+        l.raster = Some(bytes);
+        Ok(l)
     }
 }
 struct Outline(String);
@@ -182,6 +219,12 @@ pub fn lettering(text: &str, s: &Style, font: &[u8]) -> Result<Layer> {
         return crate::glyph::layout(text, s, font);
     }
     let face = ttf_parser::Face::parse(font, 0).map_err(|_| anyhow::anyhow!("字型格式不符"))?;
+    let curve = crate::edit::Baseline::new(s)?;
+    ensure!(
+        curve.is_none() || text.lines().count() == 1,
+        "路徑字請逐行加入"
+    );
+    let max_len = curve.as_ref().map_or(s.width, |c| c.length.min(s.width));
     let scale = s.height / face.units_per_em() as f32;
     let mut body = String::new();
     let mut notes = vec![];
@@ -210,11 +253,11 @@ pub fn lettering(text: &str, s: &Style, font: &[u8]) -> Result<Layer> {
         let len = glyphs.iter().map(|p| p.1).sum::<f32>();
         let gaps = glyphs.len().saturating_sub(1) as f32;
         let mut gap = s.gap;
-        if s.fit_gap && gaps > 0. && len + gap * gaps > s.width {
-            gap = ((s.width - len) / gaps).max(0.);
+        if s.fit_gap && gaps > 0. && len + gap * gaps > max_len {
+            gap = ((max_len - len) / gaps).max(0.);
             notes.push(format!("字距 {gap:.1} mm"));
         }
-        let ratio = (s.width / (len + gap * gaps).max(0.01)).min(1.);
+        let ratio = (max_len / (len + gap * gaps).max(0.01)).min(1.);
         if ratio < 1. {
             ensure!(
                 s.fit_width && ratio * 100. >= s.minimum,
@@ -224,6 +267,13 @@ pub fn lettering(text: &str, s: &Style, font: &[u8]) -> Result<Layer> {
             notes.push(format!("縮至 {:.0}%", ratio * 100.));
         }
         let mut pos = 0.;
+        let line_size = (len + gaps * gap) * ratio;
+        let factor = match s.align {
+            0 => 0.,
+            2 => 1.,
+            _ => 0.5,
+        };
+        let offset_along = (curve.as_ref().map_or(max_len, |c| c.length) - line_size) * factor;
         let offset = line_no as f32 * (s.height + s.gap);
         for (i, (d, advance)) in glyphs.iter().enumerate() {
             let (x, y, sx, sy) = if s.vertical {
@@ -236,6 +286,22 @@ pub fn lettering(text: &str, s: &Style, font: &[u8]) -> Result<Layer> {
             } else {
                 (pos * ratio, offset + s.height * 0.88, scale * ratio, -scale)
             };
+            let transform = if let Some(c) = &curve {
+                let mid = *advance * ratio * 0.5;
+                let (cx, cy, angle) = c.at(offset_along + x + mid);
+                format!(
+                    "translate({cx} {cy}) rotate({angle}) translate({} {}) scale({sx} {sy})",
+                    -mid,
+                    s.height * 0.38
+                )
+            } else {
+                let (x, y) = if s.vertical {
+                    (x, y + offset_along)
+                } else {
+                    (x + offset_along, y)
+                };
+                format!("translate({x} {y}) scale({sx} {sy})")
+            };
             let mode = ["fill", "satin", "run"][s.mode];
             let paint = if s.mode == 2 {
                 "fill='none' stroke='#217fa8' stroke-width='0.3'"
@@ -245,7 +311,7 @@ pub fn lettering(text: &str, s: &Style, font: &[u8]) -> Result<Layer> {
             if !d.is_empty() {
                 write!(
                     body,
-                    "<path id='g{line_no}k{i}_{mode}_s={}_a={}_u={}_pc={}' {paint} transform='translate({x} {y}) scale({sx} {sy})' d='{d}'/>",
+                    "<path id='g{line_no}k{i}_{mode}_s={}_a={}_u={}_pc={}' {paint} transform='{transform}' d='{d}'/>",
                     s.spacing, s.angle, s.underlay as u8, s.pull
                 )?
             }
@@ -263,6 +329,8 @@ pub fn lettering(text: &str, s: &Style, font: &[u8]) -> Result<Layer> {
             "<svg xmlns='http://www.w3.org/2000/svg' width='{w}mm' height='{h}mm' viewBox='0 0 {w} {h}'>{body}</svg>"
         ),
     )?;
+    layer.font_id = Some(crc32fast::hash(font));
+    layer.recipe = Some((text.to_owned(), s.clone()));
     layer.x = s.x;
     layer.y = s.y;
     if !layer.note.is_empty() {
@@ -306,6 +374,10 @@ pub fn combine(layers: &[Layer]) -> Result<Vec<Point>> {
 }
 #[derive(Clone, Serialize, Deserialize, Default)]
 pub struct Row {
+    #[serde(default)]
+    pub layout: Option<Style>,
+    #[serde(default)]
+    pub line: usize,
     pub hold: bool,
     pub code: String,
     pub name: String,
@@ -316,6 +388,10 @@ pub struct Row {
 }
 #[derive(Clone, Serialize, Deserialize)]
 pub struct Project {
+    #[serde(default)]
+    pub external_font: Option<u32>,
+    #[serde(default)]
+    pub threads: Vec<([u8; 3], String)>,
     pub version: u8,
     pub style: Style,
     pub layers: Vec<Layer>,
@@ -329,6 +405,8 @@ impl Default for Project {
     fn default() -> Self {
         Self {
             version: 1,
+            external_font: None,
+            threads: vec![],
             style: Style::default(),
             layers: vec![],
             rows: vec![],
@@ -341,31 +419,92 @@ impl Default for Project {
 }
 impl Project {
     pub fn save(&self, path: &Path, template: bool) -> Result<()> {
+        crate::transfer::save_new(path, &self.package(template)?)
+    }
+    pub fn package(&self, template: bool) -> Result<Vec<u8>> {
+        let mut clean = self.style.clone();
+        clean.path.clear();
+        let mut reusable = vec![];
+        if template {
+            for l in &self.layers {
+                if !l.reusable {
+                    continue;
+                }
+                ensure!(
+                    l.original.is_none() && l.recipe.is_none() && !l.modified,
+                    "只有共用向量圖案可以加入範本"
+                );
+                let mut art = Layer::new("共用圖案", l.points.clone());
+                art.x = l.x;
+                art.y = l.y;
+                art.color = l.color;
+                art.reusable = true;
+                reusable.push(art);
+            }
+        }
         let empty = Self {
-            style: self.style.clone(),
+            layers: reusable,
+            style: clean,
             hoop: self.hoop,
             trim: self.trim,
             print_id: self.print_id,
             ..Default::default()
         };
-        let json = serde_json::to_vec(if template { &empty } else { self })?;
+        let project = if template { &empty } else { self };
+        let json = serde_json::to_vec(project)?;
         ensure!(json.len() <= 64_000_000, "專案過大");
         let mut z = zip::ZipWriter::new(std::io::Cursor::new(vec![]));
         z.start_file("project.json", zip::write::SimpleFileOptions::default())?;
         z.write_all(&json)?;
         let data = z.finish()?.into_inner();
-        crate::transfer::save_new(path, &data)?;
-        Ok(())
+        Ok(data)
     }
     pub fn load(path: &Path) -> Result<Self> {
         let mut z = zip::ZipArchive::new(fs::File::open(path)?)?;
         let file = z.by_name("project.json")?;
         ensure!(file.size() <= 64_000_000, "專案過大");
-        let p: Self = serde_json::from_reader(file.take(64_000_001))?;
+        let mut p: Self = serde_json::from_reader(file.take(64_000_001))?;
         ensure!(
-            p.version == 1 && p.style.mode < 3 && (1..=9).contains(&p.trim),
+            p.version == 1
+                && std::iter::once(&p.style)
+                    .chain(
+                        p.layers
+                            .iter()
+                            .filter_map(|l| l.recipe.as_ref().map(|(_, s)| s))
+                    )
+                    .chain(p.rows.iter().filter_map(|r| r.layout.as_ref()))
+                    .all(|s| s.mode < 3 && s.align <= 2)
+                && (1..=9).contains(&p.trim),
             "不支援此版本或設定"
         );
+        ensure!(
+            p.hoop
+                .iter()
+                .all(|v| v.is_finite() && *v > 0. && *v <= 1000.)
+                && p.rows.len() <= 10000,
+            "繡框或名單無效"
+        );
+        if path
+            .extension()
+            .is_some_and(|e| e.eq_ignore_ascii_case("stitchtemplate"))
+        {
+            p.rows.clear();
+            p.threads.clear();
+            p.external_font = None;
+            p.custom = false;
+            for l in &mut p.layers {
+                ensure!(
+                    l.reusable
+                        && l.recipe.is_none()
+                        && l.original.is_none()
+                        && l.source.is_none()
+                        && l.raster.is_none(),
+                    "範本包含未核可的來源物件"
+                );
+                l.name = "共用圖案".into();
+                l.note.clear();
+            }
+        }
         combine(&p.layers)?;
         Ok(p)
     }

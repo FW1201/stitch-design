@@ -3,3 +3,7 @@ pub mod dst;
 pub mod glyph;
 pub mod model;
 pub mod transfer;
+
+pub mod edit;
+
+pub mod jobs;
