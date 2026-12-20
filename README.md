@@ -6,7 +6,7 @@
 
 ![繁中工作區](docs/03-A.png)
 
-[功能清單與操作位置](docs/功能清單.html) · [來源與使用限制](docs/0.3.md) · [跨平台驗證](https://github.com/FW1201/stitch-design/actions)
+[功能清單與操作位置](docs/功能清單.md) · [離線搜尋版](docs/功能清單.html) · [來源與使用限制](docs/0.3.md) · [跨平台驗證](https://github.com/FW1201/stitch-design/actions)
 
 ## 0.3 快速入門
 
