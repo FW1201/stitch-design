@@ -68,6 +68,15 @@ impl Spool {
 #[serde(default)]
 #[derive(PartialEq)]
 pub struct Profile {
+    pub oval: bool,
+    pub inset: f32,
+    pub frame_center: [i32; 2],
+    pub fabric_mm: f32,
+    pub waste: f32,
+    pub tail_mm: f32,
+    pub setup_secs: f32,
+    pub exchange_secs: f32,
+    pub efficiency: f32,
     pub angle: u8,
     pub mirror_x: bool,
     pub mirror_y: bool,
@@ -93,6 +102,15 @@ pub struct Profile {
 impl Default for Profile {
     fn default() -> Self {
         Self {
+            oval: false,
+            inset: 0.,
+            frame_center: [0, 0],
+            fabric_mm: 0.,
+            waste: 0.,
+            tail_mm: 0.,
+            setup_secs: 0.,
+            exchange_secs: 0.,
+            efficiency: 100.,
             angle: 0,
             mirror_x: false,
             mirror_y: false,
@@ -119,6 +137,17 @@ impl Default for Profile {
 }
 impl Profile {
     pub fn validate(&self) -> Result<()> {
+        ensure!(
+            self.frame_center.iter().all(|x| x.unsigned_abs() <= 5000)
+                && (0.0..=200.).contains(&self.inset)
+                && (0.0..=20.).contains(&self.fabric_mm)
+                && (0.0..=200.).contains(&self.waste)
+                && (0.0..=500.).contains(&self.tail_mm)
+                && (0.0..=3600.).contains(&self.setup_secs)
+                && (0.0..=3600.).contains(&self.exchange_secs)
+                && (1.0..=100.).contains(&self.efficiency),
+            "請核對繡框與耗材參數"
+        );
         ensure!(
             self.angle < 4
                 && self.offset.iter().all(|n| n.unsigned_abs() <= 9999)
@@ -185,7 +214,7 @@ pub enum Link {
     Jump,
     Sew,
 }
-#[derive(Clone, Debug, Serialize, Deserialize)]
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
 pub struct Line {
     #[serde(default)]
     pub smooth: bool,
@@ -336,8 +365,15 @@ impl Line {
                 for i in 1..pts.len() - 1 {
                     let [x, y] = original[i - 1];
                     let [u, v] = original[i + 1];
-                    let k = if i % 2 == 0 { 1. } else { -1. } * self.width as f64 * 5.
-                        / span([x, y], [u, v]).max(1.);
+                    let a = span(original[i - 1], original[i]);
+                    let b = span(original[i], original[i + 1]);
+                    let chord = span(original[i - 1], original[i + 1]);
+                    let cos =
+                        ((chord * chord - a * a - b * b) / (2. * a * b).max(1.)).clamp(-1., 1.);
+                    let width = (self.width as f64 * 5.)
+                        .min(a.min(b) * ((1. + cos) / (1. - cos).max(1e-9)).sqrt() * 0.9);
+                    let k =
+                        if i % 2 == 0 { 1. } else { -1. } * width / span([x, y], [u, v]).max(1.);
                     pts[i][0] += ((y - v) as f64 * k).round() as i32;
                     pts[i][1] += ((u - x) as f64 * k).round() as i32;
                 }
@@ -369,6 +405,8 @@ impl Line {
 }
 impl Layer {
     pub fn keep_properties(&mut self, old: &Layer) {
+        self.locked = old.locked;
+        self.hidden = old.hidden;
         self.group = old.group;
         self.x = old.x;
         self.y = old.y;
@@ -550,12 +588,9 @@ pub fn nearest(rgb: [u8; 3], chart: &[Spool]) -> Option<usize> {
     chart
         .iter()
         .enumerate()
-        .min_by_key(|(_, s)| {
-            s.rgb
-                .iter()
-                .zip(rgb)
-                .map(|(a, b)| (i32::from(*a) - i32::from(b)).pow(2))
-                .sum::<i32>()
+        .min_by(|a, b| {
+            zigzag_core::formats::perceptual_distance(rgb, a.1.rgb)
+                .total_cmp(&zigzag_core::formats::perceptual_distance(rgb, b.1.rgb))
         })
         .map(|(i, _)| i)
 }
@@ -610,6 +645,52 @@ impl Line {
 }
 
 impl Project {
+    pub fn view_mask(&self) -> Vec<bool> {
+        let mut ranges = vec![];
+        let Ok(v) = route_indexed(&self.layers, &self.profile, |i, start, skip| {
+            ranges.push((i, start, skip))
+        }) else {
+            return vec![];
+        };
+        let mut visible = vec![true; v.len()];
+        for (i, start, skip) in ranges {
+            if self.layers[i].hidden {
+                visible[start..start + self.layers[i].points.len() - skip].fill(false)
+            }
+        }
+        let mut at = (0, 0);
+        let mut mask = vec![];
+        for (p, show) in v.iter().zip(visible) {
+            let size = expanded_count(p, at, self.trim);
+            if mask.len() + size > MAX {
+                return vec![];
+            };
+            mask.resize(mask.len() + size, show);
+            if p.op != Kind::Trim {
+                at = (p.x, p.y)
+            }
+        }
+        mask
+    }
+    pub fn link_at(&self, index: usize) -> Option<usize> {
+        let mut starts = vec![];
+        let v = route_indexed(&self.layers, &self.profile, |i, start, _| {
+            starts.push((i, start))
+        })
+        .ok()?;
+        let mut prev = (0, 0);
+        let mut n = 0;
+        for (i, p) in v.iter().enumerate() {
+            n += expanded_count(p, prev, self.trim);
+            if index < n {
+                return starts.iter().find(|(_, start)| *start > i).map(|t| t.0);
+            }
+            if p.op != Kind::Trim {
+                prev = (p.x, p.y)
+            }
+        }
+        None
+    }
     /// Map expanded positions to their source, leaving synthesized travel uneditable.
     pub fn source_at(&self, index: usize) -> Option<(usize, usize)> {
         let mut ranges = vec![];
@@ -635,5 +716,12 @@ impl Project {
             }
         }
         None
+    }
+}
+fn expanded_count(p: &Point, at: (i32, i32), trim: usize) -> usize {
+    match p.op {
+        Kind::Trim => trim,
+        Kind::Jump => (((p.x - at.0).abs().max((p.y - at.1).abs()) + 120) / 121).max(1) as usize,
+        _ => 1,
     }
 }

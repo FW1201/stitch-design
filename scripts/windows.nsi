@@ -29,7 +29,7 @@ Section "Stitch Design"
   WriteUninstaller "$INSTDIR\Uninstall.exe"
   CreateShortcut "$SMPROGRAMS\Stitch Design.lnk" "$INSTDIR\stitch-design.exe"
   WriteRegStr HKCU "${UNKEY}" "DisplayName" "Stitch Design 試繡版"
-  WriteRegStr HKCU "${UNKEY}" "DisplayVersion" "0.3.0"
+  WriteRegStr HKCU "${UNKEY}" "DisplayVersion" "0.4.0"
   WriteRegStr HKCU "${UNKEY}" "DisplayIcon" "$INSTDIR\stitch-design.exe"
   WriteRegStr HKCU "${UNKEY}" "UninstallString" '"$INSTDIR\Uninstall.exe"'
 SectionEnd

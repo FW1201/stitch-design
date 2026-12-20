@@ -9,7 +9,7 @@ use std::{
 };
 use zigzag_core::{document::Document, formats, trace};
 pub const FONT: &[u8] = include_bytes!("../assets/NotoSansTC-Regular.otf");
-#[derive(Clone, Serialize, Deserialize, Debug)]
+#[derive(Clone, Serialize, Deserialize, PartialEq, Debug)]
 #[serde(default)]
 pub struct Style {
     pub length: f32,
@@ -55,8 +55,12 @@ impl Default for Style {
         }
     }
 }
-#[derive(Clone, Serialize, Deserialize, Debug)]
+#[derive(Clone, Serialize, Deserialize, PartialEq, Debug)]
 pub struct Layer {
+    #[serde(default)]
+    pub locked: bool,
+    #[serde(default)]
+    pub hidden: bool,
     #[serde(default)]
     pub group: u32,
     #[serde(default)]
@@ -89,6 +93,8 @@ pub struct Layer {
 impl Layer {
     pub fn new(name: &str, points: Vec<Point>) -> Self {
         Self {
+            locked: false,
+            hidden: false,
             inks: vec![],
             group: 0,
             link: Link::Trim,
@@ -139,6 +145,7 @@ impl Layer {
             "沒有可用的落針或圖形過於複雜"
         );
         let mut layer = Self::new(name, points);
+        layer.use_design_colors(&design);
         layer.source = Some(svg);
         if !design.notes.is_empty() {
             layer.note = format!("打版引擎有 {} 項提示，請檢查針跡", design.notes.len())
@@ -149,7 +156,20 @@ impl Layer {
         ensure!(fs::metadata(path)?.len() <= 25_000_000, "來源檔超過 25 MB");
         let bytes = fs::read(path)?;
         let name = path.file_name().unwrap_or_default().to_string_lossy();
-        if name.to_ascii_lowercase().ends_with(".dst") {
+        let legacy = matches!(
+            path.extension()
+                .and_then(|v| v.to_str())
+                .unwrap_or("")
+                .to_ascii_lowercase()
+                .as_str(),
+            "pxp" | "pfd"
+        );
+        if legacy || name.to_ascii_lowercase().ends_with(".dst") {
+            let bytes = if legacy {
+                crate::atelier::embedded(&bytes)?
+            } else {
+                bytes
+            };
             let old = read(&bytes)?;
             let mut layer = Self::new(&name, old.points);
             let s = stats(&layer.points);
@@ -163,6 +183,9 @@ impl Layer {
                     "尺寸相符"
                 }
             );
+            if legacy {
+                layer.note.push_str(" · 僅取出內嵌 DST，保留原始舊檔");
+            }
             layer.original = Some(bytes);
             return Ok(layer);
         }
@@ -179,9 +202,10 @@ impl Layer {
         white: bool,
         speckle: f64,
     ) -> Result<Self> {
-        let svg = trace::trace_bytes(
-            &bytes,
-            &trace::TraceOptions {
+        Self::trace_with(
+            name,
+            bytes,
+            trace::TraceOptions {
                 width_mm: width,
                 speckle_mm: speckle,
                 colors,
@@ -189,8 +213,11 @@ impl Layer {
                 ..Default::default()
             },
         )
-        .context("無法描圖，請改用清晰的圖案")?
-        .svg;
+    }
+    pub fn trace_with(name: &str, bytes: Vec<u8>, opts: trace::TraceOptions) -> Result<Self> {
+        let svg = trace::trace_bytes(&bytes, &opts)
+            .context("無法描圖，請改用清晰的圖案")?
+            .svg;
         let mut l = Self::svg(name, svg)?;
         l.raster = Some(bytes);
         Ok(l)
@@ -234,10 +261,6 @@ pub fn lettering(text: &str, s: &Style, font: &[u8]) -> Result<Layer> {
     }
     let face = ttf_parser::Face::parse(font, 0).map_err(|_| anyhow::anyhow!("字型格式不符"))?;
     let curve = crate::edit::Baseline::new(s)?;
-    ensure!(
-        curve.is_none() || text.lines().count() == 1,
-        "路徑字請逐行加入"
-    );
     let max_len = curve.as_ref().map_or(s.width, |c| c.length.min(s.width));
     let scale = s.height / face.units_per_em() as f32;
     let mut body = String::new();
@@ -306,7 +329,7 @@ pub fn lettering(text: &str, s: &Style, font: &[u8]) -> Result<Layer> {
                 // Compose the glyph matrix here, avoiding OS-specific SVG rotate math.
                 // Stabilize to far below a single DST step before planning stitches.
                 let (sn, cs) = (libm::sinf(angle), libm::cosf(angle));
-                let base = s.height * 0.38;
+                let base = s.height * 0.38 + offset;
                 let (tx, ty) = (cx - mid * cs - base * sn, cy - mid * sn + base * cs);
                 format!(
                     "matrix({:.8} {:.8} {:.8} {:.8} {tx:.5} {ty:.5})",
@@ -369,7 +392,7 @@ pub fn lettering(text: &str, s: &Style, font: &[u8]) -> Result<Layer> {
 pub fn combine(layers: &[Layer]) -> Result<Vec<Point>> {
     route(layers, &Profile::default())
 }
-#[derive(Clone, Serialize, Deserialize, Default)]
+#[derive(Clone, Serialize, Deserialize, PartialEq, Default)]
 pub struct Row {
     #[serde(default)]
     pub layout: Option<Style>,
@@ -383,7 +406,7 @@ pub struct Row {
     pub issue: String,
     pub selected: bool,
 }
-#[derive(Clone, Serialize, Deserialize)]
+#[derive(Clone, Serialize, Deserialize, PartialEq)]
 pub struct Project {
     #[serde(default)]
     pub profile: Profile,
@@ -405,7 +428,7 @@ pub struct Project {
 impl Default for Project {
     fn default() -> Self {
         Self {
-            version: 2,
+            version: 3,
             profile: Profile::default(),
             batch_spool: None,
             external_font: None,
@@ -473,7 +496,7 @@ impl Project {
         ensure!(file.size() <= 64_000_000, "專案過大");
         let mut p: Self = serde_json::from_reader(file.take(64_000_001))?;
         ensure!(
-            (1..=2).contains(&p.version)
+            (1..=3).contains(&p.version)
                 && std::iter::once(&p.style)
                     .chain(
                         p.layers
@@ -519,7 +542,10 @@ impl Project {
                 l.note.clear();
             }
         }
-        p.version = 2;
+        if p.version < 3 {
+            p.sync_colors();
+        }
+        p.version = 3;
         p.profile.validate()?;
         ensure!(
             p.layers
@@ -537,7 +563,7 @@ impl Project {
         let pts = self.planned(&self.layers)?;
         let data = encode(&pts, code, self.trim)?;
         ensure!(
-            stats(&read(&data)?.points).fits(self.hoop[0], self.hoop[1]),
+            self.profile.inside(&read(&data)?.points, self.hoop),
             "路徑超出可繡區"
         );
         Ok(data)

@@ -51,37 +51,26 @@ impl Studio {
                             match self.tab {
                                 0 => {
                                     ui.horizontal(|ui| {
-                                        ui.selectable_value(&mut self.desk.design, 0, "文字排版");
-                                        ui.selectable_value(&mut self.desk.design, 1, "物件屬性");
+                                        ui.selectable_value(&mut self.desk.design, 0, "文字");
+                                        ui.selectable_value(&mut self.desk.design, 1, "物件");
+                                        ui.selectable_value(&mut self.desk.design, 2, "針法");
                                     });
                                     if self.desk.design == 0 {
                                         self.tools(ui)
                                     } else {
-                                        self.properties(ui);
-                                        ui.collapsing("圖形針法", |ui| {
-                                            let s = &mut self.p.style;
-                                            ui.horizontal(|ui| {
-                                                for (i, label) in
-                                                    ["填繡", "緞面", "走針"].iter().enumerate()
-                                                {
-                                                    ui.selectable_value(&mut s.mode, i, *label);
-                                                }
-                                            });
-                                            ui.horizontal(|ui| {
-                                                ui.label("間距");
-                                                val(ui, &mut s.spacing, 0.2, 2., 0.01, " mm");
-                                            });
-                                            ui.horizontal(|ui| {
-                                                ui.label("角度");
-                                                val(ui, &mut s.angle, -180, 180, 1., "°");
-                                            });
-                                            ui.horizontal(|ui| {
-                                                ui.label("拉力補償");
-                                                val(ui, &mut s.pull, 0., 2., 0.05, " mm");
-                                            });
-                                            ui.checkbox(&mut s.underlay, "底針");
-                                        });
-                                        self.nodes(ui);
+                                        if self.desk.design == 1 {
+                                            self.properties(ui);
+                                        }
+                                        self.workshop(ui);
+                                        if self.desk.design == 1
+                                            && self
+                                                .p
+                                                .layers
+                                                .get(self.chosen)
+                                                .is_some_and(|l| !l.locked)
+                                        {
+                                            self.nodes(ui);
+                                        }
                                     }
                                 }
                                 1 => self.batch_panel(ui),
@@ -164,14 +153,38 @@ impl Studio {
                         ui.checkbox(&mut self.white, "移除白色");
                         ui.label("移除細節");
                         val(ui, &mut self.ctl.speckle, 0., 5., 0.1, " mm");
+                        ui.checkbox(&mut self.bench.auto, "自動分色");
+                        ui.checkbox(&mut self.bench.detect, "細線走針");
+                        ui.checkbox(&mut self.bench.stack, "保留色塊重疊");
+                        if self.bench.detect {
+                            val(ui, &mut self.bench.thin, 0.1, 8., 0.1, " mm");
+                        }
+                        ui.label("細節");
+                        val(ui, &mut self.bench.detail, 0., 100., 1., " %");
+                        if !self.desk.chart.is_empty() {
+                            ui.checkbox(&mut self.bench.match_chart, "對應常用線庫");
+                        }
                         if ui.button("重新描圖").clicked() {
-                            match Layer::trace_raster(
+                            let opts = zigzag_core::trace::TraceOptions {
+                                width_mm: self.width,
+                                colors: if self.bench.auto { 0 } else { self.colors },
+                                remove_background: self.white,
+                                speckle_mm: self.ctl.speckle,
+                                detail: self.bench.detail,
+                                lines: self.bench.detect,
+                                line_width_mm: self.bench.thin,
+                                stacked: self.bench.stack,
+                                threads: if self.bench.match_chart {
+                                    self.desk.chart.iter().map(|s| s.rgb).collect()
+                                } else {
+                                    vec![]
+                                },
+                                ..Default::default()
+                            };
+                            match Layer::trace_with(
                                 &layer.name,
                                 layer.raster.clone().unwrap_or_default(),
-                                self.width,
-                                self.colors,
-                                self.white,
-                                self.ctl.speckle,
+                                opts,
                             ) {
                                 Ok(l) => layer = l,
                                 Err(e) => self.status = e.to_string(),
@@ -359,12 +372,19 @@ impl Studio {
     pub(super) fn locate(&mut self, at: usize, total: usize) {
         self.play = false;
         self.ctl.hotspot = Some(at);
+        self.bench.link = None;
         if let Some((layer, point)) = self.p.source_at(at) {
             self.chosen = layer;
             self.point = point;
             self.ctl.overwrite = false;
         } else {
-            self.status = "這是自動產生的移框、接線或換色，請到走線設計調整。".into()
+            self.bench.link = self.p.link_at(at);
+            if let Some(i) = self.bench.link {
+                self.chosen = i;
+                self.status = format!("自動接線 → 第 {} 件 · 可直接開啟走線設計", i + 1)
+            } else {
+                self.status = "結尾自動回原點".into()
+            }
         }
         self.progress = ((at + 1) as f32 / total.max(1) as f32).min(1.);
     }
@@ -434,6 +454,9 @@ impl Studio {
         let Some(l) = self.p.layers.get(self.chosen) else {
             return;
         };
+        if l.locked {
+            return;
+        }
         let pos = |p: &Point| mid + vec2((p.x + l.x) as f32, -((p.y + l.y) as f32)) * k / 10.;
         if let Some(p) = l.points.get(self.point) {
             paint.circle_stroke(pos(p), 6., Stroke::new(2.0_f32, FG));
@@ -499,6 +522,7 @@ impl Studio {
         };
         self.ctl.preview = None;
         self.ctl.progress = 0;
+        self.bench.proof = false;
         self.ctl.job = Some(Job::start(
             self.p.clone(),
             if self.p.custom {
@@ -519,7 +543,9 @@ impl Studio {
             match job.rx.try_recv() {
                 Ok(Update::Progress(i, done)) => {
                     self.ctl.progress = i;
-                    self.status = if done {
+                    self.status = if self.bench.proof {
+                        "產生樣張"
+                    } else if done {
                         "寫入及回讀"
                     } else {
                         "逐件檢查"
@@ -529,6 +555,7 @@ impl Studio {
                 Ok(Update::Finished(p, t)) => {
                     self.p = *p;
                     self.status = t;
+                    self.bench.proof = false;
                     self.ctl.job = None;
                     self.ctl.review = false;
                     self.history.clear();
@@ -597,6 +624,13 @@ impl Studio {
         ui.checkbox(&mut self.strict, "有異常就整批暫停");
         if primary(ui, "逐件預檢") {
             self.run_batch(false)
+        }
+        if ui
+            .button("逐件樣張與配線表 ZIP")
+            .on_hover_text("包含全部勾選列與姓名，請保存在私人資料夾。")
+            .clicked()
+        {
+            self.desk.print = true;
         }
         if ui.button("另存本機檢查表").clicked()
             && let Some(p) = FileDialog::new().set_file_name("Report.csv").save_file()
@@ -853,7 +887,7 @@ impl Studio {
         };
         if let Ok(p) = Project::load(std::path::Path::new(if scene == "C" {
             "work/批次練習.stitch"
-        } else if scene == "T" || scene == "O" {
+        } else if matches!(scene.as_str(), "T" | "O" | "P" | "V" | "B") {
             "work/Studio03/三色走線練習.stitch"
         } else {
             "work/山海弧字.stitch"
@@ -872,6 +906,21 @@ impl Studio {
                 self.desk.line.knots = vec![[-340, -185], [-140, -222], [140, -222], [340, -185]];
             }
             self.chosen = self.p.layers.len().saturating_sub(1);
+            if scene == "P" || scene == "V" {
+                self.chosen = 0;
+                self.desk.design = if scene == "P" { 2 } else { 1 };
+                self.bench.ops.mode = 9;
+                self.bench.nodes = scene == "V";
+                self.ctl.swatch = [88, 216, 188];
+                self.zoom = 1.24;
+            }
+            if scene == "O" {
+                self.p.profile.oval = true;
+                self.p.profile.inset = 2.;
+                self.p.profile.fabric_mm = 0.4;
+                self.p.profile.waste = 10.;
+            }
+
             self.tab = match scene.as_str() {
                 "C" => 1,
                 "T" => 3,

@@ -112,6 +112,10 @@ pub fn import_sheet(path: &Path, page: usize) -> Result<Vec<Row>> {
 }
 impl Project {
     pub fn compose(&self, row: &Row, font: &[u8]) -> Result<(Vec<u8>, String)> {
+        let (layers, note) = self.row_layers(row, font)?;
+        self.bake_row(row, &layers, note)
+    }
+    fn row_layers(&self, row: &Row, font: &[u8]) -> Result<(Vec<Layer>, String)> {
         ensure!(!row.hold, "請確認原始資料與前導零");
         ensure!(valid_code(&row.code), "代碼須為 1–8 碼大寫英數");
         ensure!(!row.name.trim().is_empty(), "姓名空白");
@@ -129,12 +133,18 @@ impl Project {
         let note = extra.note.clone();
         let mut layers = self.layers.clone();
         layers.push(extra);
-        self.check_schedule(&layers)?;
-        let pts = self.planned(&layers)?;
+        Ok((layers, note))
+    }
+    fn bake_row(&self, row: &Row, layers: &[Layer], note: String) -> Result<(Vec<u8>, String)> {
+        self.check_schedule(layers)?;
+        let pts = self.planned(layers)?;
         let bytes = encode(&pts, &row.code, self.trim)?;
         let decoded = read(&bytes)?;
         let s = stats(&decoded.points);
-        ensure!(s.fits(self.hoop[0], self.hoop[1]), "移框超出範圍");
+        ensure!(
+            self.profile.inside(&decoded.points, self.hoop),
+            "移框超出範圍"
+        );
         let (w, h) = s.size();
         let advisory = crate::edit::warnings(&decoded.points, self.trim, 12);
         let warning = advisory
@@ -264,4 +274,87 @@ pub fn report(rows: &[Row], path: &Path) -> Result<()> {
         ])?;
     }
     crate::transfer::save_new(path, &w.into_inner()?)
+}
+
+impl Project {
+    /// Build a private set of proofs without consuming or marking any work order.
+    pub fn proofs(
+        &self,
+        font: &[u8],
+        strict: bool,
+        mut tick: impl FnMut(usize) -> Result<()>,
+    ) -> Result<(Vec<u8>, usize, usize)> {
+        use std::io::{Cursor, Write};
+        let mut z = zip::ZipWriter::new(Cursor::new(vec![]));
+        let options = zip::write::SimpleFileOptions::default()
+            .compression_method(zip::CompressionMethod::Deflated);
+        let mut index = csv::Writer::from_writer(vec![239, 187, 191]);
+        index.write_record(["列", "代碼", "狀態", "針數", "單件分鐘", "備線 m"])?;
+        let mut seen = HashSet::new();
+        let mut dup = HashSet::new();
+        for r in &self.rows {
+            if !seen.insert(&r.code) {
+                dup.insert(&r.code);
+            }
+        }
+        let (mut n, mut bad, mut size) = (0, 0, 0usize);
+        for (i, r) in self.rows.iter().enumerate().filter(|(_, r)| r.selected) {
+            tick(i + 1)?;
+            let result = (|| -> Result<_> {
+                ensure!(!dup.contains(&r.code), "代碼重複");
+                let (layers, note) = self.row_layers(r, font)?;
+                let (bytes, _) = self.bake_row(r, &layers, note)?;
+                let v = read(&bytes)?.points;
+                let slots = self.schedule(&layers);
+                let mut profile = self.profile.clone();
+                profile.title = format!("{} · {} {}", profile.title, r.name, r.id);
+                let html = crate::sheet::card(&v, &slots, &r.code, &profile, self.trim, self.hoop)?;
+                let info = crate::sheet::inspect(&v, self.trim, &profile);
+                Ok((
+                    html,
+                    crate::sheet::thread_csv(&slots, &info)?,
+                    stats(&v).stitches,
+                    info,
+                ))
+            })();
+            let line = if r.line > 0 { r.line } else { i + 2 };
+            match result {
+                Ok((html, csv, st, info)) => {
+                    size += html.len() + csv.len();
+                    ensure!(size <= 192_000_000, "樣張過多，請分批");
+                    for (suffix, content) in [("html", html), ("csv", csv)] {
+                        z.start_file(format!("{}.{}", r.code, suffix), options)?;
+                        z.write_all(&content)?;
+                    }
+                    index.write_record([
+                        line.to_string(),
+                        r.code.clone(),
+                        "通過".into(),
+                        st.to_string(),
+                        format!("{:.2}", info.seconds / 60.),
+                        format!("{:.3}", info.supply / 1000.),
+                    ])?;
+                    n += 1;
+                }
+                Err(e) => {
+                    bad += 1;
+                    if strict {
+                        anyhow::bail!("第 {line} 列 · {e}，未產生樣張包")
+                    }
+                    index.write_record([
+                        line.to_string(),
+                        String::new(),
+                        format!("略過 · {e}"),
+                        String::new(),
+                        String::new(),
+                        String::new(),
+                    ])?;
+                }
+            }
+        }
+        ensure!(n > 0, "沒有勾選可產生樣張的合格列");
+        z.start_file("Index.csv", options)?;
+        z.write_all(&index.into_inner()?)?;
+        Ok((z.finish()?.into_inner(), n, bad))
+    }
 }

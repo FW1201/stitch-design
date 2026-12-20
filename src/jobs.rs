@@ -100,3 +100,29 @@ impl Job {
         Self { rx, cancel }
     }
 }
+
+impl Job {
+    pub fn proofs(p: Project, font: Option<Vec<u8>>, strict: bool, path: PathBuf) -> Self {
+        let cancel = Arc::new(AtomicBool::new(false));
+        let flag = cancel.clone();
+        let (tx, rx) = channel();
+        thread::spawn(move || {
+            let result = p
+                .proofs(font.as_deref().unwrap_or(FONT), strict, |i| {
+                    ensure!(!flag.load(Ordering::Relaxed), "已取消樣張");
+                    let _ = tx.send(Update::Progress(i, false));
+                    Ok(())
+                })
+                .and_then(|(data, n, bad)| {
+                    ensure!(!flag.load(Ordering::Relaxed), "已取消樣張");
+                    crate::transfer::save_new(&path, &data)?;
+                    Ok(format!("已另存 {n} 份樣張，略過 {bad} 筆。送出進度不變。"))
+                });
+            let _ = tx.send(Update::Finished(
+                Box::new(p),
+                result.unwrap_or_else(|e| format!("樣張未完成 · {e:#}")),
+            ));
+        });
+        Self { rx, cancel }
+    }
+}

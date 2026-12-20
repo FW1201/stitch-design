@@ -12,7 +12,7 @@ pub(super) struct Desk {
     pub isolate: bool,
     pub drawing: bool,
     pub line: Line,
-    pub clip: Option<Layer>,
+
     pub print: bool,
     pub snap: bool,
     pub scale: f32,
@@ -32,7 +32,7 @@ fn color(s: &Spool) -> Color32 {
     let [r, g, b] = s.rgb;
     Color32::from_rgb(r, g, b)
 }
-fn swatch(ui: &mut Ui, c: Color32, text: &str, selected: bool) -> Response {
+pub(super) fn swatch(ui: &mut Ui, c: Color32, text: &str, selected: bool) -> Response {
     let (rect, r) = ui.allocate_exact_size(vec2(ui.available_width(), 38.), Sense::click());
     let paint = ui.painter_at(rect);
     paint.rect_filled(
@@ -146,7 +146,14 @@ impl Studio {
             if i != 0 && l.color {
                 slot += 1
             }
-            let label = format!("{:02}　{}", i + 1, l.name);
+            let label = format!(
+                "{:02} {}{}{}{}",
+                i + 1,
+                if l.locked { "鎖 " } else { "" },
+                if l.hidden { "隱 " } else { "" },
+                if l.group != 0 { "組 " } else { "" },
+                l.name
+            );
             let r = swatch(
                 ui,
                 self.thread_color(slot),
@@ -164,6 +171,8 @@ impl Studio {
                 } else {
                     self.desk.multi.clear();
                 }
+                self.bench.nodes = false;
+                self.bench.drag = None;
                 self.chosen = i;
                 self.point = 0;
                 self.ctl.overwrite = false;
@@ -183,13 +192,11 @@ impl Studio {
         ui.horizontal(|ui| {
             if ui
                 .button("複製")
-                .on_hover_text("新增偏移 1 mm 的副本")
+                .on_hover_text("複製所有選取物件並偏移 1 mm")
                 .clicked()
-                && let Some(mut l) = self.p.layers.get(self.chosen).cloned()
             {
-                l.x += 10;
-                l.y -= 10;
-                self.add(Ok(l));
+                self.copy_set(false);
+                self.paste_set();
             }
             if ui.button("往前").clicked() && self.chosen > 0 {
                 self.swap(self.chosen - 1)
@@ -200,6 +207,12 @@ impl Studio {
         });
     }
     fn swap(&mut self, to: usize) {
+        if self.p.layers.get(to).is_none_or(|l| l.locked)
+            || self.p.layers.get(self.chosen).is_none_or(|l| l.locked)
+        {
+            self.status = "請先解鎖物件".into();
+            return;
+        }
         let mut ids: Vec<_> = (0..self.p.layers.len()).collect();
         ids.swap(self.chosen, to);
         self.checkpoint();
@@ -260,6 +273,10 @@ impl Studio {
     }
     pub(super) fn properties(&mut self, ui: &mut Ui) {
         title(ui, "花樣屬性");
+        if self.selected().iter().any(|&i| self.p.layers[i].locked) {
+            ui.small("有物件鎖定，解鎖後可進行群組變形。");
+            return;
+        }
         self.align_tools(ui);
         let Some(l) = self.p.layers.get(self.chosen) else {
             ui.label("請選取底片物件");
@@ -287,32 +304,23 @@ impl Studio {
                 }
             }
         });
-        ui.small("變形套用到針點。底針與密度需重新核對。");
+        ui.checkbox(&mut self.bench.regenerate, "由向量與走線重算密度");
+        ui.small("文字重算後轉輪廓。原始 DST 或手改物件僅變形針點。");
         if change > 0 {
-            let mut copy = l.clone();
-            if change == 6 {
-                copy.x = 0;
-                copy.y = 0
-            } else {
-                for p in &mut copy.points {
-                    let (x, y) = (p.x, p.y);
-                    let r = self.desk.scale / 100.;
-                    (p.x, p.y) = match change {
-                        1 => ((x as f32 * r).round() as i32, (y as f32 * r).round() as i32),
-                        2 => (-y, x),
-                        3 => (y, -x),
-                        4 => (-x, y),
-                        _ => (x, -y),
-                    };
+            let ids = self.selected();
+            let mut next = self.p.clone();
+            match next.transform_set(
+                &ids,
+                change,
+                self.desk.scale as f64 / 100.,
+                self.bench.regenerate,
+            ) {
+                Ok(()) => {
+                    self.checkpoint();
+                    self.p = next;
+                    self.status = format!("已變形 {} 件，請檢查重疊和針距", ids.len())
                 }
-                copy.modified = true;
-                copy.reusable = false;
-            }
-            if let Err(e) = expand(&copy.points, self.p.trim) {
-                self.status = e.to_string()
-            } else {
-                self.checkpoint();
-                self.p.layers[self.chosen] = copy;
+                Err(e) => self.status = e.to_string(),
             }
         }
         if ui.button("編輯這個物件的線色").clicked() {
@@ -525,7 +533,7 @@ impl Studio {
             }
         }
         ui.collapsing("自動安排順序", |ui| {
-            ui.small("同色單色物件依鄰近入針點排序，可能改變疊繡。");
+            ui.small("鎖定、群組、多色、手改與 DST 會留在原位，請重看疊繡。");
             if ui.button("同色內縮短移框").clicked() {
                 self.optimize(false)
             }
@@ -535,63 +543,17 @@ impl Studio {
         });
     }
     fn optimize(&mut self, group: bool) {
-        let layers = &self.p.layers;
-        if layers.len() < 2
-            || layers.len() > 2000
-            || layers.iter().any(|l| {
-                l.parts() != 1 || l.original.is_some() || l.modified || l.points.is_empty()
-            })
-        {
-            self.status = "需 2 至 2,000 個單色物件，排除 DST 及手改針跡".into();
-            return;
-        }
-        let mut left: Vec<usize> = (0..layers.len()).collect();
-        let mut order = vec![];
-        let mut pos = (0, 0);
-        while !left.is_empty() {
-            let first = &layers[left[0]].inks[0];
-            let count = if group {
-                left.len()
-            } else {
-                1 + left
-                    .iter()
-                    .skip(1)
-                    .take_while(|&&i| !layers[i].color && &layers[i].inks[0] == first)
-                    .count()
-            };
-            let at = left
-                .iter()
-                .take(count)
-                .enumerate()
-                .min_by_key(|(_, idx)| {
-                    let l = &layers[**idx];
-                    let a = l.points[0];
-                    let different = order
-                        .last()
-                        .is_some_and(|&p: &usize| layers[p].inks[0] != l.inks[0]);
-                    (
-                        different,
-                        i64::from(a.x + l.x - pos.0).pow(2) + i64::from(a.y + l.y - pos.1).pow(2),
-                    )
-                })
-                .unwrap()
-                .0;
-            let i = left.remove(at);
-            let l = &layers[i];
-            let b = l.points.last().unwrap();
-            pos = (b.x + l.x, b.y + l.y);
-            order.push(i);
-        }
-        self.checkpoint();
-        if self.p.move_order(&order).is_ok() {
-            if group {
-                for i in 1..self.p.layers.len() {
-                    self.p.layers[i].color = self.p.layers[i].inks != self.p.layers[i - 1].inks;
-                }
+        let mut p = self.p.clone();
+        match p.arrange(group) {
+            Ok((a, b)) => {
+                self.checkpoint();
+                self.p = p;
+                self.chosen = 0;
+                self.desk.multi.clear();
+                self.desk.edit_line = None;
+                self.status = format!("移框 {a:.1} → {b:.1} mm，請核對疊繡順序。");
             }
-            self.chosen = 0;
-            self.status = "已重新排序，請核對重疊處及換色，必要時復原".into();
-            self.desk.edit_line = None;
+            Err(e) => self.status = e.to_string(),
         }
     }
     pub(super) fn line_editor(&mut self, ui: &mut Ui) {
@@ -605,11 +567,23 @@ impl Studio {
             }
             if let Some(l) = self.p.layers.get(self.chosen)
                 && let Some(line) = l.line.clone()
-                && !l.modified
-                && ui.button("編輯原走線").clicked()
+                && !l.locked
+                && ui
+                    .button(if l.modified {
+                        "由原走線重建副本"
+                    } else {
+                        "編輯原走線"
+                    })
+                    .clicked()
             {
                 self.desk.line = line;
-                self.desk.edit_line = Some(self.chosen);
+                self.desk.edit_line = (!l.modified).then_some(self.chosen);
+                if l.modified {
+                    for p in &mut self.desk.line.knots {
+                        p[0] += l.x;
+                        p[1] += l.y;
+                    }
+                }
                 self.desk.drawing = true;
             }
             ui.small("在畫布點選轉折點，完成後產生落針。");
@@ -731,6 +705,7 @@ impl Studio {
                 if let Some(old) = self.p.layers.get(i)
                     && old.line.is_some()
                     && !old.modified
+                    && !old.locked
                 {
                     l.keep_properties(old);
                     self.checkpoint();
@@ -825,6 +800,15 @@ impl Studio {
     }
     pub(super) fn records(&mut self, ui: &mut Ui) {
         title(ui, "下針點明細");
+        if let Some(i) = self.bench.link
+            && i < self.p.layers.len()
+            && ui.button(format!("編輯第 {} 件接線", i + 1)).clicked()
+        {
+            self.chosen = i;
+            self.tab = 4;
+            self.bench.link = None;
+        }
+
         ui.checkbox(&mut self.desk.only_events, "只看換色與跳針");
         if let Ok(v) = route(&self.p.layers, &self.p.profile).and_then(|v| expand(&v, self.p.trim))
         {
@@ -863,12 +847,26 @@ impl Studio {
     pub(super) fn machine(&mut self, ui: &mut Ui) {
         title(ui, "機器設定");
         ui.strong("Tajima　TEMX-C1501");
-        ui.small("可繡區 · 以原點為中心（mm）");
+        ui.small("可繡區 · 寬 × 高（mm）");
         let before = (self.p.hoop, self.p.trim, self.p.profile.clone());
         ui.horizontal(|ui| {
             val(ui, &mut self.p.hoop[0], 1., 1000., 1., "");
             ui.label("×");
             val(ui, &mut self.p.hoop[1], 1., 1000., 1., "");
+        });
+        ui.horizontal(|ui| {
+            ui.selectable_value(&mut self.p.profile.oval, false, "矩形框");
+            ui.selectable_value(&mut self.p.profile.oval, true, "橢圓框");
+        });
+        ui.collapsing("安全內縮與框中心", |ui| {
+            let c = &mut self.p.profile;
+            ui.horizontal(|ui| {
+                ui.label("內縮");
+                val(ui, &mut c.inset, 0., 200., 0.1, " mm");
+            });
+            ui.small("框中心相對原點 · 0.1 mm");
+            let [x, y] = &mut c.frame_center;
+            pair(ui, x, y);
         });
         ui.horizontal(|ui| {
             ui.label("切線連跳");
@@ -908,6 +906,22 @@ impl Studio {
         ui.horizontal(|ui| {
             ui.label("連繡估算");
             val(ui, &mut c.copies, 1, 9999, 1., " 件");
+        });
+        ui.collapsing("備線與工時校正", |ui| {
+            for (label, value, min, max, unit) in [
+                ("布厚", &mut c.fabric_mm, 0., 20., " mm"),
+                ("耗損", &mut c.waste, 0., 200., " %"),
+                ("線尾", &mut c.tail_mm, 0., 500., " mm"),
+                ("準備", &mut c.setup_secs, 0., 3600., " 秒"),
+                ("換件", &mut c.exchange_secs, 0., 3600., " 秒"),
+                ("效率", &mut c.efficiency, 1., 100., " %"),
+            ] {
+                ui.horizontal(|ui| {
+                    ui.label(label);
+                    val(ui, value, min, max, 0.1, unit);
+                });
+            }
+            ui.small("按落針數、布厚、段數與切線估算，請依試繡耗用校正。");
         });
         ui.collapsing("針距提示及時間估算", |ui| {
             ui.small("只用於統計，不改變原始針點或面板速度。");
@@ -972,11 +986,13 @@ impl Studio {
         ui.label(format!(
             "估計 {} 件 {:.1} 分鐘",
             c.copies,
-            c.copies as f64 * info.seconds / 60.
+            info.total_seconds / 60.
         ));
         ui.small(format!(
-            "長針 {} 處　長跳 {} 處　線長未含耗損",
-            info.large, info.far
+            "長針 {} 處　長跳 {} 處　備線 {:.2} m",
+            info.large,
+            info.far,
+            info.supply * c.copies as f64 / 1000.
         ));
         if self.ctl.review {
             ui.collapsing("換色順序與針位", |ui| {
@@ -1011,7 +1027,7 @@ impl Studio {
             ui.separator();
         }
     }
-    fn local_file(&mut self, name: &str, data: Result<Vec<u8>>) {
+    pub(super) fn local_file(&mut self, name: &str, data: Result<Vec<u8>>) {
         match data {
             Ok(bytes) => {
                 if let Some(path) = FileDialog::new().set_file_name(name).save_file() {
@@ -1083,7 +1099,7 @@ impl Studio {
     pub(super) fn desk_dialogs(&mut self, _ctx: &eg::Context) {
         if std::mem::take(&mut self.desk.print) {
             if self.tab == 1 {
-                self.status = "請先開啟單件花樣再列印，批次資料可另存檢查表".into();
+                self.proof_dialog();
                 return;
             }
             let data = self
@@ -1118,7 +1134,7 @@ fn bounds(l: &Layer) -> Option<[i32; 4]> {
     (b[0] <= b[2]).then_some(b)
 }
 impl Studio {
-    fn selected(&self) -> Vec<usize> {
+    pub(super) fn selected(&self) -> Vec<usize> {
         let groups: Vec<_> = self
             .desk
             .multi
@@ -1140,6 +1156,10 @@ impl Studio {
     }
     pub(super) fn group(&mut self, clear: bool) {
         let ids = self.selected();
+        if ids.iter().any(|&i| self.p.layers[i].locked) {
+            self.status = "請先解鎖群組物件".into();
+            return;
+        }
         if ids.len() < 2 {
             return;
         }
@@ -1226,7 +1246,7 @@ impl Studio {
                     .iter()
                     .enumerate()
                     .rev()
-                    .find(|(_, l)| box_for(l).is_some_and(|b| b.contains(q)))
+                    .find(|(_, l)| !l.hidden && box_for(l).is_some_and(|b| b.contains(q)))
                     .map(|(i, _)| i);
                 if let Some(i) = pick {
                     if r.ctx.input(|i| i.modifiers.shift) {
@@ -1253,7 +1273,9 @@ impl Studio {
                     if self.selected().len() > 1 {
                         self.desk.design = 1;
                     }
-                    if r.drag_started() {
+                    if r.drag_started()
+                        && !self.selected().iter().any(|&id| self.p.layers[id].locked)
+                    {
                         self.checkpoint();
                         self.desk.anchor = Some(q);
                         self.desk.moving = self
@@ -1285,7 +1307,9 @@ impl Studio {
             self.desk.anchor = None;
         }
         for i in self.selected() {
-            if let Some(b) = box_for(&self.p.layers[i]) {
+            if !self.p.layers[i].hidden
+                && let Some(b) = box_for(&self.p.layers[i])
+            {
                 paint.rect_stroke(
                     b,
                     2.,
@@ -1313,6 +1337,7 @@ impl Studio {
         };
         let mut current = self.p.layers[idx].inks[part].clone();
         current.needle = 0;
+        self.catalog_ui(ui, idx, part, &current);
         ui.horizontal(|ui| {
             if ui.button("收藏此線").clicked()
                 && !self.desk.chart.contains(&current)
@@ -1349,7 +1374,7 @@ impl Studio {
             }
             if ui
                 .button("最近色")
-                .on_hover_text("以 RGB 距離找色，實際繡線請對實體色卡")
+                .on_hover_text("以 CIEDE2000 色差找色，實際繡線請對實體色卡")
                 .clicked()
                 && let Some(i) = nearest(current.rgb, &self.desk.chart)
             {

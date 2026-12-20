@@ -35,6 +35,12 @@ jobs:
           name: studio-${{ matrix.os }}
           path: work/Studio03/STUDIO03.DST
           if-no-files-found: error
+      - run: cargo run --release --locked --example atelier
+      - uses: actions/upload-artifact@v4
+        with:
+          name: gradient-${{ matrix.os }}
+          path: work/Studio04/DEMO09.DST
+          if-no-files-found: error
       - if: runner.os == 'macOS'
         run: bash scripts/package-mac.sh
       - if: runner.os == 'Windows'
@@ -60,7 +66,12 @@ jobs:
       - uses: actions/download-artifact@v4
         with:
           pattern: studio-*
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: gradient-*
       - run: |
+          sha256sum gradient-*/DEMO09.DST
+          cmp gradient-macos-latest/DEMO09.DST gradient-windows-latest/DEMO09.DST
           sha256sum studio-*/STUDIO03.DST
           cmp studio-macos-latest/STUDIO03.DST studio-windows-latest/STUDIO03.DST
           sha256sum */HILL0001.DST

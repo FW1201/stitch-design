@@ -43,7 +43,7 @@ pub fn validate(data: &[u8]) -> bool {
     ttf_parser::Face::parse(data, 0).is_ok()
 }
 pub fn layout(text: &str, s: &Style, font: &[u8]) -> Result<Layer> {
-    ensure!(s.arc == 0. && s.path.is_empty(), "沿路徑排版請使用輪廓字型");
+    let curve = crate::edit::Baseline::new(s)?;
     let mut map = BTreeMap::new();
     let mut base = BTreeMap::new();
     if let Some(data) = font.strip_prefix(b"STF1\n") {
@@ -70,85 +70,105 @@ pub fn layout(text: &str, s: &Style, font: &[u8]) -> Result<Layer> {
             map.insert(ch, pts);
         }
     }
-    ensure!(!text.contains('\n'), "針跡字庫請分行加入");
-    let mut items = vec![];
-    let mut length = 0.;
-    let h = s.height * 10.;
-    for ch in text.chars() {
-        if ch.is_whitespace() {
-            length += h / 2.;
-            items.push((vec![], h / 2.));
+    let mut points = vec![];
+    let rows = text.lines().count();
+    for (row, line) in text.lines().enumerate() {
+        if line.trim().is_empty() {
             continue;
         }
-        let glyph = map.get(&ch).with_context(|| format!("字庫缺字「{ch}」"))?;
-        ensure!(
-            glyph
-                .iter()
-                .all(|p| p.x.unsigned_abs() <= 99999 && p.y.unsigned_abs() <= 99999),
-            "字形座標超出限制"
-        );
-        let ink: Vec<_> = glyph.iter().filter(|p| p.op == Kind::Sew).collect();
-        let min_x = ink.iter().map(|p| p.x).min().context("字形無落針")?;
-        let max_x = ink.iter().map(|p| p.x).max().unwrap();
-        let min_y = ink.iter().map(|p| p.y).min().unwrap();
-        let max_y = ink.iter().map(|p| p.y).max().unwrap();
-        let scale = h / if max_y == min_y {
-            (max_x - min_x).max(1)
-        } else {
-            max_y - min_y
-        } as f32;
-        let width = (max_x - min_x) as f32 * scale;
-        let advance = if s.vertical { h } else { width.max(h * 0.2) };
-        let at = |x, y| {
-            (
-                ((x - min_x) as f32 * scale - width / 2.),
-                ((y - min_y) as f32 * scale - h / 2. + base.get(&ch).copied().unwrap_or(0.) * 10.),
-            )
-        };
-        let mut pts = vec![];
-        let (x, y) = at(0, 0);
-        if !font.starts_with(b"BX001") {
-            pts.push((x, y, Kind::Jump))
-        }
-        for p in glyph {
-            let (x, y) = at(p.x, p.y);
-            pts.push((x, y, p.op));
-        }
-        length += advance;
-        items.push((pts, advance));
-    }
-    let gaps = (items.len() - 1) as f32;
-    let limit = s.width * 10.;
-    let gap = if s.fit_gap && gaps > 0. {
-        (s.gap * 10.).min(((limit - length) / gaps).max(0.))
-    } else {
-        s.gap * 10.
-    };
-    let total = length + gap * gaps;
-    let ratio = (limit / total).min(1.);
-    ensure!(
-        ratio >= 1. || (s.fit_width && ratio * 100. >= s.minimum),
-        "字庫排版過長"
-    );
-    let mut pos = -total / 2.;
-    let mut points = vec![];
-    for (pts, advance) in items {
-        if let Some(&Point { x, y, .. }) = points.last()
-            && !pts.is_empty()
-        {
-            points.push(Point::new(x, y, Kind::Trim))
-        }
-        for (x, y, op) in pts {
-            let offset = pos + advance / 2.;
-            let (a, b) = if s.vertical {
-                (x, (y - offset) * ratio)
+        let across = (row as f32 - (rows - 1) as f32 * 0.5) * (s.height + s.gap) * 10.;
+        let mut items = vec![];
+        let mut length = 0.;
+        let h = s.height * 10.;
+        for ch in line.chars() {
+            if ch.is_whitespace() {
+                length += h / 2.;
+                items.push((vec![], h / 2.));
+                continue;
+            }
+            let glyph = map.get(&ch).with_context(|| format!("字庫缺字「{ch}」"))?;
+            ensure!(
+                glyph
+                    .iter()
+                    .all(|p| p.x.unsigned_abs() <= 99999 && p.y.unsigned_abs() <= 99999),
+                "字形座標超出限制"
+            );
+            let ink: Vec<_> = glyph.iter().filter(|p| p.op == Kind::Sew).collect();
+            let min_x = ink.iter().map(|p| p.x).min().context("字形無落針")?;
+            let max_x = ink.iter().map(|p| p.x).max().unwrap();
+            let min_y = ink.iter().map(|p| p.y).min().unwrap();
+            let max_y = ink.iter().map(|p| p.y).max().unwrap();
+            let scale = h / if max_y == min_y {
+                (max_x - min_x).max(1)
             } else {
-                ((x + offset) * ratio, y)
+                max_y - min_y
+            } as f32;
+            let width = (max_x - min_x) as f32 * scale;
+            let advance = if s.vertical { h } else { width.max(h * 0.2) };
+            let at = |x, y| {
+                (
+                    ((x - min_x) as f32 * scale - width / 2.),
+                    ((y - min_y) as f32 * scale - h / 2.
+                        + base.get(&ch).copied().unwrap_or(0.) * 10.),
+                )
             };
-            ensure!(a.abs() <= 99999. && b.abs() <= 99999., "字形超出可用範圍");
-            points.push(Point::new(a.round() as i32, b.round() as i32, op));
+            let mut pts = vec![];
+            let (x, y) = at(0, 0);
+            if !font.starts_with(b"BX001") {
+                pts.push((x, y, Kind::Jump))
+            }
+            for p in glyph {
+                let (x, y) = at(p.x, p.y);
+                pts.push((x, y, p.op));
+            }
+            length += advance;
+            items.push((pts, advance));
         }
-        pos += advance + gap;
+        let gaps = (items.len() - 1) as f32;
+        let limit = curve.as_ref().map_or(s.width, |c| s.width.min(c.length)) * 10.;
+        let gap = if s.fit_gap && gaps > 0. {
+            (s.gap * 10.).min(((limit - length) / gaps).max(0.))
+        } else {
+            s.gap * 10.
+        };
+        let total = length + gap * gaps;
+        let ratio = (limit / total).min(1.);
+        ensure!(
+            ratio >= 1. || (s.fit_width && ratio * 100. >= s.minimum),
+            "字庫排版過長"
+        );
+        let mut pos = -total / 2.;
+        let align = match s.align {
+            0 => -0.5,
+            2 => 0.5,
+            _ => 0.,
+        };
+        let axis = (curve.as_ref().map_or(limit, |c| c.length * 10.) - total * ratio) * align;
+        for (pts, advance) in items {
+            if let Some(&Point { x, y, .. }) = points.last()
+                && !pts.is_empty()
+            {
+                points.push(Point::new(x, y, Kind::Trim))
+            }
+            for (x, y, op) in pts {
+                let offset = pos + advance / 2.;
+                let (a, b) = if let Some(c) = &curve {
+                    let (cx, cy, t) = c.at(c.length * 0.5 + (offset * ratio + axis) / 10.);
+                    let (u, v) = (libm::cosf(t), libm::sinf(t));
+                    (
+                        cx * 10. + x * ratio * u + (y - across) * v,
+                        -cy * 10. - x * ratio * v + (y - across) * u,
+                    )
+                } else if s.vertical {
+                    (x + across, (y - offset) * ratio - axis)
+                } else {
+                    ((x + offset) * ratio + axis, y - across)
+                };
+                ensure!(a.abs() <= 99999. && b.abs() <= 99999., "字形超出可用範圍");
+                points.push(Point::new(a.round() as i32, b.round() as i32, op));
+            }
+            pos += advance + gap;
+        }
     }
     let mut l = Layer::new(text, points);
     l.recipe = Some((text.to_owned(), s.clone()));

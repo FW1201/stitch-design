@@ -83,3 +83,61 @@ pub fn save_new(path: &Path, data: &[u8]) -> Result<()> {
     ensure!(fs::read(path)? == data, "回讀失敗，請檢查目的地");
     Ok(())
 }
+
+/// A handoff receipt describes a verified local copy only, never a machine acknowledgement.
+pub fn receipt(code: &str, data: &[u8]) -> Result<String> {
+    verify(code, data)?;
+    let s = stats(&read(data)?.points);
+    Ok(format!(
+        "{} · {} bytes · CRC32 {:08X} · {} 落針 · {} 換色",
+        code,
+        data.len(),
+        crc32fast::hash(data),
+        s.stitches,
+        s.changes
+    ))
+}
+pub fn verify_copy(project: &crate::model::Project, code: &str, data: &[u8]) -> Result<String> {
+    let expected = project.output(code)?;
+    ensure!(
+        expected == data,
+        "此檔與目前作品的 DST 不同。請核對代碼、配線順序與定位。"
+    );
+    receipt(code, data)
+}
+pub fn source_for(path: &Path, project_path: &Path) -> Result<crate::model::Project> {
+    ensure!(fs::metadata(path)?.len() <= 3_000_516, "DST 超出上限");
+    let bytes = fs::read(path)?;
+    let project = crate::model::Project::load(project_path)?;
+    let code = std::str::from_utf8(
+        bytes
+            .get(3..19)
+            .ok_or_else(|| anyhow::anyhow!("DST 檔頭不完整"))?,
+    )?
+    .trim();
+    verify_copy(&project, code, &bytes)?;
+    Ok(project)
+}
+pub fn bundle(project: &crate::model::Project, code: &str) -> Result<Vec<u8>> {
+    let bytes = project.output(code)?;
+    let mut private = project.clone();
+    private.rows.clear();
+    private.batch_spool = None;
+    let mut writer = zip::ZipWriter::new(std::io::Cursor::new(vec![]));
+    let receipt = receipt(code, &bytes)?;
+    let options = zip::write::SimpleFileOptions::default()
+        .compression_method(zip::CompressionMethod::Deflated);
+    for (suffix, data) in [
+        ("DST", bytes),
+        ("stitch", private.package(false)?),
+        (
+            "json",
+            serde_json::to_vec_pretty(&project.schedule(&project.layers))?,
+        ),
+        ("txt", receipt.into_bytes()),
+    ] {
+        writer.start_file(format!("{code}.{suffix}"), options)?;
+        writer.write_all(&data)?;
+    }
+    Ok(writer.finish()?.into_inner())
+}

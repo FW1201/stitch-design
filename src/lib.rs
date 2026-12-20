@@ -1,3 +1,4 @@
+pub mod atelier;
 pub mod batch;
 pub mod dst;
 pub mod glyph;

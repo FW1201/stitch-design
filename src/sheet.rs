@@ -9,6 +9,7 @@ pub struct Section {
     pub stitches: usize,
     pub jumps: usize,
     pub length: f64,
+    pub supply: f64,
     pub travel: f64,
     pub groups: usize,
 }
@@ -16,6 +17,8 @@ pub struct Section {
 pub struct Info {
     pub sections: Vec<Section>,
     pub seconds: f64,
+    pub total_seconds: f64,
+    pub supply: f64,
     pub small: usize,
     pub large: usize,
     pub far: usize,
@@ -76,6 +79,17 @@ pub fn inspect(v: &[Point], trim: usize, c: &Profile) -> Info {
         x = p.x;
         y = p.y;
     }
+    for s in &mut a.sections {
+        s.supply = (s.length
+            + s.stitches as f64 * c.fabric_mm as f64 * 2.
+            + (s.groups + 1) as f64 * c.tail_mm as f64)
+            * (1. + c.waste as f64 / 100.);
+        a.supply += s.supply;
+    }
+    a.seconds *= 100. / c.efficiency.max(1.) as f64;
+    a.total_seconds = c.setup_secs as f64
+        + c.copies as f64 * a.seconds
+        + c.copies.saturating_sub(1) as f64 * c.exchange_secs as f64;
     a
 }
 fn safe(s: &str) -> String {
@@ -110,6 +124,7 @@ pub fn thread_csv(slots: &[Spool], info: &Info) -> Result<Vec<u8>> {
         "線跡長 mm",
         "移框 mm",
         "疑似切線",
+        "預估備線 mm",
     ])?;
     for (i, s) in slots.iter().enumerate() {
         let p = info.sections.get(i);
@@ -129,6 +144,7 @@ pub fn thread_csv(slots: &[Spool], info: &Info) -> Result<Vec<u8>> {
             p.map(|t| format!("{:.1}", t.length)).unwrap_or_default(),
             p.map(|t| format!("{:.1}", t.travel)).unwrap_or_default(),
             p.map(|t| t.groups.to_string()).unwrap_or_default(),
+            p.map(|t| format!("{:.1}", t.supply)).unwrap_or_default(),
         ])?;
     }
     Ok(w.into_inner()?)
@@ -199,8 +215,10 @@ pub fn card(
         "請先完成作品配線"
     );
     let (w, h) = s.size();
+    let ww = (s.bounds[0] + s.bounds[1] + 40) as f64 / 10.;
+    let hh = (s.bounds[2] + s.bounds[3] + 40) as f64 / 10.;
     let mut html = format!(
-        r#"<!doctype html><html lang="zh-Hant-TW"><meta charset="utf-8"><title>繡花樣張 · {}</title><style>body{{max-width:960px;margin:25px auto;color:#173140;font:15px/1.6 system-ui,sans-serif;padding:12px;overflow-wrap:anywhere}}header{{border-top:6px solid #147b78}}table{{border-collapse:collapse;width:100%;font-size:14px}}td,th{{text-align:left;border-bottom:1px solid #adc2c6;padding:6px}}svg{{width:100%;height:310px;background:#263741;print-color-adjust:exact}}tr{{break-inside:avoid}}b{{color:#0d696a}}@media print{{body{{margin:0}}}}</style><header><h1>{}　{}</h1><p>Stitch Design　·　Tajima TEMX-C1501　·　製版 {}</p></header><p>圖樣 {w:.1} × {h:.1} mm　／　框 {} × {} mm　／　{} 落針　／　{} 跳針　／　{} 換色</p><svg viewBox="{} {} {} {}">"#,
+        r#"<!doctype html><html lang="zh-Hant-TW"><meta charset="utf-8"><title>繡花樣張 · {}</title><style>body{{max-width:960px;margin:25px auto;color:#173140;font:15px/1.6 system-ui,sans-serif;padding:12px;overflow-wrap:anywhere}}header{{border-top:6px solid #147b78}}table{{border-collapse:collapse;width:100%;font-size:14px}}td,th{{text-align:left;border-bottom:1px solid #adc2c6;padding:6px}}svg{{width:100%;height:310px;background:#263741;print-color-adjust:exact}}tr{{break-inside:avoid}}b{{color:#0d696a}}@media print{{body{{margin:0}}svg{{width:{ww}mm;height:{hh}mm;max-width:none}}.measure{{width:50mm;height:2mm;border:1px solid black;box-sizing:border-box}}}}</style><header><h1>{}　{}</h1><p>Stitch Design　·　Tajima TEMX-C1501　·　製版 {}</p></header><p>圖樣 {w:.1} × {h:.1} mm　／　框 {} × {} mm　／　{} 落針　／　{} 跳針　／　{} 換色</p><svg viewBox="{} {} {} {}">"#,
         escape(code),
         escape(code),
         escape(&c.title),
@@ -239,10 +257,10 @@ pub fn card(
     }
     write!(
         html,
-        "</svg><p>估算每件 {:.1} 分　·　{} 件約 {:.1} 分　·　{} / {} 針每分　·　切線 {} 秒　·　換色 {} 秒</p><table><thead><tr><th>序</th><th>針位</th><th>繡線</th><th>色碼</th><th>落針</th><th>線跡 mm</th><th>移框 mm</th><th>疑似切線</th></tr></thead><tbody>",
+        "</svg><p>估算每件 {:.1} 分　·　{} 件約 {:.1} 分　·　{} / {} 針每分　·　切線 {} 秒　·　換色 {} 秒</p><table><thead><tr><th>序</th><th>針位</th><th>繡線</th><th>色碼</th><th>落針</th><th>線跡 mm</th><th>移框 mm</th><th>疑似切線</th><th>備線 mm</th></tr></thead><tbody>",
         info.seconds / 60.,
         c.copies,
-        info.seconds * c.copies as f64 / 60.,
+        info.total_seconds / 60.,
         c.speed,
         c.slow,
         c.trim_secs,
@@ -251,7 +269,7 @@ pub fn card(
     for (i, (p, t)) in info.sections.iter().zip(slots).enumerate() {
         write!(
             html,
-            "<tr><td>{:02}</td><td>{}</td><td>{} {} {}</td><td><span style='color:{}'>◉</span> {}</td><td>{}</td><td>{:.1}</td><td>{:.1}</td><td>{}</td></tr>",
+            "<tr><td>{:02}</td><td>{}</td><td>{} {} {}</td><td><span style='color:{}'>◉</span> {}</td><td>{}</td><td>{:.1}</td><td>{:.1}</td><td>{}</td><td>{:.1}</td></tr>",
             i + 1,
             needle(t),
             escape(&format!("{} {} {}", t.brand, t.material, t.weight)),
@@ -262,13 +280,21 @@ pub fn card(
             p.stitches,
             p.length,
             p.travel,
-            p.groups
+            p.groups,
+            p.supply
         )?;
     }
     write!(
         html,
-        "</tbody></table><p>備註　{}</p><b>試繡樣張 · 預覽非實際比例</b><p>線跡長度依平面距離估算，未含布厚與耗損。零位移連跳 {trim} 筆視為一組，實際剪線須核對面板。件數與速度只供估時。</p></html>",
-        escape(&c.notes)
+        "</tbody></table><p>備註　{}</p><b>試繡樣張 · 列印請選 100% 並核對 50 mm 校正條</b><div class=measure></div><p>圖樣含邊界需 {ww:.1} × {hh:.1} mm，請選足夠紙張。總備線 {:.2} m，厚度 {} mm、耗損 {}%、每段或切線尾量 {} mm。工時依效率 {}%、準備 {} 秒與每次換件 {} 秒估算。零位移連跳 {trim} 筆視為一組，實際剪線須核對面板。件數與速度只供估時。</p></html>",
+        escape(&c.notes),
+        info.supply * c.copies as f64 / 1000.,
+        c.fabric_mm,
+        c.waste,
+        c.tail_mm,
+        c.efficiency,
+        c.setup_secs,
+        c.exchange_secs
     )?;
     Ok(html.into_bytes())
 }
