@@ -141,10 +141,7 @@ impl Project {
         let bytes = encode(&pts, &row.code, self.trim)?;
         let decoded = read(&bytes)?;
         let s = stats(&decoded.points);
-        ensure!(
-            self.profile.inside(&decoded.points, self.hoop),
-            "移框超出範圍"
-        );
+        self.profile.check_path(&decoded.points, self.hoop)?;
         let (w, h) = s.size();
         let advisory = crate::edit::warnings(&decoded.points, self.trim, 12);
         let warning = advisory

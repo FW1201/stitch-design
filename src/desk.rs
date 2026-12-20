@@ -304,8 +304,18 @@ impl Studio {
                 }
             }
         });
-        ui.checkbox(&mut self.bench.regenerate, "由向量與走線重算密度");
-        ui.small("文字重算後轉輪廓。原始 DST 或手改物件僅變形針點。");
+        ui.checkbox(&mut self.bench.regenerate, "重算向量與走線，針跡自動分針");
+        if self.bench.regenerate {
+            if l.modified || (l.source.is_none() && l.line.is_none()) {
+                ui.horizontal(|ui| {
+                    ui.label("補針上限");
+                    val(ui, &mut self.p.profile.max_stitch, 0.5, 12.1, 0.1, " mm");
+                });
+                ui.small("共用輸出針距提示值。保留轉折與換色，縮小時精簡過短直線針。");
+            } else {
+                ui.small("依來源重算密度，文字會轉為輪廓。");
+            }
+        }
         if change > 0 {
             let ids = self.selected();
             let mut next = self.p.clone();
@@ -316,9 +326,22 @@ impl Studio {
                 self.bench.regenerate,
             ) {
                 Ok(()) => {
+                    let before_count = ids
+                        .iter()
+                        .map(|&i| stats(&self.p.layers[i].points).stitches)
+                        .sum::<usize>();
                     self.checkpoint();
                     self.p = next;
-                    self.status = format!("已變形 {} 件，請檢查重疊和針距", ids.len())
+                    let after_count = ids
+                        .iter()
+                        .map(|&i| stats(&self.p.layers[i].points).stitches)
+                        .sum::<usize>();
+                    self.status = format!(
+                        "已變形 {} 件 · {} → {} 落針，請核對密度",
+                        ids.len(),
+                        before_count,
+                        after_count
+                    )
                 }
                 Err(e) => self.status = e.to_string(),
             }
@@ -650,6 +673,17 @@ impl Studio {
                 ui.label("包針寬");
                 val(ui, &mut line.width, 0.3, 10., 0.1, " mm");
             });
+            ui.horizontal_wrapped(|ui| {
+                ui.label("轉角");
+                for (i, name) in ["自動", "收尖", "分角", "斜接"].iter().enumerate() {
+                    ui.selectable_value(&mut line.corner, i as u8, *name);
+                }
+            });
+            ui.horizontal(|ui| {
+                ui.label("端部封口");
+                val(ui, &mut line.caps, 0, 6, 0.2, " 組");
+            });
+            ui.small("開放線兩端補繡，泡棉請先試樣。");
         }
         ui.horizontal(|ui| {
             ui.label("起訖鎖針");
@@ -858,6 +892,7 @@ impl Studio {
             ui.selectable_value(&mut self.p.profile.oval, false, "矩形框");
             ui.selectable_value(&mut self.p.profile.oval, true, "橢圓框");
         });
+        self.exclusion_ui(ui);
         ui.collapsing("安全內縮與框中心", |ui| {
             let c = &mut self.p.profile;
             ui.horizontal(|ui| {

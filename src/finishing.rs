@@ -1,0 +1,290 @@
+use crate::{dst::*, model::*, production::*};
+use anyhow::{Context, Result, ensure};
+type V = [i32; 2];
+fn length(a: V, b: V) -> f64 {
+    libm::hypot((b[0] - a[0]) as f64, (b[1] - a[1]) as f64)
+}
+fn unit(a: V, b: V) -> [f64; 2] {
+    let d = length(a, b).max(1.);
+    [(b[0] - a[0]) as f64 / d, (b[1] - a[1]) as f64 / d]
+}
+fn add(a: V, d: [f64; 2], f: f64) -> V {
+    std::array::from_fn(|i| a[i] + (d[i] * f).round() as i32)
+}
+// Only thin nearly collinear interior points, never corners, repeated penetrations or events.
+pub fn restep(input: &[Point], mm: f32, thin: bool) -> Result<Vec<Point>> {
+    ensure!((0.3..=12.1).contains(&mm), "請檢查補針上限");
+    let mut out = Vec::new();
+    let mut a = [0, 0];
+    for (i, p) in input.iter().enumerate() {
+        let b = [p.x, p.y];
+        ensure!(
+            b.iter().all(|v| v.unsigned_abs() <= 99999),
+            "縮放超出座標範圍"
+        );
+        if p.op == Kind::Sew {
+            if thin
+                && out.last().is_some_and(|s: &Point| s.op == Kind::Sew)
+                && let Some(n) = input.get(i + 1).filter(|p| p.op == Kind::Sew)
+            {
+                let c = [n.x, n.y];
+                let d = length(a, c);
+                if length(a, b) > 0.
+                    && length(b, c) > 0.
+                    && length(a, b) < 3.
+                    && d <= mm as f64 * 10.
+                    && d > length(b, c)
+                    && length(a, b) + length(b, c) - d < 0.04
+                {
+                    continue;
+                }
+            }
+            let n = (length(a, b) / (mm as f64 * 10.)).ceil().max(1.) as usize;
+            ensure!(n + out.len() <= MAX, "補針後超過上限");
+            for k in 1..n {
+                let f = k as f64 / n as f64;
+                let q = add(a, [(b[0] - a[0]) as f64, (b[1] - a[1]) as f64], f);
+                out.push(Point::new(q[0], q[1], Kind::Sew));
+            }
+        }
+        if p.op != Kind::Trim {
+            a = b
+        }
+        out.push(*p);
+        ensure!(out.len() <= MAX, "指令數超限");
+    }
+    Ok(out)
+}
+pub(crate) fn satin(pts: &[V], line: &Line) -> Result<Vec<V>> {
+    ensure!(line.corner <= 3 && line.caps <= 6, "請核對轉角與封口");
+    ensure!(line.caps == 0 || !line.closed, "封閉線請將端部封口設為 0");
+    let mut out = vec![pts[0]];
+    let w = line.width as f64 * 5.;
+    let cap = |a: V, b: V, seq: &mut Vec<V>, end: bool| {
+        let d = unit(a, b);
+        let mut fan = vec![];
+        for i in 0..line.caps {
+            let center = add(a, d, (i as f64 + 1.) * 2.);
+            let sign = if i % 2 == 0 { 1. } else { -1. };
+            for s in [sign, -sign] {
+                fan.push(add(center, [-d[1], d[0]], w * s));
+            }
+        }
+        if end {
+            fan.reverse()
+        }
+        seq.extend(fan)
+    };
+    cap(pts[0], pts[1], &mut out, false);
+    for i in 1..pts.len() - 1 {
+        let (a, b, c) = (pts[i - 1], pts[i], pts[i + 1]);
+        let u = unit(a, b);
+        let v = unit(b, c);
+        let cos = (u[0] * v[0] + u[1] * v[1]).clamp(-1., 1.);
+        let side = if i % 2 == 0 { 1. } else { -1. };
+        let normal = |d: [f64; 2]| [-d[1], d[0]];
+        let room = length(a, b).min(length(b, c));
+        if cos < -0.98 || (line.corner == 1 && cos < 0.8) {
+            out.push(b);
+        } else if line.corner == 2 && cos < 0.8 {
+            let t = w.min(room * 0.45);
+            out.extend([add(b, normal(u), side * t), b, add(b, normal(v), -side * t)]);
+        } else {
+            let half = ((1. + cos) * 0.5).sqrt();
+            let radius = if line.corner == 3 {
+                (w / half).min(w * 1.5)
+            } else {
+                w
+            };
+            let limit = room * ((1. + cos) / (1. - cos).max(1e-9)).sqrt() * 0.9;
+            out.push(add(
+                b,
+                normal([(u[0] + v[0]) / (2. * half), (u[1] + v[1]) / (2. * half)]),
+                side * radius.min(limit),
+            ));
+        }
+        ensure!(out.len() < MAX, "轉角補針超限");
+    }
+    let end = pts.len() - 1;
+    cap(pts[end], pts[end - 1], &mut out, true);
+    out.push(pts[end]);
+    out.dedup();
+    ensure!(out.len() >= 2, "走線過短");
+    let mut safe = vec![out[0]];
+    for pair in out.windows(2) {
+        let n = (length(pair[0], pair[1]) / 120.).ceil() as usize;
+        ensure!(safe.len() + n <= MAX, "包針超限");
+        for j in 1..=n {
+            safe.push(std::array::from_fn(|k| {
+                pair[0][k] + ((pair[1][k] - pair[0][k]) as f64 * j as f64 / n as f64).round() as i32
+            }))
+        }
+    }
+    Ok(safe)
+}
+impl Layer {
+    /// Extract only one contiguous needle run. Do not infer paths through jumps.
+    pub fn runs_for_edit(&self) -> Vec<std::ops::Range<usize>> {
+        let mut start = None;
+        let mut out = vec![];
+        for (i, s) in self
+            .points
+            .iter()
+            .map(|p| p.op == Kind::Sew)
+            .chain(std::iter::once(false))
+            .enumerate()
+        {
+            if s {
+                start.get_or_insert(i);
+            } else if let Some(a) = start.take()
+                && i > a + 1
+            {
+                out.push(a..i)
+            }
+        }
+        out
+    }
+    pub fn recover_line(&self, index: usize) -> Result<Line> {
+        let range = self
+            .runs_for_edit()
+            .get(index)
+            .context("無連續落針段")?
+            .clone();
+        let mut knots: Vec<_> = self.points[range]
+            .iter()
+            .map(|p| [p.x + self.x, p.y + self.y])
+            .collect();
+        knots.dedup();
+        ensure!(
+            (2..=10000).contains(&knots.len())
+                && knots.iter().flatten().all(|i| i.unsigned_abs() <= 9999),
+            "此段太短、過長或超出走線範圍"
+        );
+        Ok(Line {
+            knots,
+            ..Default::default()
+        })
+    }
+}
+impl Project {
+    pub fn stages(&self, code: &str) -> Result<Vec<u8>> {
+        ensure!(valid_code(code) && code.len() <= 7, "分段代碼請用 1–7 碼");
+        self.output(code)?;
+        let pts = self.planned(&self.layers)?;
+        let mut pos = (0, 0);
+        for p in &pts {
+            ensure!(
+                p.op != Kind::Color || pos == (p.x, p.y),
+                "換色含位移，請先逐針修整"
+            );
+            if p.op != Kind::Trim {
+                pos = (p.x, p.y)
+            }
+        }
+        let parts: Vec<_> = pts.split(|p| p.op == Kind::Color).collect();
+        ensure!(parts.len() == 3, "請單獨選用三色段貼布作品");
+        let mut w = zip::ZipWriter::new(std::io::Cursor::new(vec![]));
+        let mut prev = [0, 0];
+        use std::io::Write;
+        let mut notes = String::from(
+            "三段獨立檔，請保持繡框與原點一致。每段皆回原點，請自行確認停機及換料。\n",
+        );
+        for (i, part) in parts.iter().enumerate() {
+            let id = format!("{code}{}", i + 1);
+            let mut raw = vec![];
+            if prev != [0, 0] {
+                raw.push(Point::new(prev[0], prev[1], Kind::Jump));
+            }
+            raw.extend_from_slice(part);
+            let bytes = encode(&raw, &id, self.trim)?;
+            let parsed = read(&bytes)?;
+            self.profile.check_path(&parsed.points, self.hoop)?;
+            let last = part
+                .iter()
+                .rev()
+                .find(|p| p.op != Kind::Trim)
+                .context("空色段")?;
+            prev = [last.x, last.y];
+            w.start_file(
+                format!("{id}.DST"),
+                zip::write::SimpleFileOptions::default(),
+            )?;
+            w.write_all(&bytes)?;
+            notes.push_str(&format!(
+                "{id}.DST　{}　{} 落針\n",
+                ["定位", "固定", "包邊"][i],
+                stats(&parsed.points).stitches
+            ));
+        }
+        w.start_file("Order.txt", zip::write::SimpleFileOptions::default())?;
+        w.write_all(notes.as_bytes())?;
+        Ok(w.finish()?.into_inner())
+    }
+}
+impl Project {
+    pub fn mounted_positions(&self, idx: usize, pitch: f32, diameter: f32) -> Result<Vec<u8>> {
+        ensure!((1.0..=15.0).contains(&diameter), "亮片直徑請設 1–15 mm");
+        let l = self.layers.get(idx).context("請先選取手畫線")?;
+        let raw = crate::atelier::placements(l, pitch)?;
+        let mut r = csv::Reader::from_reader(&raw[..]);
+        let original = route(&self.layers, &self.profile)?;
+        let planned = self.profile.transform(original.clone())?;
+        let expanded = expand(&planned, self.trim)?;
+        self.profile.check_path(&expanded, self.hoop)?;
+        let turn = |mut x: f64, mut y: f64| {
+            if self.profile.mirror_x {
+                x = -x
+            }
+            if self.profile.mirror_y {
+                y = -y
+            }
+            for _ in 0..self.profile.angle {
+                (x, y) = (-y, x)
+            }
+            (x, y)
+        };
+        let a = original.last().context("空白作品")?;
+        let b = planned.last().context("無定位")?;
+        let (x, y) = turn(a.x as f64, a.y as f64);
+        let (dx, dy) = ((b.x as f64 - x) / 10., (b.y as f64 - y) / 10.);
+        let mut out = csv::Writer::from_writer(vec![239, 187, 191]);
+        out.write_record([
+            "序號",
+            "輸出 X mm",
+            "輸出 Y mm",
+            "沿線 mm",
+            "直徑 mm",
+            "與前面亮片重疊",
+        ])?;
+        let mut grid = std::collections::HashMap::<(i32, i32), Vec<(f64, f64)>>::new();
+        let d = diameter as f64;
+        for row in r.records() {
+            let line = row?;
+            let (x, y) = turn(line[1].parse()?, line[2].parse()?);
+            let (x, y) = (x + dx, y + dy);
+            let (gx, gy) = ((x / d).floor() as i32, (y / d).floor() as i32);
+            let mut conflict = false;
+            for i in gx - 1..=gx + 1 {
+                for j in gy - 1..=gy + 1 {
+                    if let Some(neighbors) = grid.get(&(i, j))
+                        && neighbors
+                            .iter()
+                            .any(|(u, v)| (x - u).powi(2) + (y - v).powi(2) < d * d - 1e-8)
+                    {
+                        conflict = true;
+                    }
+                }
+            }
+            grid.entry((gx, gy)).or_default().push((x, y));
+            out.write_record([
+                &line[0],
+                &format!("{x:.2}"),
+                &format!("{y:.2}"),
+                &line[3],
+                &format!("{d:.1}"),
+                if conflict { "重疊" } else { "—" },
+            ])?;
+        }
+        Ok(out.into_inner()?)
+    }
+}

@@ -41,6 +41,12 @@ jobs:
           name: gradient-${{ matrix.os }}
           path: work/Studio04/DEMO09.DST
           if-no-files-found: error
+      - run: cargo run --release --locked --example finish
+      - uses: actions/upload-artifact@v4
+        with:
+          name: turn-${{ matrix.os }}
+          path: work/Studio05/TURN05.DST
+          if-no-files-found: error
       - if: runner.os == 'macOS'
         run: bash scripts/package-mac.sh
       - if: runner.os == 'Windows'
@@ -69,7 +75,12 @@ jobs:
       - uses: actions/download-artifact@v4
         with:
           pattern: gradient-*
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: turn-*
       - run: |
+          sha256sum turn-*/TURN05.DST
+          cmp turn-macos-latest/TURN05.DST turn-windows-latest/TURN05.DST
           sha256sum gradient-*/DEMO09.DST
           cmp gradient-macos-latest/DEMO09.DST gradient-windows-latest/DEMO09.DST
           sha256sum studio-*/STUDIO03.DST

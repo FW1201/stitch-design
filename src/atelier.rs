@@ -2,24 +2,6 @@
 use crate::{dst::*, model::*, production::*};
 use anyhow::{Context, Result, bail, ensure};
 use zigzag_core::{design::Design, document::Document, formats, geom::P, params::Kind as Stitch};
-impl Profile {
-    pub fn inside(&self, points: &[Point], hoop: [f32; 2]) -> bool {
-        let [a, b] = hoop.map(|w| (w - 2. * self.inset) as f64 * 5.);
-        if a <= 0. || b <= 0. {
-            return false;
-        }
-        let ok = |x: i32, y: i32| {
-            let u = (x as f64 - self.frame_center[0] as f64) / a;
-            let v = (y as f64 - self.frame_center[1] as f64) / b;
-            if self.oval {
-                u * u + v * v <= 1.0000001
-            } else {
-                u.abs().max(v.abs()) <= 1.0000001
-            }
-        };
-        ok(0, 0) && points.iter().all(|p| ok(p.x, p.y))
-    }
-}
 pub fn catalog(index: usize) -> Result<Vec<Spool>> {
     let line = formats::thread_library::lines()
         .get(index)
@@ -372,7 +354,21 @@ impl Project {
                     }
                     l.modified = true;
                     l.reusable = false;
-                    l.note = "針跡變形，請核對密度。日後重算會取代這次針點變形。".into()
+                    if action == 1 && redraw && ratio != 1. {
+                        let pre = stats(&l.points).stitches;
+                        l.points = crate::finishing::restep(
+                            &l.points,
+                            self.profile.max_stitch.clamp(0.3, 12.1),
+                            ratio < 1.,
+                        )?;
+                        l.note = format!(
+                            "原針跡重新分針 · {} → {} 落針，請核對密度",
+                            pre,
+                            stats(&l.points).stitches
+                        );
+                    } else {
+                        l.note = "針跡變形，請核對密度。日後重算會取代這次針點變形。".into()
+                    }
                 }
             }
             l.x = x.round() as i32;

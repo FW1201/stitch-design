@@ -190,7 +190,20 @@ impl Layer {
             return Ok(layer);
         }
         if name.to_ascii_lowercase().ends_with(".svg") {
-            return Self::svg(&name, String::from_utf8(bytes)?);
+            let svg = String::from_utf8(bytes)?;
+            if crate::artwork::complex(&svg)? {
+                let mut l = Self::trace_raster(
+                    &name,
+                    crate::artwork::render(&svg)?,
+                    width,
+                    colors,
+                    white,
+                    0.5,
+                )?;
+                l.note = "SVG 特效已轉為圖像重新分色，請核對預覽".into();
+                return Ok(l);
+            }
+            return Self::svg(&name, svg);
         }
         Self::trace_raster(&name, bytes, width, colors, white, 0.5)
     }
@@ -428,7 +441,7 @@ pub struct Project {
 impl Default for Project {
     fn default() -> Self {
         Self {
-            version: 3,
+            version: 4,
             profile: Profile::default(),
             batch_spool: None,
             external_font: None,
@@ -491,12 +504,22 @@ impl Project {
         Ok(data)
     }
     pub fn load(path: &Path) -> Result<Self> {
-        let mut z = zip::ZipArchive::new(fs::File::open(path)?)?;
+        Self::read_archive(
+            fs::File::open(path)?,
+            path.extension()
+                .is_some_and(|e| e.eq_ignore_ascii_case("stitchtemplate")),
+        )
+    }
+    pub(crate) fn read_archive(
+        source: impl std::io::Read + std::io::Seek,
+        template: bool,
+    ) -> Result<Self> {
+        let mut z = zip::ZipArchive::new(source)?;
         let file = z.by_name("project.json")?;
         ensure!(file.size() <= 64_000_000, "專案過大");
         let mut p: Self = serde_json::from_reader(file.take(64_000_001))?;
         ensure!(
-            (1..=3).contains(&p.version)
+            (1..=4).contains(&p.version)
                 && std::iter::once(&p.style)
                     .chain(
                         p.layers
@@ -515,10 +538,7 @@ impl Project {
                 && p.rows.len() <= 10000,
             "繡框或名單無效"
         );
-        if path
-            .extension()
-            .is_some_and(|e| e.eq_ignore_ascii_case("stitchtemplate"))
-        {
+        if template {
             p.rows.clear();
             p.threads.clear();
             p.external_font = None;
@@ -545,7 +565,7 @@ impl Project {
         if p.version < 3 {
             p.sync_colors();
         }
-        p.version = 3;
+        p.version = 4;
         p.profile.validate()?;
         ensure!(
             p.layers
@@ -562,10 +582,7 @@ impl Project {
         self.check_schedule(&self.layers)?;
         let pts = self.planned(&self.layers)?;
         let data = encode(&pts, code, self.trim)?;
-        ensure!(
-            self.profile.inside(&read(&data)?.points, self.hoop),
-            "路徑超出可繡區"
-        );
+        self.profile.check_path(&read(&data)?.points, self.hoop)?;
         Ok(data)
     }
 }

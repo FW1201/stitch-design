@@ -141,3 +141,31 @@ pub fn bundle(project: &crate::model::Project, code: &str) -> Result<Vec<u8>> {
     }
     Ok(writer.finish()?.into_inner())
 }
+/// Read only the expected entries in memory. Never extract untrusted paths.
+pub fn open_pair(file: &Path) -> Result<crate::model::Project> {
+    use std::io::Read;
+    ensure!(fs::metadata(file)?.len() <= 80_000_000, "原稿包超過上限");
+    let mut z = zip::ZipArchive::new(fs::File::open(file)?)?;
+    ensure!(z.len() <= 8, "請選擇單件原稿包");
+    let names: Vec<_> = z
+        .file_names()
+        .filter_map(|s| s.strip_suffix(".DST").map(str::to_owned))
+        .collect();
+    ensure!(
+        names.len() == 1 && valid_code(&names[0]),
+        "原稿包需含一份 DST"
+    );
+    let code = &names[0];
+    let mut buf = vec![];
+    z.by_name(&format!("{code}.stitch"))?
+        .take(65_000_001)
+        .read_to_end(&mut buf)?;
+    ensure!(buf.len() <= 65_000_000, "原稿過大");
+    let project = crate::model::Project::read_archive(std::io::Cursor::new(buf), false)?;
+    let mut bytes = vec![];
+    z.by_name(&format!("{code}.DST"))?
+        .take(3_000_517)
+        .read_to_end(&mut bytes)?;
+    verify_copy(&project, code, &bytes)?;
+    Ok(project)
+}

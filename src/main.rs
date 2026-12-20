@@ -1,5 +1,6 @@
 #![cfg_attr(windows, windows_subsystem = "windows")]
 mod desk;
+mod panel;
 mod studio;
 mod workshop;
 use anyhow::{Context as _, Result};
@@ -121,6 +122,7 @@ struct Controls {
     close: bool,
     allow_close: bool,
     draw_grid: bool,
+    light: Option<bool>,
     drag: Option<(usize, usize)>,
     jump_count: usize,
 }
@@ -358,12 +360,17 @@ impl Studio {
                         || key(Key::O))
                         && let Some(path) = FileDialog::new()
                             .add_filter(
-                                "設計、範本或配對的 DST",
-                                &["stitch", "stitchtemplate", "dst"],
+                                "設計、範本、原稿 ZIP 或配對的 DST",
+                                &["stitch", "stitchtemplate", "dst", "zip"],
                             )
                             .pick_file()
                     {
                         let loaded = if path
+                            .extension()
+                            .is_some_and(|s| s.eq_ignore_ascii_case("zip"))
+                        {
+                            stitch_design::transfer::open_pair(&path)
+                        } else if path
                             .extension()
                             .is_some_and(|s| s.eq_ignore_ascii_case("dst"))
                         {
@@ -408,7 +415,7 @@ impl Studio {
                                 }
                                 .into();
                                 self.bench = Default::default();
-                                self.status = "已載入專案，另存將升級為第 3 版。請保留原稿。".into()
+                                self.status = "已載入專案，另存將升級為第 4 版。請保留原稿。".into()
                             }
                             Err(e) => self.status = format!("讀取失敗 · {e}"),
                         }
@@ -710,7 +717,9 @@ impl Studio {
     }
     fn files(&mut self, ui: &mut Ui) {
         title(ui, "匯入素材");
-        ui.collapsing("點陣圖描圖設定", |ui| {
+        ui.collapsing("圖像與 SVG 匯入", |ui| {
+            ui.checkbox(&mut self.bench.flatten, "一般 SVG 也轉圖像描圖");
+            ui.small("含遮罩、裁切或漸層的 SVG 會先轉成圖像，請核對分色與尺寸。");
             ui.horizontal(|ui| {
                 ui.label("寬度");
                 val(ui, &mut self.width, 5., 400., 1., " mm");
@@ -740,13 +749,40 @@ impl Studio {
                     .as_str(),
                 "png" | "jpg" | "jpeg"
             );
-            let l = Layer::import(&path, self.width, self.colors, self.white);
-            match l {
-                Ok(l) if image => self.ctl.trace = Some((path, l)),
+            let load = (|| -> Result<Layer> {
+                anyhow::ensure!(
+                    std::fs::metadata(&path)?.len() <= 25_000_000,
+                    "來源檔超過 25 MB"
+                );
+                let name = path.file_name().unwrap_or_default().to_string_lossy();
+                let mut data = None;
+                if image {
+                    data = Some(std::fs::read(&path)?)
+                }
+                if path
+                    .extension()
+                    .is_some_and(|s| s.eq_ignore_ascii_case("svg"))
+                {
+                    let svg = std::fs::read_to_string(&path)?;
+                    if stitch_design::artwork::complex(&svg)? || self.bench.flatten {
+                        data = Some(stitch_design::artwork::render(&svg)?);
+                    }
+                }
+                if let Some(bytes) = data {
+                    zigzag_core::trace::Image::decode(&bytes).context("圖像格式不支援")?;
+                    let mut l = Layer::new(&name, vec![]);
+                    l.raster = Some(bytes);
+                    return Ok(l);
+                }
+                Layer::import(&path, self.width, self.colors, self.white)
+            })();
+            match load {
+                Ok(l) if l.raster.is_some() => self.show_source(path, l),
                 other => self.add(other),
             }
         }
         ui.separator();
+        self.recovery_ui(ui);
         title(ui, "花樣底片");
         self.film(ui);
         self.layer_controls(ui);
@@ -938,16 +974,12 @@ impl Studio {
                         ui.end_row()
                     }
                 });
-                ok = self.p.profile.inside(v, self.p.hoop) && s.stitches > 0;
-                if !ok {
-                    ui.colored_label(
-                        ORANGE,
-                        if s.stitches == 0 {
-                            "請先加入物件"
-                        } else {
-                            "路徑超出可繡區"
-                        },
-                    );
+                let check = self.p.profile.check_path(v, self.p.hoop);
+                ok = check.is_ok() && s.stitches > 0;
+                if s.stitches == 0 {
+                    ui.colored_label(ORANGE, "請先加入物件");
+                } else if let Err(e) = check {
+                    ui.colored_label(ORANGE, e.to_string());
                 } else {
                     ui.colored_label(CYAN, "路徑在設定範圍內");
                 }
@@ -999,6 +1031,10 @@ impl Studio {
                 self.desk.print = true;
             }
         }
+        if !self.bench.polygon.trim().is_empty() {
+            ok = false;
+            ui.colored_label(ORANGE, "請先加入或清空禁區草稿");
+        }
         ui.checkbox(&mut self.confirmed, "已核對原點與可繡範圍");
         ui.add_enabled_ui(ok && self.confirmed, |ui| {
             if self.tab != 1
@@ -1009,6 +1045,17 @@ impl Studio {
             {
                 let data = stitch_design::transfer::bundle(&self.p, &self.code);
                 self.local_file(&format!("{}.zip", self.code), data)
+            }
+            if self.tab != 1 && points.as_ref().is_ok_and(|v| stats(v).changes == 2) {
+                ui.collapsing("分段貼布 · 三檔", |ui| {
+                    ui.small(
+                        "限三段依序為定位、固定、包邊的作品。共用原點，各檔獨立回原點，代碼上限 7 碼。",
+                    );
+                    if ui.button("另存三段 DST ZIP").clicked() {
+                        let data = self.p.stages(&self.code);
+                        self.local_file("Applique.zip", data)
+                    }
+                });
             }
             if primary(
                 ui,
@@ -1041,12 +1088,25 @@ impl Studio {
         ui.small("同名異檔不覆寫。請核對面板後再操作。");
     }
     fn canvas(&mut self, ui: &mut Ui, v: &[Point]) {
+        self.canvas_with_ink(ui, v, None)
+    }
+    fn canvas_with_ink(&mut self, ui: &mut Ui, v: &[Point], ink: Option<&[Spool]>) {
+        let first = ink
+            .and_then(|v| v.first())
+            .map(|s| Color32::from_rgb(s.rgb[0], s.rgb[1], s.rgb[2]))
+            .unwrap_or_else(|| self.thread_color(0));
+        let light = self
+            .ctl
+            .light
+            .unwrap_or((first.r() as u16 * 3 + first.g() as u16 * 6 + first.b() as u16) < 900);
         let demo = self.tab == 0
             && !self.ctl.review
             && self.p.layers.is_empty()
             && self.row_view.is_none();
         ui.horizontal_wrapped(|ui| {
-            ui.strong(if self.row_view.is_some() {
+            ui.strong(if ink.is_some() {
+                "描圖預覽"
+            } else if self.row_view.is_some() {
                 "名單試排"
             } else if demo {
                 "範例預覽 · 尚未加入作品"
@@ -1055,6 +1115,16 @@ impl Studio {
             });
             ui.checkbox(&mut self.jumps, "移框");
             ui.checkbox(&mut self.ctl.draw_grid, "格線");
+            let fabric = ui
+                .button(if light { "淺底" } else { "深底" })
+                .on_hover_text("切換預覽布色，右鍵恢復自動")
+                .on_hover_cursor(CursorIcon::PointingHand);
+            if fabric.clicked() {
+                self.ctl.light = Some(!light);
+            }
+            if fabric.secondary_clicked() {
+                self.ctl.light = None;
+            }
             if ui.button("−").clicked() {
                 self.zoom = (self.zoom / 1.2).max(0.2)
             }
@@ -1098,13 +1168,23 @@ impl Studio {
             ) * k
                 / 10.;
         let area = Rect::from_center_size(center, vec2(w * k, h * k));
-        painter.rect_filled(area, 5., Color32::from_rgb(25, 38, 52));
+        painter.rect_filled(
+            area,
+            5.,
+            if light {
+                Color32::from_rgb(243, 238, 224)
+            } else {
+                Color32::from_rgb(25, 38, 52)
+            },
+        );
         if self.ctl.draw_grid {
             for i in -100..=100 {
                 let d = i as f32 * 10. * k;
                 let pen = Stroke::new(
                     0.6_f32,
-                    if i == 0 {
+                    if light {
+                        Color32::from_rgba_unmultiplied(93, 89, 79, if i == 0 { 65 } else { 28 })
+                    } else if i == 0 {
                         Color32::from_rgb(66, 93, 110)
                     } else {
                         Color32::from_rgb(37, 55, 72)
@@ -1144,6 +1224,22 @@ impl Studio {
                 painter.rect_stroke(safe, 0., pen, StrokeKind::Inside);
             }
         }
+        for (i, poly) in frame.zones.iter().enumerate() {
+            let vertices: Vec<_> = poly
+                .iter()
+                .map(|&[x, y]| mid + vec2(x as f32, -(y as f32)) * k / 10.)
+                .collect();
+            if let Some(&first) = vertices.first() {
+                painter.add(Shape::closed_line(vertices, Stroke::new(2_f32, ORANGE)));
+                painter.text(
+                    first,
+                    Align2::LEFT_BOTTOM,
+                    format!("禁區 {}", i + 1),
+                    FontId::proportional(13.),
+                    ORANGE,
+                );
+            }
+        }
         painter.circle_stroke(mid, 3., Stroke::new(1_f32, CYAN));
         if self.tab == 2 && !self.ctl.review && self.row_view.is_none() && !demo {
             self.drag_needle(&res, &painter, mid, k);
@@ -1176,7 +1272,9 @@ impl Studio {
             }
             match p.op {
                 Kind::Sew => {
-                    let c = if !self.ctl.review
+                    let c = if let Some(s) = ink.and_then(|v| v.get(col)) {
+                        Color32::from_rgb(s.rgb[0], s.rgb[1], s.rgb[2])
+                    } else if !self.ctl.review
                         && self.tab == 3
                         && self.desk.isolate
                         && self.desk.slot != col
@@ -1349,7 +1447,7 @@ impl eframe::App for Studio {
             .frame(Frame::new().fill(BG).inner_margin(10))
             .show(ctx, |ui| {
                 ui.horizontal_wrapped(|ui| {
-                    ui.colored_label(ORANGE, "0.4   試繡版");
+                    ui.colored_label(ORANGE, "0.5   試繡版");
                     ui.separator();
                     ui.label(&self.status);
                 });

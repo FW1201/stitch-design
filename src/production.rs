@@ -68,6 +68,7 @@ impl Spool {
 #[serde(default)]
 #[derive(PartialEq)]
 pub struct Profile {
+    pub zones: Vec<Vec<[i32; 2]>>,
     pub oval: bool,
     pub inset: f32,
     pub frame_center: [i32; 2],
@@ -102,6 +103,7 @@ pub struct Profile {
 impl Default for Profile {
     fn default() -> Self {
         Self {
+            zones: vec![],
             oval: false,
             inset: 0.,
             frame_center: [0, 0],
@@ -137,6 +139,7 @@ impl Default for Profile {
 }
 impl Profile {
     pub fn validate(&self) -> Result<()> {
+        crate::zones::valid(&self.zones)?;
         ensure!(
             self.frame_center.iter().all(|x| x.unsigned_abs() <= 5000)
                 && (0.0..=200.).contains(&self.inset)
@@ -217,6 +220,10 @@ pub enum Link {
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
 pub struct Line {
     #[serde(default)]
+    pub corner: u8,
+    #[serde(default)]
+    pub caps: u8,
+    #[serde(default)]
     pub smooth: bool,
     pub knots: Vec<[i32; 2]>,
     pub step: f32,
@@ -229,6 +236,8 @@ pub struct Line {
 impl Default for Line {
     fn default() -> Self {
         Self {
+            corner: 0,
+            caps: 0,
             knots: vec![],
             smooth: false,
             step: 2.5,
@@ -361,22 +370,7 @@ impl Line {
                 pts.extend(pts.iter().rev().skip(1).copied().collect::<Vec<_>>())
             }
             3 => {
-                let original = pts.clone();
-                for i in 1..pts.len() - 1 {
-                    let [x, y] = original[i - 1];
-                    let [u, v] = original[i + 1];
-                    let a = span(original[i - 1], original[i]);
-                    let b = span(original[i], original[i + 1]);
-                    let chord = span(original[i - 1], original[i + 1]);
-                    let cos =
-                        ((chord * chord - a * a - b * b) / (2. * a * b).max(1.)).clamp(-1., 1.);
-                    let width = (self.width as f64 * 5.)
-                        .min(a.min(b) * ((1. + cos) / (1. - cos).max(1e-9)).sqrt() * 0.9);
-                    let k =
-                        if i % 2 == 0 { 1. } else { -1. } * width / span([x, y], [u, v]).max(1.);
-                    pts[i][0] += ((y - v) as f64 * k).round() as i32;
-                    pts[i][1] += ((u - x) as f64 * k).round() as i32;
-                }
+                pts = crate::finishing::satin(&pts, self)?;
             }
             _ => {}
         }

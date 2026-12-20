@@ -6,6 +6,18 @@ use stitch_design::{
 use zigzag_core::formats::thread_library;
 pub(super) struct Bench {
     pub ops: Digitize,
+    pub image_mode: stitch_design::artwork::ImageMode,
+    pub preview_options: Option<(
+        stitch_design::artwork::ImageMode,
+        zigzag_core::trace::TraceOptions,
+    )>,
+    pub thumbnail: Option<TextureHandle>,
+    pub tracing: Option<std::sync::mpsc::Receiver<Result<Layer, String>>>,
+    pub preview_error: String,
+    pub polygon: String,
+    pub flatten: bool,
+    pub run: usize,
+    pub diameter: f32,
     pub nodes: bool,
     pub drag: Option<(usize, usize, usize, usize, u8, Pos2)>,
     pub regenerate: bool,
@@ -27,6 +39,15 @@ impl Default for Bench {
     fn default() -> Self {
         Self {
             ops: Digitize::default(),
+            image_mode: Default::default(),
+            preview_options: None,
+            thumbnail: None,
+            tracing: None,
+            preview_error: String::new(),
+            polygon: String::new(),
+            flatten: false,
+            run: 1,
+            diameter: 3.,
             nodes: false,
             drag: None,
             regenerate: true,
@@ -198,14 +219,60 @@ impl Studio {
             if self.desk.design == 2 {
                 ui.label("請選擇向量圖形或輪廓文字。手畫線請到「走線設計」，DST 使用逐針剪輯。");
             }
+            if self.desk.design == 1 && (l.original.is_some() || l.modified) {
+                let runs = l.runs_for_edit();
+                if !runs.is_empty() {
+                    title(ui, "由落針段重建走線");
+                    self.bench.run = self.bench.run.clamp(1, runs.len());
+                    ui.horizontal(|ui| {
+                        ui.label("連續段");
+                        val(ui, &mut self.bench.run, 1, runs.len(), 0.2, "");
+                        ui.label(format!("／ {} 段", runs.len()));
+                    });
+                    let r = &runs[self.bench.run - 1];
+                    ui.small(format!(
+                        "物件指令 {}–{} · {} 針",
+                        r.start + 1,
+                        r.end,
+                        r.len()
+                    ));
+                    ui.small("依針點建立可編輯副本，保留原件。完成後請避免疊繡。");
+                    if ui.button("送至走線設計").clicked() {
+                        match l.recover_line(self.bench.run - 1) {
+                            Ok(line) => {
+                                self.desk.line = line;
+                                self.desk.pick = 0;
+                                self.desk.edit_line = None;
+                                self.desk.drawing = true;
+                                self.tab = 4;
+                                self.status = "請先檢視重建的線，再按完成走線".into();
+                            }
+                            Err(e) => self.status = e.to_string(),
+                        }
+                        return;
+                    }
+                }
+            }
             if l.line.is_some() && !l.modified {
                 ui.collapsing("亮片定位輔助", |ui| {
-                    ui.small("設計座標，未含輸出旋轉與偏移。此表不控制機器，原走線仍會繡出。");
+                    ui.small("定位表不控制附件，原走線仍會繡出。直徑只用來檢查亮片間距。");
                     ui.horizontal(|ui| {
                         ui.label("間距");
                         val(ui, &mut self.bench.pitch, 1., 30., 0.1, " mm");
                     });
-                    if ui.button("亮片定位 CSV").clicked() {
+                    ui.horizontal(|ui| {
+                        ui.label("直徑");
+                        val(ui, &mut self.bench.diameter, 1., 15., 0.1, " mm");
+                    });
+                    if ui.button("輸出座標與重疊檢查 CSV").clicked() {
+                        let data = self.p.mounted_positions(
+                            self.chosen,
+                            self.bench.pitch,
+                            self.bench.diameter,
+                        );
+                        self.local_file("Mounted.csv", data)
+                    }
+                    if ui.button("設計座標 CSV").clicked() {
                         let data = stitch_design::atelier::placements(
                             &self.p.layers[self.chosen],
                             self.bench.pitch,

@@ -251,12 +251,12 @@ fn migration_and_lock() {
     p.layers.push(art());
     let original = p.output("ORDER").unwrap();
     let dir = tempfile::tempdir().unwrap();
-    for v in 1..=3 {
+    for v in 1..=4 {
         p.version = v;
         let path = dir.path().join(format!("v{v}.stitch"));
         p.save(&path, false).unwrap();
         let q = Project::load(&path).unwrap();
-        assert_eq!(q.version, 3);
+        assert_eq!(q.version, 4);
         assert_eq!(q.output("ORDER").unwrap(), original);
     }
 }

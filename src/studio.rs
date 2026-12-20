@@ -145,53 +145,105 @@ impl Studio {
                 .default_size(vec2(640., 560.))
                 .open(&mut open)
                 .show(ctx, |ui| {
-                    ui.horizontal_wrapped(|ui| {
-                        ui.label("分色");
-                        val(ui, &mut self.colors, 2, 10, 1., " 色");
-                        ui.label("寬度");
-                        val(ui, &mut self.width, 5., 400., 1., " mm");
-                        ui.checkbox(&mut self.white, "移除白色");
-                        ui.label("移除細節");
-                        val(ui, &mut self.ctl.speckle, 0., 5., 0.1, " mm");
-                        ui.checkbox(&mut self.bench.auto, "自動分色");
-                        ui.checkbox(&mut self.bench.detect, "細線走針");
-                        ui.checkbox(&mut self.bench.stack, "保留色塊重疊");
-                        if self.bench.detect {
-                            val(ui, &mut self.bench.thin, 0.1, 8., 0.1, " mm");
-                        }
-                        ui.label("細節");
-                        val(ui, &mut self.bench.detail, 0., 100., 1., " %");
-                        if !self.desk.chart.is_empty() {
-                            ui.checkbox(&mut self.bench.match_chart, "對應常用線庫");
-                        }
-                        if ui.button("重新描圖").clicked() {
-                            let opts = zigzag_core::trace::TraceOptions {
-                                width_mm: self.width,
-                                colors: if self.bench.auto { 0 } else { self.colors },
-                                remove_background: self.white,
-                                speckle_mm: self.ctl.speckle,
-                                detail: self.bench.detail,
-                                lines: self.bench.detect,
-                                line_width_mm: self.bench.thin,
-                                stacked: self.bench.stack,
-                                threads: if self.bench.match_chart {
-                                    self.desk.chart.iter().map(|s| s.rgb).collect()
-                                } else {
-                                    vec![]
-                                },
-                                ..Default::default()
-                            };
-                            match Layer::trace_with(
-                                &layer.name,
-                                layer.raster.clone().unwrap_or_default(),
-                                opts,
-                            ) {
-                                Ok(l) => layer = l,
-                                Err(e) => self.status = e.to_string(),
+                    if self.bench.thumbnail.is_none()
+                        && let Ok(img) = zigzag_core::trace::Image::decode(
+                            layer.raster.as_deref().unwrap_or_default(),
+                        )
+                    {
+                        let (w, h) = img.size();
+                        let color = ColorImage::from_rgba_unmultiplied(
+                            [w as usize, h as usize],
+                            img.rgba(),
+                        );
+                        self.bench.thumbnail =
+                            Some(ctx.load_texture("原圖", color, TextureOptions::LINEAR));
+                    }
+                    ui.horizontal(|ui| {
+                        if let Some(t) = &self.bench.thumbnail {
+                            let target = t.size_vec2() * (86. / t.size_vec2().max_elem());
+                            let r = ui.image((t.id(), target)).rect;
+                            let [l, t, rgt, b] =
+                                self.bench.image_mode.trim.map(|i| i as f32 / 100.);
+                            if l + rgt < 1. && t + b < 1. {
+                                ui.painter().rect_stroke(
+                                    Rect::from_min_max(
+                                        r.lerp_inside(vec2(l, t)),
+                                        r.lerp_inside(vec2(1. - rgt, 1. - b)),
+                                    ),
+                                    0.,
+                                    Stroke::new(1.5_f32, CYAN),
+                                    StrokeKind::Inside,
+                                );
                             }
                         }
-                        add = ui.button("加入目前預覽").clicked();
+                        ui.vertical(|ui| {
+                            self.photo_tools(ui);
+                        });
                     });
+                    let opt = self.image_options();
+                    let key = (self.bench.image_mode.clone(), opt);
+                    let stale = self.bench.preview_options.as_ref() != Some(&key);
+                    ui.horizontal_wrapped(|ui| {
+                        if let Some(rx) = &self.bench.tracing {
+                            match rx.try_recv() {
+                                Ok(Ok(l)) => {
+                                    layer = l;
+                                    self.bench.preview_error.clear();
+                                    self.bench.tracing = None;
+                                }
+                                Ok(Err(msg)) => {
+                                    self.bench.preview_error = msg;
+                                    self.bench.tracing = None;
+                                }
+                                Err(std::sync::mpsc::TryRecvError::Empty) => {
+                                    ui.spinner();
+                                    ui.label("正在重算…");
+                                    ctx.request_repaint_after(std::time::Duration::from_millis(
+                                        100,
+                                    ));
+                                }
+                                Err(_) => {
+                                    self.bench.preview_error = "描圖中斷，請降低細節再試".into();
+                                    self.bench.tracing = None;
+                                }
+                            }
+                        }
+                        if self.bench.tracing.is_none()
+                            && (ui.button("重新描圖").clicked()
+                                || self.bench.preview_options.is_none())
+                        {
+                            let (tx, rx) = std::sync::mpsc::channel();
+                            let name = layer.name.clone();
+                            let bytes = layer.raster.clone().unwrap_or_default();
+                            let (mode, opts) = key.clone();
+                            let wake = ctx.clone();
+                            self.bench.tracing = Some(rx);
+                            self.bench.preview_error.clear();
+                            self.bench.preview_options = Some(key.clone());
+                            std::thread::spawn(move || {
+                                let result = mode
+                                    .convert(&name, &bytes, &opts)
+                                    .map_err(|e| e.to_string());
+                                let _ = tx.send(result);
+                                wake.request_repaint();
+                            });
+                            ctx.request_repaint();
+                        }
+                        let ready = self.bench.tracing.is_none()
+                            && self.bench.preview_options.as_ref() == Some(&key)
+                            && self.bench.preview_error.is_empty()
+                            && !layer.points.is_empty();
+                        add = ui.add_enabled(ready, Button::new("加入目前預覽")).clicked();
+                        if !ready && stale {
+                            ui.colored_label(ORANGE, "參數已改，請重新描圖");
+                        }
+                        if !self.bench.preview_error.is_empty() {
+                            ui.colored_label(ORANGE, &self.bench.preview_error);
+                        }
+                    });
+                    if !self.bench.preview_error.is_empty() || self.bench.tracing.is_some() {
+                        return;
+                    }
                     let s = stats(&layer.points);
                     ui.label(format!(
                         "{} 色段　{} 針　{}",
@@ -201,7 +253,7 @@ impl Studio {
                     ));
                     if let Ok(v) = expand(&layer.points, self.p.trim) {
                         self.row_view = Some((0, vec![]));
-                        self.canvas(ui, &v);
+                        self.canvas_with_ink(ui, &v, Some(&layer.inks));
                         self.row_view = None;
                     }
                 });
@@ -209,6 +261,10 @@ impl Studio {
                 self.add(Ok(layer))
             } else if open {
                 self.ctl.trace = Some((path, layer))
+            }
+            if add || !open {
+                self.bench.tracing = None;
+                self.bench.thumbnail = None;
             }
         }
     }
@@ -220,7 +276,8 @@ impl Studio {
             return;
         }
         if l.raster.is_some() && ui.button("用原圖重新描圖並新增").clicked() {
-            self.ctl.trace = Some((PathBuf::new(), l.clone()));
+            self.show_source(PathBuf::new(), l.clone());
+            return;
         }
         let mut edit = None;
         let mut restyle = false;
@@ -885,7 +942,13 @@ impl Studio {
         let Ok(scene) = std::env::var("STITCH_SCENE") else {
             return;
         };
-        if let Ok(p) = Project::load(std::path::Path::new(if scene == "C" {
+        if let Ok(p) = Project::load(std::path::Path::new(if scene == "F" {
+            "work/Studio05/轉角比較.stitch"
+        } else if scene == "X" {
+            "work/Studio05/禁區攔截.stitch"
+        } else if scene == "I" {
+            "work/Studio05/山景明暗.stitch"
+        } else if scene == "C" {
             "work/批次練習.stitch"
         } else if matches!(scene.as_str(), "T" | "O" | "P" | "V" | "B") {
             "work/Studio03/三色走線練習.stitch"
@@ -894,14 +957,28 @@ impl Studio {
         })) {
             self.p = p;
             self.p.sync_colors();
-            self.ctl.review = scene == "O";
+            self.ctl.review = scene == "O" || scene == "X";
+            if scene == "I" {
+                let l = self.p.layers[0].clone();
+                self.width = 60.;
+                self.white = false;
+                self.show_source(PathBuf::new(), l);
+                self.bench.image_mode.mode = 4;
+                self.bench.preview_options =
+                    Some((self.bench.image_mode.clone(), self.image_options()));
+            }
+            if scene == "F" {
+                self.desk.design = 1;
+            }
             self.desk.slot = 1;
             if scene == "T" {
                 self.desk.chart = (0..5).map(Spool::new).collect();
             }
             self.desk.drawing = scene == "R";
             self.desk.line.smooth = true;
-            self.desk.line.mode = 1;
+            self.desk.line.mode = 3;
+            self.desk.line.corner = 2;
+            self.desk.line.step = 0.8;
             if self.desk.drawing {
                 self.desk.line.knots = vec![[-340, -185], [-140, -222], [140, -222], [340, -185]];
             }
@@ -916,6 +993,13 @@ impl Studio {
             }
             if scene == "O" {
                 self.p.profile.oval = true;
+                self.p.profile.zones.push(vec![
+                    [340, 30],
+                    [400, 30],
+                    [400, 115],
+                    [350, 115],
+                    [340, 80],
+                ]);
                 self.p.profile.inset = 2.;
                 self.p.profile.fabric_mm = 0.4;
                 self.p.profile.waste = 10.;
