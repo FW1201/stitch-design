@@ -1,4 +1,4 @@
-use crate::dst::*;
+use crate::{dst::*, production::*};
 use anyhow::{Context, Result, ensure};
 use serde::{Deserialize, Serialize};
 use std::{
@@ -12,6 +12,7 @@ pub const FONT: &[u8] = include_bytes!("../assets/NotoSansTC-Regular.otf");
 #[derive(Clone, Serialize, Deserialize, Debug)]
 #[serde(default)]
 pub struct Style {
+    pub length: f32,
     pub arc: f32,
     pub path: String,
     pub align: u8,
@@ -33,6 +34,7 @@ pub struct Style {
 impl Default for Style {
     fn default() -> Self {
         Self {
+            length: 0.,
             height: 13.,
             arc: 0.,
             path: String::new(),
@@ -55,6 +57,14 @@ impl Default for Style {
 }
 #[derive(Clone, Serialize, Deserialize, Debug)]
 pub struct Layer {
+    #[serde(default)]
+    pub group: u32,
+    #[serde(default)]
+    pub inks: Vec<Spool>,
+    #[serde(default)]
+    pub link: Link,
+    #[serde(default)]
+    pub line: Option<Line>,
     #[serde(default)]
     pub raster: Option<Vec<u8>>,
     #[serde(default)]
@@ -79,6 +89,10 @@ pub struct Layer {
 impl Layer {
     pub fn new(name: &str, points: Vec<Point>) -> Self {
         Self {
+            inks: vec![],
+            group: 0,
+            link: Link::Trim,
+            line: None,
             name: name.into(),
             recipe: None,
             raster: None,
@@ -309,6 +323,12 @@ pub fn lettering(text: &str, s: &Style, font: &[u8]) -> Result<Layer> {
                 };
                 format!("translate({x} {y}) scale({sx} {sy})")
             };
+            let len = if s.length == 0. {
+                String::new()
+            } else {
+                ensure!((0.5..=10.).contains(&s.length), "針距超出範圍");
+                format!("_l={}", s.length)
+            };
             let mode = ["fill", "satin", "run"][s.mode];
             let paint = if s.mode == 2 {
                 "fill='none' stroke='#217fa8' stroke-width='0.3'"
@@ -318,7 +338,7 @@ pub fn lettering(text: &str, s: &Style, font: &[u8]) -> Result<Layer> {
             if !d.is_empty() {
                 write!(
                     body,
-                    "<path id='g{line_no}k{i}_{mode}_s={}_a={}_u={}_pc={}' {paint} transform='{transform}' d='{d}'/>",
+                    "<path id='g{line_no}k{i}_{mode}_s={}_a={}_u={}_pc={}{len}' {paint} transform='{transform}' d='{d}'/>",
                     s.spacing, s.angle, s.underlay as u8, s.pull
                 )?
             }
@@ -347,37 +367,7 @@ pub fn lettering(text: &str, s: &Style, font: &[u8]) -> Result<Layer> {
     Ok(layer)
 }
 pub fn combine(layers: &[Layer]) -> Result<Vec<Point>> {
-    let mut pts = vec![];
-    for l in layers {
-        ensure!(
-            l.x.unsigned_abs() <= 10000 && l.y.unsigned_abs() <= 10000,
-            "物件位置無效"
-        );
-        if l.points.is_empty() {
-            continue;
-        }
-        if !pts.is_empty() {
-            let last: Point = *pts.last().unwrap();
-            if last.op != Kind::Trim {
-                pts.push(Point::new(last.x, last.y, Kind::Trim))
-            }
-            if l.color {
-                pts.push(Point::new(last.x, last.y, Kind::Color))
-            }
-        }
-        if l.x != 0 || l.y != 0 || !pts.is_empty() {
-            pts.push(Point::new(l.x, l.y, Kind::Jump))
-        }
-        for p in &l.points {
-            ensure!(
-                p.x.unsigned_abs() <= 99999 && p.y.unsigned_abs() <= 99999,
-                "座標無效"
-            );
-            pts.push(Point::new(p.x + l.x, p.y + l.y, p.op));
-        }
-        ensure!(pts.len() <= MAX, "合併後指令超出上限");
-    }
-    Ok(pts)
+    route(layers, &Profile::default())
 }
 #[derive(Clone, Serialize, Deserialize, Default)]
 pub struct Row {
@@ -396,6 +386,10 @@ pub struct Row {
 #[derive(Clone, Serialize, Deserialize)]
 pub struct Project {
     #[serde(default)]
+    pub profile: Profile,
+    #[serde(default)]
+    pub batch_spool: Option<Spool>,
+    #[serde(default)]
     pub external_font: Option<u32>,
     #[serde(default)]
     pub threads: Vec<([u8; 3], String)>,
@@ -411,7 +405,9 @@ pub struct Project {
 impl Default for Project {
     fn default() -> Self {
         Self {
-            version: 1,
+            version: 2,
+            profile: Profile::default(),
+            batch_spool: None,
             external_font: None,
             threads: vec![],
             style: Style::default(),
@@ -449,7 +445,12 @@ impl Project {
                 reusable.push(art);
             }
         }
+        let mut config = self.profile.clone();
+        config.title.clear();
+        config.author.clear();
+        config.notes.clear();
         let empty = Self {
+            profile: config,
             layers: reusable,
             style: clean,
             hoop: self.hoop,
@@ -472,7 +473,7 @@ impl Project {
         ensure!(file.size() <= 64_000_000, "專案過大");
         let mut p: Self = serde_json::from_reader(file.take(64_000_001))?;
         ensure!(
-            p.version == 1
+            (1..=2).contains(&p.version)
                 && std::iter::once(&p.style)
                     .chain(
                         p.layers
@@ -498,6 +499,10 @@ impl Project {
             p.rows.clear();
             p.threads.clear();
             p.external_font = None;
+            p.batch_spool = None;
+            p.profile.author.clear();
+            p.profile.title.clear();
+            p.profile.notes.clear();
             p.custom = false;
             for l in &mut p.layers {
                 ensure!(
@@ -508,15 +513,28 @@ impl Project {
                         && l.raster.is_none(),
                     "範本包含未核可的來源物件"
                 );
+                l.inks.clear();
+                l.line = None;
                 l.name = "共用圖案".into();
                 l.note.clear();
             }
         }
+        p.version = 2;
+        p.profile.validate()?;
+        ensure!(
+            p.layers
+                .iter()
+                .flat_map(|l| l.inks.iter())
+                .chain(p.batch_spool.iter())
+                .all(Spool::valid),
+            "繡線資料異常"
+        );
         combine(&p.layers)?;
         Ok(p)
     }
     pub fn output(&self, code: &str) -> Result<Vec<u8>> {
-        let pts = combine(&self.layers)?;
+        self.check_schedule(&self.layers)?;
+        let pts = self.planned(&self.layers)?;
         let data = encode(&pts, code, self.trim)?;
         ensure!(
             stats(&read(&data)?.points).fits(self.hoop[0], self.hoop[1]),

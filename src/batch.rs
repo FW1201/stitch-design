@@ -122,11 +122,15 @@ impl Project {
             row.name.clone()
         };
         let mut extra = lettering(&text, row.layout.as_ref().unwrap_or(&self.style), font)?;
-        extra.color = !self.layers.is_empty();
+        extra.color = !self.layers.is_empty() && self.profile.batch_change;
+        if let Some(s) = self.batch_spool.clone() {
+            extra.inks.push(s)
+        }
         let note = extra.note.clone();
         let mut layers = self.layers.clone();
         layers.push(extra);
-        let pts = combine(&layers)?;
+        self.check_schedule(&layers)?;
+        let pts = self.planned(&layers)?;
         let bytes = encode(&pts, &row.code, self.trim)?;
         let decoded = read(&bytes)?;
         let s = stats(&decoded.points);

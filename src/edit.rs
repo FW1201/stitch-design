@@ -89,6 +89,9 @@ impl Layer {
             1 => Fill::Satin,
             _ => Fill::Run,
         });
+        if s.length > 0. {
+            p.len = Some(s.length as f64)
+        }
         p.spacing = Some(s.spacing as f64);
         p.angle = Some(s.angle as f64);
         p.pull = Some(s.pull as f64);
@@ -96,6 +99,7 @@ impl Layer {
         p.thread = Some(thread);
         item.color = thread;
         let mut result = Self::svg(&self.name, d.to_svg()?)?;
+        result.keep_properties(self);
         result.x = self.x;
         result.y = self.y;
         result.color = self.color;
@@ -133,6 +137,7 @@ impl Layer {
         }
         d.set_path(shape, &p)?;
         let mut next = Self::svg(&self.name, d.to_svg()?)?;
+        next.keep_properties(self);
         next.x = self.x;
         next.y = self.y;
         next.color = self.color;

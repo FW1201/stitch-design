@@ -1,6 +1,8 @@
 #![cfg_attr(windows, windows_subsystem = "windows")]
+mod desk;
 mod studio;
 use anyhow::{Context as _, Result};
+use desk::Desk;
 use eframe::egui::{self as eg, *};
 use rfd::FileDialog;
 use std::path::PathBuf;
@@ -11,6 +13,7 @@ use stitch_design::{
     model::*,
     transfer::{Folder, Transport, save_new},
 };
+use stitch_design::{production::*, sheet};
 const CYAN: Color32 = Color32::from_rgb(0, 212, 255);
 const ORANGE: Color32 = Color32::from_rgb(255, 119, 65);
 const BG: Color32 = Color32::from_rgb(13, 17, 23);
@@ -121,6 +124,7 @@ struct Controls {
     jump_count: usize,
 }
 struct Studio {
+    desk: Desk,
     ctl: Controls,
     p: Project,
     text: String,
@@ -162,6 +166,7 @@ impl Studio {
             .unwrap_or_default();
         Self {
             p,
+            desk: Desk::default(),
             ctl: Controls {
                 draw_grid: true,
                 speckle: 0.5,
@@ -201,6 +206,12 @@ impl Studio {
         self.row_view = None;
         self.ctl.overwrite = false;
         self.ctl.drag = None;
+        self.desk.drawing = false;
+        self.desk.line = Line::default();
+        self.desk.clip = None;
+        self.desk.multi.clear();
+        self.desk.edit_line = None;
+        self.desk.moving.clear();
         if self.p.custom && self.font.as_ref().map(|v| crc32fast::hash(v)) != self.p.external_font {
             self.font = None;
             self.font_name = "請重新指定".into()
@@ -218,6 +229,7 @@ impl Studio {
         self.row_view = None;
         self.ctl.drag = None;
         self.history.push(self.p.clone());
+        self.confirmed = false;
         self.redo.clear();
     }
     fn font(&self) -> Result<&[u8]> {
@@ -261,16 +273,61 @@ impl Studio {
         }
     }
     fn top(&mut self, ctx: &eg::Context) {
+        let key = |k: Key| {
+            !ctx.wants_keyboard_input() && ctx.input(|i| i.modifiers.command && i.key_pressed(k))
+        };
+        if self.tab == 0 && !self.ctl.review && key(Key::A) {
+            self.desk.multi = (0..self.p.layers.len()).collect();
+        }
+        if key(Key::G) && self.tab == 0 && !self.ctl.review {
+            self.group(ctx.input(|i| i.modifiers.shift))
+        }
+        if key(Key::P) {
+            self.ctl.review = true;
+            self.confirmed = false;
+            self.desk.print = true;
+        }
+        if key(Key::T) {
+            self.tab = 0;
+            self.ctl.review = false;
+            self.desk.design = 0
+        }
+        if self.tab == 0 && !self.ctl.review && (key(Key::C) || key(Key::X)) {
+            self.desk.clip = self.p.layers.get(self.chosen).cloned();
+            if key(Key::X) && self.desk.clip.is_some() {
+                self.checkpoint();
+                self.p.layers.remove(self.chosen);
+                self.desk.multi.clear();
+                self.chosen = 0;
+            }
+        }
+        if self.tab == 0
+            && !self.ctl.review
+            && key(Key::V)
+            && let Some(mut l) = self.desk.clip.clone()
+        {
+            l.x += 10;
+            l.y -= 10;
+            self.add(Ok(l));
+        }
         TopBottomPanel::top("bar")
-            .frame(Frame::new().fill(BG).inner_margin(14))
+            .frame(
+                Frame::new()
+                    .fill(Color32::from_rgb(19, 28, 39))
+                    .inner_margin(10),
+            )
             .show(ctx, |ui| {
                 ui.horizontal(|ui| {
                     ui.label(RichText::new("STITCH").size(21.).strong().color(CYAN));
                     ui.label(RichText::new("Design").size(21.).strong());
                     ui.separator();
-                    if ui.button("新建").clicked() {
+                    if ui.button("新建").on_hover_text("Ctrl / ⌘ N").clicked() || key(Key::N) {
                         self.checkpoint();
                         self.p = Project::default();
+                        self.desk = Desk {
+                            chart: std::mem::take(&mut self.desk.chart),
+                            ..Desk::default()
+                        };
                         self.ctl.preview = None;
                         self.ctl.trace = None;
                         self.ctl.picker = None;
@@ -287,7 +344,9 @@ impl Studio {
                         self.tab = 0;
                         self.chosen = 0;
                     }
-                    if ui.button("開啟").clicked()
+                    if (ui.button("開啟").on_hover_text("Ctrl / ⌘ L").clicked()
+                        || key(Key::L)
+                        || key(Key::O))
                         && let Some(path) = FileDialog::new()
                             .add_filter("設計與範本", &["stitch", "stitchtemplate"])
                             .pick_file()
@@ -296,6 +355,11 @@ impl Studio {
                             Ok(p) => {
                                 self.checkpoint();
                                 self.p = p;
+                                self.desk = Desk {
+                                    chart: std::mem::take(&mut self.desk.chart),
+                                    ..Desk::default()
+                                };
+                                self.p.sync_colors();
                                 self.text.clear();
                                 self.ctl.query.clear();
                                 self.ctl.filter = 0;
@@ -321,7 +385,7 @@ impl Studio {
                             Err(e) => self.status = format!("讀取失敗 · {e}"),
                         }
                     }
-                    if ui.button("另存").clicked() {
+                    if ui.button("另存").on_hover_text("Ctrl / ⌘ S").clicked() || key(Key::S) {
                         self.save(false)
                     }
                     if ui
@@ -334,6 +398,7 @@ impl Studio {
                     if ui
                         .add_enabled(!self.history.is_empty(), Button::new("復原"))
                         .clicked()
+                        || (!self.history.is_empty() && key(Key::Z))
                     {
                         self.redo.push(self.p.clone());
                         self.p = self.history.pop().unwrap();
@@ -343,6 +408,7 @@ impl Studio {
                     if ui
                         .add_enabled(!self.redo.is_empty(), Button::new("重做"))
                         .clicked()
+                        || (!self.redo.is_empty() && key(Key::Y))
                     {
                         self.history.push(self.p.clone());
                         self.p = self.redo.pop().unwrap();
@@ -352,20 +418,71 @@ impl Studio {
                     ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                         if ui
                             .add(
-                                Button::new(RichText::new("檢查輸出").strong().color(BG))
-                                    .fill(CYAN),
+                                Button::new(
+                                    RichText::new(if self.ctl.review {
+                                        "返回編輯"
+                                    } else {
+                                        "檢查與輸出  →"
+                                    })
+                                    .strong()
+                                    .color(BG),
+                                )
+                                .fill(CYAN),
                             )
                             .clicked()
                         {
-                            self.ctl.review = true;
+                            self.ctl.preview = None;
+                            self.ctl.review = !self.ctl.review;
+                            self.confirmed = false;
+                            self.play = false;
                         }
-                        ui.selectable_value(&mut self.tab, 2, "逐針剪輯");
-                        ui.selectable_value(
-                            &mut self.tab,
-                            1,
-                            format!("批次工單  {}", self.p.rows.len()),
+                        ui.label(RichText::new("TEMX-C1501").color(MUTED));
+                        self.recovery_controls(ui);
+                    });
+                });
+                ui.add_space(3.);
+                ui.separator();
+                ui.horizontal(|ui| {
+                    for (i, label) in [
+                        (0, "圖文打版"),
+                        (3, "繡線配色"),
+                        (4, "走線設計"),
+                        (2, "逐針剪輯"),
+                        (1, "批次工單"),
+                    ] {
+                        if ui
+                            .add_sized(
+                                [110., 32.],
+                                Button::new(label).selected(!self.ctl.review && self.tab == i),
+                            )
+                            .clicked()
+                        {
+                            self.ctl.preview = None;
+                            self.ctl.review = false;
+                            self.tab = i;
+                            self.desk.isolate = false;
+                            self.desk.print = false;
+                        }
+                    }
+                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                        ui.label(
+                            RichText::new(if self.ctl.review {
+                                if self.tab == 1 {
+                                    "批次輸出"
+                                } else {
+                                    "單件輸出"
+                                }
+                            } else {
+                                match self.tab {
+                                    3 => "色段與針位",
+                                    4 => "走線與切線",
+                                    2 => "針點與事件",
+                                    1 => "名單與補出",
+                                    _ => "物件與屬性",
+                                }
+                            })
+                            .color(CYAN),
                         );
-                        ui.selectable_value(&mut self.tab, 0, "主工作台");
                     });
                 });
             });
@@ -481,7 +598,7 @@ impl Studio {
                 val(ui, &mut s.minimum, 30., 100., 1., "%");
             });
             ui.horizontal(|ui| {
-                ui.label("行距");
+                ui.label("填繡間距");
                 val(ui, &mut s.spacing, 0.2, 2., 0.01, " mm");
             });
             ui.horizontal(|ui| {
@@ -491,6 +608,19 @@ impl Studio {
             ui.horizontal(|ui| {
                 ui.label("拉力補償");
                 val(ui, &mut s.pull, 0., 2., 0.01, " mm");
+            });
+            ui.horizontal(|ui| {
+                ui.label("針距");
+                if s.length == 0. {
+                    if ui.button("自動 · 改手動").clicked() {
+                        s.length = 2.5
+                    }
+                } else {
+                    val(ui, &mut s.length, 0.5, 10., 0.1, " mm");
+                    if ui.button("自動").clicked() {
+                        s.length = 0.
+                    }
+                }
             });
             ui.checkbox(&mut s.underlay, "底針");
             ui.label("文字位置 · 0.1 mm");
@@ -533,6 +663,7 @@ impl Studio {
                         .and_then(|font| lettering(&self.text, &self.p.style, font))
                     {
                         Ok(mut v) => {
+                            v.keep_properties(&self.p.layers[self.chosen]);
                             v.x = x;
                             v.y = y;
                             v.color = color;
@@ -580,23 +711,9 @@ impl Studio {
             }
         }
         ui.separator();
-        title(ui, "物件順序");
-        for (i, l) in self.p.layers.iter().enumerate() {
-            if ui
-                .selectable_value(
-                    &mut self.chosen,
-                    i,
-                    format!("{:02}   {}   ·   {}", i + 1, l.name, l.points.len()),
-                )
-                .clicked()
-            {
-                self.ctl.overwrite = false;
-                self.point = 0
-            }
-        }
-        if self.p.layers.is_empty() {
-            ui.colored_label(MUTED, "尚未加入物件");
-        }
+        title(ui, "花樣底片");
+        self.film(ui);
+
         self.layer(ui);
         if std::mem::take(&mut self.export_library) {
             match stitch_design::glyph::library(&self.p.layers) {
@@ -628,8 +745,12 @@ impl Studio {
         }
         ui.small("位移 · 0.1 mm");
         pair(ui, &mut l.x, &mut l.y);
-        if i > 0 {
-            ui.checkbox(&mut l.color, "此物件前換色");
+        if i > 0
+            && ui.checkbox(&mut l.color, "此物件前換色").changed()
+            && l.color
+            && let Some(t) = l.inks.first_mut()
+        {
+            *t = Spool::new(i)
         }
         if !l.note.is_empty() {
             ui.colored_label(ORANGE, &l.note);
@@ -648,10 +769,10 @@ impl Studio {
         });
         let mut action = 0;
         ui.horizontal(|ui| {
-            if i > 0 && ui.button("提前").clicked() {
+            if self.tab == 2 && i > 0 && ui.button("提前").clicked() {
                 action = 1
             }
-            if ui.button("移除").clicked() {
+            if ui.button("移除物件").clicked() {
                 action = 2
             }
         });
@@ -710,11 +831,14 @@ impl Studio {
             let v = &mut self.p.layers[i].points;
             match action {
                 1 => {
-                    self.p.layers.swap(i, i - 1);
+                    let mut order: Vec<_> = (0..self.p.layers.len()).collect();
+                    order.swap(i, i - 1);
+                    let _ = self.p.move_order(&order);
                     self.chosen -= 1
                 }
                 2 => {
                     self.p.layers.remove(i);
+                    self.desk.multi.clear();
                 }
                 3 | 5 | 6 => {
                     let mut p = v[self.point];
@@ -724,38 +848,33 @@ impl Studio {
                         _ => Kind::Trim,
                     };
                     v.insert(self.point + 1, p);
+                    if action == 6 {
+                        let k = v[..=self.point]
+                            .iter()
+                            .filter(|p| p.op == Kind::Color)
+                            .count()
+                            + 1;
+                        let inks = &mut self.p.layers[i].inks;
+                        inks.insert(k.min(inks.len()), Spool::new(k));
+                    }
                     self.point += 1
                 }
                 4 => {
-                    v.remove(self.point);
+                    let k = v[..=self.point]
+                        .iter()
+                        .filter(|p| p.op == Kind::Color)
+                        .count();
+                    if v.remove(self.point).op == Kind::Color && k < self.p.layers[i].inks.len() {
+                        self.p.layers[i].inks.remove(k);
+                    }
                 }
                 _ => {}
             }
         }
     }
     fn output(&mut self, ui: &mut Ui, points: &Result<Vec<Point>>) {
-        title(ui, "機台設定");
-        ui.strong("Tajima TEMX-C1501");
-        ui.colored_label(MUTED, "試驗設定   /   USB 或資料夾");
-        ui.separator();
-        ui.label("原點置中可繡區 · mm");
-        ui.horizontal(|ui| {
-            if val(ui, &mut self.p.hoop[0], 1., 1000., 1., "") {
-                self.confirmed = false
-            }
-            ui.label("×");
-            if val(ui, &mut self.p.hoop[1], 1., 1000., 1., "") {
-                self.confirmed = false
-            }
-        });
-        ui.horizontal(|ui| {
-            ui.label("剪線連跳");
-            if val(ui, &mut self.p.trim, 1, 9, 1., " 筆") {
-                self.confirmed = false
-            }
-        });
-        ui.small("只套用至新剪線指令");
-        ui.separator();
+        title(ui, "輸出確認");
+        ui.label("Tajima TEMX-C1501  ·  DST");
         let mut ok;
         if self.tab != 1 {
             title(ui, "輸出預檢");
@@ -763,14 +882,13 @@ impl Studio {
                 let s = stats(v);
                 let (w, h) = s.size();
                 ui.label(RichText::new(format!("{w:.1} × {h:.1} mm")).size(19.));
-                Grid::new("checks").spacing([18., 7.]).show(ui, |ui| {
+                Grid::new("checks").spacing([18., 1.]).show(ui, |ui| {
                     for (k, v) in [
                         ("落針", s.stitches),
                         ("跳針", s.jumps),
                         ("換色", s.changes),
                         ("最長連跳", s.longest),
                         ("四連零跳", s.fours),
-                        ("短針 < 0.3 mm", s.short),
                     ] {
                         ui.label(k);
                         ui.strong(v.to_string());
@@ -815,7 +933,15 @@ impl Studio {
             ui.label("只處理勾選的未送出項目。每次輸出前重新預檢。");
             ok = self.p.rows.iter().any(|r| r.selected && !r.done);
         }
-        self.threads(ui, points);
+        if self.tab != 1 {
+            if let Err(e) = self.p.check_schedule(&self.p.layers) {
+                ui.colored_label(ORANGE, e.to_string());
+                ok = false
+            }
+        } else {
+            ui.checkbox(&mut self.strict, "有異常就整批暫停");
+            ui.label("報表請在批次工單另存。");
+        }
         ui.checkbox(&mut self.confirmed, "已核對原點與可繡範圍");
         ui.add_enabled_ui(ok && self.confirmed, |ui| {
             if primary(
@@ -841,10 +967,18 @@ impl Studio {
                 }
             }
         });
-        ui.small("不覆寫同名異檔。傳送後仍需由操作員確認並啟動機台。");
+        if self.tab != 1
+            && let Ok(v) = points
+        {
+            self.summary(ui, v)
+        }
+        ui.small("同名異檔不覆寫。請核對面板後再操作。");
     }
     fn canvas(&mut self, ui: &mut Ui, v: &[Point]) {
-        let demo = self.p.layers.is_empty() && self.row_view.is_none();
+        let demo = self.tab == 0
+            && !self.ctl.review
+            && self.p.layers.is_empty()
+            && self.row_view.is_none();
         ui.horizontal_wrapped(|ui| {
             ui.strong(if self.row_view.is_some() {
                 "名單試排"
@@ -874,7 +1008,12 @@ impl Studio {
             ),
             Sense::click_and_drag(),
         );
-        if res.dragged() && self.ctl.drag.is_none() && (!res.drag_started() || self.tab != 2) {
+        if !(self.tab == 4 && self.desk.drawing)
+            && (self.tab != 0 || self.ctl.review || self.row_view.is_some())
+            && res.dragged()
+            && self.ctl.drag.is_none()
+            && (!res.drag_started() || self.tab != 2)
+        {
             self.pan += res.drag_delta()
         }
         if res.hovered() {
@@ -919,10 +1058,14 @@ impl Studio {
             FontId::proportional(13.),
             MUTED,
         );
-        if self.tab == 2 && self.row_view.is_none() && !demo {
+        if self.tab == 2 && !self.ctl.review && self.row_view.is_none() && !demo {
             self.drag_needle(&res, &painter, mid, k);
         }
-        let v = if demo { &self.trial[..] } else { v };
+        let demo_points = if demo { Some(self.trial.clone()) } else { None };
+        let v = demo_points.as_deref().unwrap_or(v);
+        if self.tab == 0 && !self.ctl.review && self.row_view.is_none() {
+            self.select_canvas(&res, &painter, mid, k);
+        }
         let mut prev = mid;
         let mut col = 0;
         let n = (self.progress * v.len() as f32).round() as usize;
@@ -930,7 +1073,15 @@ impl Studio {
             let q = mid + vec2(p.x as f32, -(p.y as f32)) * k / 10.;
             match p.op {
                 Kind::Sew => {
-                    let c = self.thread_color(col);
+                    let c = if !self.ctl.review
+                        && self.tab == 3
+                        && self.desk.isolate
+                        && self.desk.slot != col
+                    {
+                        Color32::from_rgb(56, 69, 80)
+                    } else {
+                        self.thread_color(col)
+                    };
                     painter.line_segment([prev, q], Stroke::new((k * 0.19).clamp(0.85, 3.), c));
                 }
                 Kind::Jump if self.jumps => {
@@ -959,6 +1110,27 @@ impl Studio {
             let pos = mid + vec2(pt.x as f32, -pt.y as f32) * k / 10.;
             painter.circle_stroke(pos, 9., Stroke::new(2.0_f32, ORANGE));
         }
+        if self.tab == 4 && !self.ctl.review && self.row_view.is_none() {
+            self.draw_line(&res, &painter, mid, k, v);
+        }
+        if let (Some(a), Some(b)) = (
+            v.iter().find(|p| p.op == Kind::Sew),
+            v.iter().rev().find(|p| p.op == Kind::Sew),
+        ) && self.tab == 4
+            && !self.ctl.review
+        {
+            for (p, name, c, offset) in [(a, "入", CYAN, -15.), (b, "出", ORANGE, 15.)] {
+                let loc = mid + vec2(p.x as f32, -p.y as f32) * k / 10.;
+                painter.circle_stroke(loc, 5., Stroke::new(2_f32, c));
+                painter.text(
+                    loc + vec2(0., offset),
+                    Align2::CENTER_CENTER,
+                    name,
+                    FontId::proportional(14.),
+                    c,
+                );
+            }
+        }
         if n < v.len() {
             painter.circle_filled(prev, 4., FG);
         }
@@ -969,12 +1141,37 @@ impl Studio {
                     self.progress = 0.
                 }
             }
-            ui.spacing_mut().slider_width = (ui.available_width() - 145.).max(50.);
+            if self.tab == 2 {
+                ui.add(
+                    DragValue::new(&mut self.desk.speed)
+                        .range(1..=3000)
+                        .suffix(" 針/秒"),
+                );
+                ui.checkbox(&mut self.desk.pause, "換色停");
+            }
+            ui.spacing_mut().slider_width = (ui.available_width() - 120.).max(50.);
             ui.add(Slider::new(&mut self.progress, 0.0..=1.0).show_value(false));
             ui.label(format!("{n} / {}", v.len()));
         });
         if self.play {
-            self.progress = (self.progress + ui.input(|i| i.stable_dt) * 0.1).min(1.);
+            let rate = if self.tab == 2 {
+                self.desk.speed as f32 / v.len().max(1) as f32
+            } else {
+                0.1
+            };
+            self.progress = (self.progress + ui.input(|i| i.stable_dt) * rate).min(1.);
+            if self.tab == 2
+                && self.desk.pause
+                && let Some(i) = v
+                    .iter()
+                    .take((self.progress * v.len() as f32).round() as usize)
+                    .skip(n)
+                    .position(|p| p.op == Kind::Color)
+            {
+                self.progress = (n + i + 1) as f32 / v.len() as f32;
+                self.play = false;
+                return;
+            }
             self.play = self.progress < 1.;
             ui.ctx().request_repaint()
         }
@@ -1013,10 +1210,22 @@ impl eframe::App for Studio {
         if self.busy(ctx) {
             return;
         }
+        if self.desk.speed == 0 {
+            self.desk.speed = 120;
+        }
+        self.p.sync_colors();
+        if self.desk.edit_line.is_some() && self.tab != 4 {
+            self.desk.drawing = false;
+            self.desk.edit_line = None;
+        }
+        self.chosen = self.chosen.min(self.p.layers.len().saturating_sub(1));
         self.top(ctx);
+        self.autosave(ctx);
         if self.tab != self.ctl.last_tab {
             self.ctl.last_tab = self.tab;
-            self.ctl.review = false;
+            self.progress = 1.;
+            self.jumps = self.tab == 4;
+            self.confirmed = false;
             self.ctl.hotspot = None;
             self.ctl.drag = None;
             self.play = false;
@@ -1025,12 +1234,13 @@ impl eframe::App for Studio {
             .frame(Frame::new().fill(BG).inner_margin(10))
             .show(ctx, |ui| {
                 ui.horizontal_wrapped(|ui| {
-                    ui.colored_label(ORANGE, "0.2   試繡版");
+                    ui.colored_label(ORANGE, "0.3   試繡版");
                     ui.separator();
                     ui.label(&self.status);
                 });
             });
         self.workspace(ctx);
+        self.desk_dialogs(ctx);
         if let Some((i, data)) = self.row_view.take() {
             let mut open = true;
             let line = self

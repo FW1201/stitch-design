@@ -7,20 +7,38 @@ impl Studio {
                 .fill(Color32::from_rgb(21, 29, 39))
                 .inner_margin(15)
         };
-        if self.tab == 0 {
-            SidePanel::left("objects")
-                .exact_width(244.)
+        let review = self.ctl.review;
+        if self.tab != 1 || review {
+            SidePanel::left("navigator")
+                .exact_width(if review { 268. } else { 244. })
                 .resizable(false)
                 .frame(frame())
                 .show(ctx, |ui| {
                     ScrollArea::vertical()
-                        .id_salt("objects")
-                        .show(ui, |ui| self.files(ui));
+                        .id_salt(("nav", self.tab, review))
+                        .show(ui, |ui| {
+                            if review {
+                                self.machine(ui)
+                            } else {
+                                match self.tab {
+                                    0 => self.files(ui),
+                                    3 => self.color_list(ui),
+                                    4 => self.route_list(ui),
+                                    _ => self.records(ui),
+                                }
+                            }
+                        });
                 });
         }
-        let points = combine(&self.p.layers).and_then(|p| expand(&p, self.p.trim));
+        self.p.sync_colors();
+        let points = if review {
+            self.p.planned(&self.p.layers)
+        } else {
+            route(&self.p.layers, &self.p.profile)
+        }
+        .and_then(|p| expand(&p, self.p.trim));
         SidePanel::right("properties")
-            .exact_width(if self.tab == 1 { 310. } else { 280. })
+            .exact_width(if self.tab == 1 { 310. } else { 294. })
             .resizable(false)
             .frame(frame())
             .show(ctx, |ui| {
@@ -28,19 +46,47 @@ impl Studio {
                     .id_salt(("inspect", self.tab, self.ctl.review))
                     .show(ui, |ui| {
                         if self.ctl.review {
-                            if ui.button("返回編輯").clicked() {
-                                self.ctl.review = false
-                            }
                             self.output(ui, &points);
                         } else {
                             match self.tab {
                                 0 => {
-                                    self.tools(ui);
-                                    ui.separator();
-                                    self.nodes(ui);
-                                    self.threads(ui, &points);
+                                    ui.horizontal(|ui| {
+                                        ui.selectable_value(&mut self.desk.design, 0, "文字排版");
+                                        ui.selectable_value(&mut self.desk.design, 1, "物件屬性");
+                                    });
+                                    if self.desk.design == 0 {
+                                        self.tools(ui)
+                                    } else {
+                                        self.properties(ui);
+                                        ui.collapsing("圖形針法", |ui| {
+                                            let s = &mut self.p.style;
+                                            ui.horizontal(|ui| {
+                                                for (i, label) in
+                                                    ["填繡", "緞面", "走針"].iter().enumerate()
+                                                {
+                                                    ui.selectable_value(&mut s.mode, i, *label);
+                                                }
+                                            });
+                                            ui.horizontal(|ui| {
+                                                ui.label("間距");
+                                                val(ui, &mut s.spacing, 0.2, 2., 0.01, " mm");
+                                            });
+                                            ui.horizontal(|ui| {
+                                                ui.label("角度");
+                                                val(ui, &mut s.angle, -180, 180, 1., "°");
+                                            });
+                                            ui.horizontal(|ui| {
+                                                ui.label("拉力補償");
+                                                val(ui, &mut s.pull, 0., 2., 0.05, " mm");
+                                            });
+                                            ui.checkbox(&mut s.underlay, "底針");
+                                        });
+                                        self.nodes(ui);
+                                    }
                                 }
                                 1 => self.batch_panel(ui),
+                                3 => self.color_editor(ui),
+                                4 => self.line_editor(ui),
                                 _ => {
                                     self.inspect(ui, points.as_deref().unwrap_or_default());
                                 }
@@ -48,17 +94,22 @@ impl Studio {
                         }
                     });
             });
-        if self.tab == 2 {
+        if self.tab == 2 && !review {
             TopBottomPanel::bottom("sequence")
                 .frame(frame())
                 .show(ctx, |ui| {
                     self.timeline(ui, points.as_deref().unwrap_or_default());
                 });
         }
+        if self.tab != 1 && self.tab != 2 && !review {
+            TopBottomPanel::bottom("rail")
+                .frame(frame())
+                .show(ctx, |ui| self.rail(ui, &points));
+        }
         CentralPanel::default()
             .frame(
                 Frame::new()
-                    .fill(if self.tab == 1 {
+                    .fill(if self.tab == 1 && !review {
                         Color32::from_rgb(240, 246, 249)
                     } else {
                         BG
@@ -66,7 +117,9 @@ impl Studio {
                     .inner_margin(16),
             )
             .show(ctx, |ui| {
-                if self.tab == 1 {
+                if self.tab == 1 && review {
+                    self.batch_review(ui)
+                } else if self.tab == 1 {
                     self.table(ui)
                 } else {
                     if let Err(e) = &points {
@@ -219,7 +272,14 @@ impl Studio {
                 )
             };
             match result {
-                Ok(next) => {
+                Ok(mut next) => {
+                    if restyle && next.parts() == 1 {
+                        let mut s = Spool::new(0);
+                        s.rgb = self.ctl.swatch;
+                        s.name = "自訂".into();
+                        next.inks = vec![s];
+                        next.color = self.chosen > 0;
+                    }
                     self.checkpoint();
                     self.p.layers[self.chosen] = next;
                     self.ctl.overwrite = false;
@@ -230,6 +290,13 @@ impl Studio {
         }
     }
     pub(super) fn thread_color(&self, i: usize) -> Color32 {
+        if self.tab == 1
+            && i == self.p.threads.len()
+            && let Some(s) = &self.p.batch_spool
+        {
+            let [r, g, b] = s.rgb;
+            return Color32::from_rgb(r, g, b);
+        }
         let [r, g, b] = self.p.threads.get(i).map(|e| e.0).unwrap_or(
             [
                 [103, 220, 205],
@@ -241,64 +308,13 @@ impl Studio {
         );
         Color32::from_rgb(r, g, b)
     }
-    pub(super) fn threads(&mut self, ui: &mut Ui, points: &Result<Vec<Point>>) {
-        let Ok(v) = points else { return };
-        if v.is_empty() && self.tab != 1 {
-            return;
-        }
-        let count = stats(v).changes + 1 + usize::from(self.tab == 1 && !v.is_empty());
-        if count > 999 {
-            ui.colored_label(ORANGE, "色段過多");
-            return;
-        }
-        ui.separator();
-        title(ui, "繡線順序");
-        ui.small("預覽色與線號另存，DST 只記錄換色。");
-        for i in 0..count {
-            let c = self.thread_color(i);
-            if self.p.threads.len() <= i {
-                self.p.threads.push(([c.r(), c.g(), c.b()], String::new()))
-            }
-            let (rgb, t) = &mut self.p.threads[i];
-            ui.horizontal(|ui| {
-                ui.label(format!("{:02}", i + 1));
-                ui.color_edit_button_srgb(rgb);
-                ui.add(
-                    TextEdit::singleline(t)
-                        .hint_text("線號或針位")
-                        .desired_width(126.),
-                );
-            });
-        }
-        if ui.button("另存線序表").clicked()
-            && let Some(path) = FileDialog::new().set_file_name("Threads.csv").save_file()
-        {
-            let result = (|| -> Result<()> {
-                let mut w = csv::Writer::from_writer(vec![0xef, 0xbb, 0xbf]);
-                w.write_record(["色段", "預覽色", "線號或針位"])?;
-                for (i, (c, t)) in self.p.threads.iter().take(count).enumerate() {
-                    w.write_record([
-                        (i + 1).to_string(),
-                        format!("#{:02X}{:02X}{:02X}", c[0], c[1], c[2]),
-                        if t.trim_start().starts_with(['=', '-', '+', '@']) {
-                            format!("'{t}")
-                        } else {
-                            t.clone()
-                        },
-                    ])?;
-                }
-                save_new(&path.with_extension("csv"), &w.into_inner()?)
-            })();
-            self.notify(result, "已另存線序表");
-        }
-    }
     fn timeline(&mut self, ui: &mut Ui, v: &[Point]) {
         ui.horizontal(|ui| {
             ui.strong("色段時間軸");
             ui.small("點色段跳至起點　·　畫布可拖曳落針");
         });
         if v.is_empty() {
-            ui.label("請先在主工作台加入物件");
+            ui.label("請先在圖文打版加入物件");
             return;
         }
         let mut start = vec![0];
@@ -340,9 +356,16 @@ impl Studio {
             });
         });
     }
-    fn locate(&mut self, at: usize, total: usize) {
+    pub(super) fn locate(&mut self, at: usize, total: usize) {
         self.play = false;
         self.ctl.hotspot = Some(at);
+        if let Some((layer, point)) = self.p.source_at(at) {
+            self.chosen = layer;
+            self.point = point;
+            self.ctl.overwrite = false;
+        } else {
+            self.status = "這是自動產生的移框、接線或換色，請到走線設計調整。".into()
+        }
         self.progress = ((at + 1) as f32 / total.max(1) as f32).min(1.);
     }
     fn inspect(&mut self, ui: &mut Ui, v: &[Point]) {
@@ -570,6 +593,7 @@ impl Studio {
             }
         }
         ui.checkbox(&mut self.p.print_id, "姓名後加編號");
+        self.batch_colors(ui);
         ui.checkbox(&mut self.strict, "有異常就整批暫停");
         if primary(ui, "逐件預檢") {
             self.run_batch(false)
@@ -829,13 +853,29 @@ impl Studio {
         };
         if let Ok(p) = Project::load(std::path::Path::new(if scene == "C" {
             "work/批次練習.stitch"
+        } else if scene == "T" || scene == "O" {
+            "work/Studio03/三色走線練習.stitch"
         } else {
             "work/山海弧字.stitch"
         })) {
             self.p = p;
+            self.p.sync_colors();
+            self.ctl.review = scene == "O";
+            self.desk.slot = 1;
+            if scene == "T" {
+                self.desk.chart = (0..5).map(Spool::new).collect();
+            }
+            self.desk.drawing = scene == "R";
+            self.desk.line.smooth = true;
+            self.desk.line.mode = 1;
+            if self.desk.drawing {
+                self.desk.line.knots = vec![[-340, -185], [-140, -222], [140, -222], [340, -185]];
+            }
             self.chosen = self.p.layers.len().saturating_sub(1);
             self.tab = match scene.as_str() {
                 "C" => 1,
+                "T" => 3,
+                "R" => 4,
                 "E" => 2,
                 _ => 0,
             };

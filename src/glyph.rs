@@ -151,6 +151,8 @@ pub fn layout(text: &str, s: &Style, font: &[u8]) -> Result<Layer> {
         pos += advance + gap;
     }
     let mut l = Layer::new(text, points);
+    l.recipe = Some((text.to_owned(), s.clone()));
+    l.font_id = Some(crc32fast::hash(font));
     l.x = s.x;
     l.y = s.y;
     l.note = "針跡字庫依字高縮放，請檢查針距與基線".into();

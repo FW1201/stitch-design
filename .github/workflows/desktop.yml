@@ -29,6 +29,12 @@ jobs:
           name: optimized-${{ matrix.os }}
           path: work/optimized/HILL0001.DST
           if-no-files-found: error
+      - run: cargo run --release --locked --example studio
+      - uses: actions/upload-artifact@v4
+        with:
+          name: studio-${{ matrix.os }}
+          path: work/Studio03/STUDIO03.DST
+          if-no-files-found: error
       - if: runner.os == 'macOS'
         run: bash scripts/package-mac.sh
       - if: runner.os == 'Windows'
@@ -51,7 +57,12 @@ jobs:
       - uses: actions/download-artifact@v4
         with:
           pattern: optimized-*
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: studio-*
       - run: |
+          sha256sum studio-*/STUDIO03.DST
+          cmp studio-macos-latest/STUDIO03.DST studio-windows-latest/STUDIO03.DST
           sha256sum */HILL0001.DST
           cmp optimized-macos-latest/HILL0001.DST optimized-windows-latest/HILL0001.DST
           cmp optimized-macos-latest/HILL0001.DST curve-macos-latest/HILL0001.DST
