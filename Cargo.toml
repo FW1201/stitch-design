@@ -1,0 +1,29 @@
+[package]
+name = "stitch-design"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.95"
+license = "GPL-3.0-only"
+default-run = "stitch-design"
+[dependencies]
+zigzag-core = { git = "https://github.com/simpsoka/zigzag.git", rev = "ef902527ed875e9eb801f1a0b25bf985220ac9ed" }
+eframe = { version = "0.33", default-features = false, features = ["glow", "default_fonts", "x11"] }
+rfd = "0.17"
+ttf-parser = "0.25"
+anyhow = "1"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+csv = "1"
+calamine = "0.35"
+tempfile = "3"
+image = { version = "0.25", default-features = false, features = ["png"] }
+zip = { version = "6",default-features = false, features = ["deflate"] }
+[profile.dev]
+debug = 0
+[profile.release]
+strip = true
+opt-level = 2
+
+[[bin]]
+name="audit"
+path="src/audit.rs"

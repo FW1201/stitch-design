@@ -1,0 +1,31 @@
+name: Desktop
+on: [push, pull_request, workflow_dispatch]
+permissions:
+  contents: read
+jobs:
+  desktop:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - run: rustup update stable --no-self-update
+      - run: rustup default stable
+      - run: rustup component add rustfmt
+      - run: cargo fmt --check
+      - run: cargo test --locked
+      - run: cargo build --release --locked --bin stitch-design
+      - if: runner.os == 'macOS'
+        run: bash scripts/package-mac.sh
+      - if: runner.os == 'Windows'
+        run: |
+          mkdir dist
+          Copy-Item target/release/stitch-design.exe dist/
+          Copy-Item LICENSE,README.md,licenses -Recurse -Destination dist/
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Stitch-Design-${{ matrix.os }}
+          path: dist/
+
