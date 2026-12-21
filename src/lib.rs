@@ -4,7 +4,9 @@ pub mod batch;
 pub mod dst;
 pub mod finishing;
 pub mod glyph;
+pub mod migration;
 pub mod model;
+pub mod repair;
 pub mod transfer;
 pub mod zones;
 

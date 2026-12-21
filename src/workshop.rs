@@ -17,6 +17,11 @@ pub(super) struct Bench {
     pub polygon: String,
     pub flatten: bool,
     pub run: usize,
+    pub coverage: Option<String>,
+    pub range_key: Option<(usize, usize, usize)>,
+    pub bounds: [usize; 2],
+    pub spacing: f32,
+    pub density: bool,
     pub diameter: f32,
     pub nodes: bool,
     pub drag: Option<(usize, usize, usize, usize, u8, Pos2)>,
@@ -47,6 +52,11 @@ impl Default for Bench {
             polygon: String::new(),
             flatten: false,
             run: 1,
+            coverage: None,
+            range_key: None,
+            bounds: [0; 2],
+            spacing: 0.6,
+            density: false,
             diameter: 3.,
             nodes: false,
             drag: None,
@@ -219,43 +229,13 @@ impl Studio {
             if self.desk.design == 2 {
                 ui.label("請選擇向量圖形或輪廓文字。手畫線請到「走線設計」，DST 使用逐針剪輯。");
             }
-            if self.desk.design == 1 && (l.original.is_some() || l.modified) {
-                let runs = l.runs_for_edit();
-                if !runs.is_empty() {
-                    title(ui, "由落針段重建走線");
-                    self.bench.run = self.bench.run.clamp(1, runs.len());
-                    ui.horizontal(|ui| {
-                        ui.label("連續段");
-                        val(ui, &mut self.bench.run, 1, runs.len(), 0.2, "");
-                        ui.label(format!("／ {} 段", runs.len()));
-                    });
-                    let r = &runs[self.bench.run - 1];
-                    ui.small(format!(
-                        "物件指令 {}–{} · {} 針",
-                        r.start + 1,
-                        r.end,
-                        r.len()
-                    ));
-                    ui.small("依針點建立可編輯副本，保留原件。完成後請避免疊繡。");
-                    if ui.button("送至走線設計").clicked() {
-                        match l.recover_line(self.bench.run - 1) {
-                            Ok(line) => {
-                                self.desk.line = line;
-                                self.desk.pick = 0;
-                                self.desk.edit_line = None;
-                                self.desk.drawing = true;
-                                self.tab = 4;
-                                self.status = "請先檢視重建的線，再按完成走線".into();
-                            }
-                            Err(e) => self.status = e.to_string(),
-                        }
-                        return;
-                    }
-                }
+            if self.desk.design == 3 && (l.original.is_some() || l.modified) {
+                self.repair_panel(ui);
+                return;
             }
             if l.line.is_some() && !l.modified {
                 ui.collapsing("亮片定位輔助", |ui| {
-                    ui.small("定位表不控制附件，原走線仍會繡出。直徑只用來檢查亮片間距。");
+                    ui.small("輸出座標檢查圓片外緣與夾具。原線仍會繡出，不控制附件。");
                     ui.horizontal(|ui| {
                         ui.label("間距");
                         val(ui, &mut self.bench.pitch, 1., 30., 0.1, " mm");
@@ -271,6 +251,18 @@ impl Studio {
                             self.bench.diameter,
                         );
                         self.local_file("Mounted.csv", data)
+                    }
+                    if ui
+                        .button("1:1 亮片紙樣 SVG")
+                        .on_hover_text("重疊或碰觸禁區會攔截。依輸出座標列印，十字為原點。")
+                        .clicked()
+                    {
+                        let data = self.p.placement_sheet(
+                            self.chosen,
+                            self.bench.pitch,
+                            self.bench.diameter,
+                        );
+                        self.local_file("Placement.svg", data)
                     }
                     if ui.button("設計座標 CSV").clicked() {
                         let data = stitch_design::atelier::placements(

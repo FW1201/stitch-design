@@ -2165,12 +2165,15 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "77bb4b284cf8a5c8ae721594af53387fb755d2196fddb32b2acfb4fa9251fa0c"
 dependencies = [
  "bytemuck",
+ "gif",
+ "image-webp",
  "log",
  "pico-args",
  "rgb",
  "svgtypes 0.16.2",
  "tiny-skia",
  "usvg",
+ "zune-jpeg",
 ]
 
 [[package]]
@@ -2478,12 +2481,13 @@ checksum = "a2eb9349b6444b326872e140eb1cf5e7c522154d69e7a0ffb0fb81c06b37543f"
 
 [[package]]
 name = "stitch-design"
-version = "0.5.0"
+version = "0.6.0"
 dependencies = [
  "anyhow",
  "calamine",
  "crc32fast",
  "csv",
+ "data-url",
  "eframe",
  "encoding_rs",
  "image",

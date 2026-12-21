@@ -203,7 +203,7 @@ impl Layer {
                 l.note = "SVG 特效已轉為圖像重新分色，請核對預覽".into();
                 return Ok(l);
             }
-            return Self::svg(&name, svg);
+            return crate::artwork::vector(&name, svg);
         }
         Self::trace_raster(&name, bytes, width, colors, white, 0.5)
     }
@@ -269,7 +269,7 @@ pub fn lettering(text: &str, s: &Style, font: &[u8]) -> Result<Layer> {
             && (0.2..=2.).contains(&s.spacing),
         "排版設定錯誤"
     );
-    if font.starts_with(b"STF1\n") || font.starts_with(b"BX001") {
+    if font.starts_with(b"STF1\n") || font.starts_with(b"STF2\n") || font.starts_with(b"BX001") {
         return crate::glyph::layout(text, s, font);
     }
     let face = ttf_parser::Face::parse(font, 0).map_err(|_| anyhow::anyhow!("字型格式不符"))?;

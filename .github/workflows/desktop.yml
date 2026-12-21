@@ -47,6 +47,12 @@ jobs:
           name: turn-${{ matrix.os }}
           path: work/Studio05/TURN05.DST
           if-no-files-found: error
+      - run: cargo run --release --locked --example rebuild
+      - uses: actions/upload-artifact@v4
+        with:
+          name: rebuild-${{ matrix.os }}
+          path: work/Studio06/REPAIR06.DST
+          if-no-files-found: error
       - if: runner.os == 'macOS'
         run: bash scripts/package-mac.sh
       - if: runner.os == 'Windows'
@@ -78,7 +84,12 @@ jobs:
       - uses: actions/download-artifact@v4
         with:
           pattern: turn-*
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: rebuild-*
       - run: |
+          sha256sum rebuild-*/REPAIR06.DST
+          cmp rebuild-macos-latest/REPAIR06.DST rebuild-windows-latest/REPAIR06.DST
           sha256sum turn-*/TURN05.DST
           cmp turn-macos-latest/TURN05.DST turn-windows-latest/TURN05.DST
           sha256sum gradient-*/DEMO09.DST

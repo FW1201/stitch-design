@@ -219,6 +219,8 @@ impl Studio {
         self.ctl.drag = None;
         self.desk.drawing = false;
         self.desk.line = Line::default();
+        self.desk.patch = None;
+        self.bench.range_key = None;
         self.bench.drag = None;
         self.bench.nodes = false;
         self.pending = None;
@@ -270,6 +272,15 @@ impl Studio {
                 self.ctl.overwrite = false;
                 self.point = 0;
                 self.status = format!("已加入 {}   {}", l.name, l.note);
+                self.desk.design = if l.original.is_some() {
+                    3
+                } else if l.recipe.is_some() {
+                    0
+                } else {
+                    1
+                };
+                self.bench.range_key = None;
+                self.bench.run = 1;
                 self.p.layers.push(l);
                 self.progress = 1.;
                 self.tab = 0;
@@ -415,6 +426,14 @@ impl Studio {
                                 }
                                 .into();
                                 self.bench = Default::default();
+                                if let Some(first) = self.p.layers.first() {
+                                    self.desk.design = if first.original.is_some() && !first.locked
+                                    {
+                                        3
+                                    } else {
+                                        1
+                                    };
+                                }
                                 self.status = "已載入專案，另存將升級為第 4 版。請保留原稿。".into()
                             }
                             Err(e) => self.status = format!("讀取失敗 · {e}"),
@@ -564,6 +583,36 @@ impl Studio {
                 self.font_name = "Noto Sans TC".into()
             }
         });
+        if ui
+            .button(if self.tab == 1 {
+                "檢查整份名單缺字"
+            } else {
+                "檢查目前文字缺字"
+            })
+            .clicked()
+        {
+            let sample = if self.tab == 1 {
+                self.p
+                    .rows
+                    .iter()
+                    .map(|r| {
+                        if self.p.print_id {
+                            format!("{} {}", r.name, r.id)
+                        } else {
+                            r.name.clone()
+                        }
+                    })
+                    .collect::<Vec<_>>()
+                    .join(" ")
+            } else {
+                self.text.clone()
+            };
+            self.bench.coverage = Some(
+                self.font()
+                    .and_then(|font| stitch_design::glyph::coverage(font, &sample))
+                    .unwrap_or_else(|e| e.to_string()),
+            );
+        }
         let s = &mut self.p.style;
         Grid::new("letter")
             .num_columns(2)
@@ -719,7 +768,7 @@ impl Studio {
         title(ui, "匯入素材");
         ui.collapsing("圖像與 SVG 匯入", |ui| {
             ui.checkbox(&mut self.bench.flatten, "一般 SVG 也轉圖像描圖");
-            ui.small("含遮罩、裁切或漸層的 SVG 會先轉成圖像，請核對分色與尺寸。");
+            ui.small("SVG 文字以內建字轉輪廓。特效與內嵌 PNG、JPEG 會轉圖描繡。請核對字形與尺寸。");
             ui.horizontal(|ui| {
                 ui.label("寬度");
                 val(ui, &mut self.width, 5., 400., 1., " mm");
@@ -1418,7 +1467,8 @@ impl eframe::App for Studio {
             self.desk.speed = 120;
         }
         self.p.sync_colors();
-        if self.desk.edit_line.is_some() && self.tab != 4 {
+        if (self.desk.edit_line.is_some() || self.desk.patch.is_some()) && self.tab != 4 {
+            self.desk.patch = None;
             self.desk.drawing = false;
             self.desk.edit_line = None;
         }
@@ -1447,13 +1497,31 @@ impl eframe::App for Studio {
             .frame(Frame::new().fill(BG).inner_margin(10))
             .show(ctx, |ui| {
                 ui.horizontal_wrapped(|ui| {
-                    ui.colored_label(ORANGE, "0.5   試繡版");
+                    ui.colored_label(ORANGE, "0.6   試繡版");
                     ui.separator();
                     ui.label(&self.status);
                 });
             });
         self.workspace(ctx);
         self.desk_dialogs(ctx);
+        if let Some(report) = &self.bench.coverage {
+            let mut open = true;
+            eg::Window::new("字型檢查結果")
+                .open(&mut open)
+                .default_width(380.)
+                .show(ctx, |ui| {
+                    ScrollArea::vertical().max_height(350.).show(ui, |ui| {
+                        ui.label(report);
+                    });
+                    ui.small("依按下檢查時的資料統計。實際針距與排版請另做預檢。");
+                    if ui.button("複製結果").clicked() {
+                        ctx.copy_text(report.clone());
+                    }
+                });
+            if !open {
+                self.bench.coverage = None
+            }
+        }
         if self.revision == revision
             && !ctx.input(|i| i.pointer.any_down())
             && let Some(prev) = self.pending.take()

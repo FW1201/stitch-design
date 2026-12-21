@@ -1,0 +1,170 @@
+//! Editing a DST is local to needle runs. Travel, colour and cut events are never interpolated.
+use crate::{dst::*, model::*, production::*};
+use anyhow::{Context, Result, ensure};
+use std::ops::Range;
+
+fn delta(a: Point, b: Point) -> [f64; 2] {
+    [b.x as f64 - a.x as f64, b.y as f64 - a.y as f64]
+}
+fn norm(v: [f64; 2]) -> f64 {
+    libm::hypot(v[0], v[1])
+}
+fn dot(a: [f64; 2], b: [f64; 2]) -> f64 {
+    a[0] * b[0] + a[1] * b[1]
+}
+
+// A narrow class of stitches: alternating, roughly parallel edges advancing without reversals.
+// No attempt to classify lock stitches, fills, or a mixed run.
+pub fn rails(run: &[Point]) -> Result<f64> {
+    ensure!(
+        (8..=10000).contains(&run.len())
+            && run.iter().all(|p| p.op == Kind::Sew
+                && p.x.unsigned_abs() <= 99999
+                && p.y.unsigned_abs() <= 99999),
+        "請選 8–10000 個連續交替落針"
+    );
+    let mut d = 0.;
+    let mut sign = 0.;
+    for q in run.windows(3) {
+        let u = delta(q[0], q[1]);
+        let v = delta(q[1], q[2]);
+        let t = delta(q[0], q[2]);
+        let step = norm(t);
+        let cross = u[0] * t[1] - u[1] * t[0];
+        ensure!(
+            step >= 1.
+                && step <= norm(u) * 1.3
+                && norm(u) >= 4.
+                && norm(v) >= 4.
+                && dot(u, v) < -0.55 * norm(u) * norm(v)
+                && cross.abs() > 0.65 * norm(u) * step
+                && sign * cross <= 0.,
+            "此段含轉折、鎖針或非規則包針，請縮小範圍"
+        );
+        sign = cross;
+        d += step;
+    }
+    Ok(d / (run.len() - 2) as f64 / 10.)
+}
+pub fn respace(run: &[Point], mm: f32) -> Result<Vec<Point>> {
+    let avg = rails(run)?;
+    ensure!((0.2..=5.).contains(&mm), "同側針距請設 0.2–5 mm");
+    let odd = run.len() % 2;
+    // Fix the two rail endpoints, preserving the side of the last stitch.
+    let steps = ((run.len() - 1) / 2) as f64;
+    let n = (steps * avg / mm as f64).round().max((3 + odd) as f64) as usize * 2 + 2 - odd;
+    ensure!(n <= 10000, "重排後超過 10000 針");
+    let mut out = vec![run[0]; n];
+    for side in 0..2 {
+        let edge: Vec<_> = run.iter().copied().skip(side).step_by(2).collect();
+        let mut distance = vec![0.];
+        for ab in edge.windows(2) {
+            distance.push(distance.last().unwrap() + norm(delta(ab[0], ab[1])));
+        }
+        let end = edge.len() - 1;
+        let mut j = 1;
+        let count = (n + 1 - side) / 2;
+        for k in 0..count {
+            let d = distance[end] * k as f64 / (count - 1) as f64;
+            while j < end && distance[j] < d {
+                j += 1
+            }
+            let a = edge[j - 1];
+            let v = delta(a, edge[j]);
+            let f = (d - distance[j - 1]) / (distance[j] - distance[j - 1]);
+            out[2 * k + side] = Point::new(
+                a.x + (v[0] * f).round() as i32,
+                a.y + (v[1] * f).round() as i32,
+                Kind::Sew,
+            );
+        }
+    }
+    rails(&out).context("新間距會造成針列折返或過疏，請縮小調整幅度")?;
+    Ok(out)
+}
+pub fn outline(run: &[Point]) -> Result<Vec<u8>> {
+    rails(run)?;
+    let mut ring: Vec<_> = run
+        .iter()
+        .step_by(2)
+        .chain(run.iter().skip(1).step_by(2).rev())
+        .collect();
+    let x = ring.iter().map(|p| p.x).min().unwrap();
+    let y = ring.iter().map(|p| p.y).max().unwrap();
+    let w = ring.iter().map(|p| p.x - x).max().unwrap();
+    let h = ring.iter().map(|p| y - p.y).max().unwrap();
+    ensure!(w > 0 && h > 0 && w.max(h) <= 10000, "輪廓範圍異常");
+    let d = ring
+        .drain(..)
+        .map(|p| format!("{} {}", p.x - x, y - p.y))
+        .collect::<Vec<_>>()
+        .join(" ");
+    Ok(format!(r##"<svg xmlns="http://www.w3.org/2000/svg" width="{}mm" height="{}mm" viewBox="0 0 {w} {h}"><path fill="#167c81" d="M{d}Z"/></svg>"##,w as f64/10.,h as f64/10.).into_bytes())
+}
+impl Layer {
+    pub fn patch(&self, r: Range<usize>, new: &[Point]) -> Result<Self> {
+        ensure!(!self.locked, "物件已鎖定");
+        let old = self.points.get(r.clone()).context("指令範圍已變更")?;
+        ensure!(
+            old.len() >= 2 && new.len() >= 2 && old.iter().chain(new).all(|p| p.op == Kind::Sew),
+            "僅能替換連續落針，請避開移框、剪線及換色"
+        );
+        ensure!(
+            old.first() == new.first() && old.last() == new.last(),
+            "替換須保留兩端針點，請復原起訖或另建副本"
+        );
+        ensure!(self.points.len() - r.len() + new.len() <= MAX, "指令超限");
+        let mut result = self.clone();
+        result.points.splice(r, new.iter().copied());
+        result.modified = true;
+        result.reusable = false;
+        result.note = format!("局部重建 {} → {} 針。{}", old.len(), new.len(), self.note);
+        Ok(result)
+    }
+    pub fn patch_line(&self, r: Range<usize>, line: &Line) -> Result<Self> {
+        let mut pts = line.build()?.points;
+        pts.remove(0);
+        for p in &mut pts {
+            p.x -= self.x;
+            p.y -= self.y;
+        }
+        self.patch(r, &pts)
+    }
+}
+impl Project {
+    pub fn checked_patch(&self, id: usize, layer: Layer) -> Result<Self> {
+        let mut copy = self.clone();
+        *copy.layers.get_mut(id).context("來源已移除")? = layer;
+        let output = expand(&copy.planned(&copy.layers)?, copy.trim)?;
+        copy.profile.check_path(&output, copy.hoop)?;
+        Ok(copy)
+    }
+}
+// Keep the pre-scale same-side spacing only for high-confidence whole runs. Others use restep.
+pub(crate) fn keep_pitch(before: &[Point], scaled: &[Point]) -> Result<(Vec<Point>, usize)> {
+    ensure!(before.len() == scaled.len(), "縮放前後指令不符");
+    let mut out = vec![];
+    let mut count = 0;
+    let mut start = 0;
+    for end in 0..=before.len() {
+        if end < before.len() && before[end].op == Kind::Sew {
+            continue;
+        }
+        let a = &before[start..end];
+        let b = &scaled[start..end];
+        if let Ok(pitch) = rails(a)
+            && let Ok(next) = respace(b, pitch as f32)
+        {
+            out.extend(next);
+            count += 1;
+        } else {
+            out.extend_from_slice(b)
+        }
+        if let Some(p) = scaled.get(end) {
+            out.push(*p)
+        }
+        ensure!(out.len() <= MAX, "密度重算後指令超限");
+        start = end + 1;
+    }
+    Ok((out, count))
+}

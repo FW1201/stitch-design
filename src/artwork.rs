@@ -7,32 +7,104 @@ use std::{
     path::{Path, PathBuf},
 };
 use zigzag_core::{photo, trace};
-pub fn complex(svg: &str) -> Result<bool> {
+// Validate images before the renderer sees them. Only self-contained raster data is accepted.
+fn inspect_svg(svg: &str) -> Result<(bool, bool)> {
     ensure!(svg.len() <= 8_000_000, "SVG 過大");
     let xml = roxmltree::Document::parse(svg).context("無法解析 SVG")?;
-    let mut flat = false;
+    let (mut flat, mut text, mut pixels, mut chars) = (false, false, 0u64, 0);
+    let face = ttf_parser::Face::parse(FONT, 0).map_err(|_| anyhow::anyhow!("內建字型載入失敗"))?;
     for node in xml.descendants().filter(|n| n.is_element()) {
         let tag = node.tag_name().name();
         ensure!(
-            !matches!(tag, "image" | "feImage" | "script" | "foreignObject"),
-            "請先將連結圖片或嵌入物件輸出為 PNG"
+            !matches!(tag, "feImage" | "script" | "foreignObject"),
+            "請先將外部物件匯出為 PNG"
         );
-        ensure!(tag != "text", "SVG 文字請先轉輪廓或匯出 PNG，避免缺字");
-        if matches!(
+        if tag == "image" {
+            flat = true;
+            let mut links = node.attributes().filter(|a| a.name() == "href");
+            let href = links.next().context("嵌圖缺少來源")?.value();
+            ensure!(links.next().is_none(), "嵌圖來源重複");
+            let fmt = if href.starts_with("data:image/png;base64,") {
+                image::ImageFormat::Png
+            } else if href.starts_with("data:image/jpeg;base64,") {
+                image::ImageFormat::Jpeg
+            } else {
+                anyhow::bail!("僅支援內嵌 PNG、JPEG，請先嵌入連結圖片")
+            };
+            let url =
+                data_url::DataUrl::process(href).map_err(|_| anyhow::anyhow!("嵌圖連結無效"))?;
+            let (bytes, fragment) = url
+                .decode_to_vec()
+                .map_err(|_| anyhow::anyhow!("嵌圖編碼無效"))?;
+            ensure!(
+                fragment.is_none() && image::guess_format(&bytes)? == fmt,
+                "嵌圖格式與內容不符"
+            );
+            let (w, h) = image::ImageReader::with_format(std::io::Cursor::new(&bytes), fmt)
+                .into_dimensions()?;
+            pixels = pixels.saturating_add(w as u64 * h as u64);
+            ensure!(
+                pixels <= 16_000_000 && w <= 8192 && h <= 8192,
+                "嵌圖總量請縮至 1600 萬像素內，單邊上限 8192"
+            );
+            image::load_from_memory_with_format(&bytes, fmt).context("嵌圖損壞")?;
+        }
+        if tag == "text" {
+            text = true;
+            for c in node
+                .descendants()
+                .filter(|n| n.is_text())
+                .filter_map(|n| n.text())
+                .flat_map(str::chars)
+            {
+                chars += 1;
+                ensure!(chars <= 2048, "SVG 文字過多，請先轉輪廓");
+                ensure!(
+                    c.is_whitespace() || face.glyph_index(c).is_some(),
+                    "內建字型缺字「{c}」，請先轉輪廓"
+                );
+            }
+        }
+        flat |= matches!(
             tag,
             "linearGradient" | "radialGradient" | "pattern" | "mask" | "clipPath" | "filter"
-        ) {
-            flat = true
-        }
+        );
     }
-    Ok(flat)
+    Ok((flat, text))
 }
-pub fn render(svg: &str) -> Result<Vec<u8>> {
-    complex(svg)?;
+pub fn complex(svg: &str) -> Result<bool> {
+    Ok(inspect_svg(svg)?.0)
+}
+fn tree(svg: &str, text: bool) -> Result<usvg::Tree> {
     let mut opt = usvg::Options::default();
     opt.image_href_resolver.resolve_string = Box::new(|_, _| None);
-    opt.image_href_resolver.resolve_data = Box::new(|_, _, _| None);
-    let tree = usvg::Tree::from_str(svg, &opt).context("無法轉換 SVG")?;
+    opt.image_href_resolver.resolve_data = Box::new(|mime, data, _| match mime {
+        "image/png" => Some(usvg::ImageKind::PNG(data)),
+        "image/jpeg" => Some(usvg::ImageKind::JPEG(data)),
+        _ => None,
+    });
+    if text {
+        opt.fontdb_mut().load_font_data(FONT.to_vec());
+        opt.font_resolver.select_font = Box::new(|_, db| db.faces().next().map(|f| f.id));
+    }
+    usvg::Tree::from_str(svg, &opt).context("無法轉換 SVG")
+}
+pub fn vector(name: &str, svg: String) -> Result<Layer> {
+    let (flat, text) = inspect_svg(&svg)?;
+    ensure!(!flat, "特效或嵌圖請先用圖像描圖");
+    if !text {
+        return Layer::svg(name, svg);
+    }
+    let doc = tree(&svg, true)?;
+    let outlines = doc.to_string(&usvg::WriteOptions::default());
+    let mut l = Layer::svg(name, outlines)?;
+    l.note
+        .push_str(" SVG 文字以內建 Noto Sans TC 轉輪廓，請核對字形及尺寸。");
+    Ok(l)
+}
+pub fn render(svg: &str) -> Result<Vec<u8>> {
+    let (_, text) = inspect_svg(svg)?;
+    let tree = tree(svg, text)?;
     let size = tree.size();
     let scale = 960. / size.width().max(size.height());
     let w = (size.width() * scale).round() as u32;
@@ -162,6 +234,39 @@ impl ImageMode {
         Ok(l)
     }
 }
+pub(crate) fn letter_key(stem: &str) -> Result<char> {
+    let ch = if let Some(n) = stem.strip_prefix("U+") {
+        u32::from_str_radix(n, 16).ok().and_then(char::from_u32)
+    } else {
+        stem.chars().next().filter(|_| stem.chars().count() == 1)
+    }
+    .with_context(|| format!("請以單字或 U+5C71 命名 · {stem}"))?;
+    ensure!(!ch.is_control() && !ch.is_whitespace(), "請使用單字 DST");
+
+    Ok(ch)
+}
+pub(crate) fn glyph_dst(f: &Path, ch: char) -> Result<Layer> {
+    ensure!(
+        f.extension().is_some_and(|x| x.eq_ignore_ascii_case("dst")),
+        "請選 DST"
+    );
+    let mut pts = read(&fs::read(f)?)?.points;
+    ensure!(
+        !pts.iter().any(|p| p.op == Kind::Color),
+        "「{ch}」含換色，請先拆色"
+    );
+    // Keep entry jumps up to the first stitch. A return to machine origin is not part of a letter.
+    pts.truncate(
+        pts.iter()
+            .rposition(|p| p.op == Kind::Sew)
+            .context("無落針")?
+            + 1,
+    );
+    let mut l = Layer::new(&ch.to_string(), pts);
+    l.note.clear();
+
+    Ok(l)
+}
 pub fn alphabet(files: &[PathBuf]) -> Result<Vec<u8>> {
     ensure!(
         !files.is_empty() && files.len() <= 1000,
@@ -174,34 +279,10 @@ pub fn alphabet(files: &[PathBuf]) -> Result<Vec<u8>> {
             .file_stem()
             .and_then(|s| s.to_str())
             .context("字形檔名錯誤")?;
-        let ch = if let Some(n) = stem.strip_prefix("U+") {
-            u32::from_str_radix(n, 16).ok().and_then(char::from_u32)
-        } else {
-            stem.chars().next().filter(|_| stem.chars().count() == 1)
-        }
-        .with_context(|| format!("請以單字或 U+5C71 命名 · {stem}"))?;
-        ensure!(
-            !ch.is_control()
-                && !ch.is_whitespace()
-                && f.extension().is_some_and(|x| x.eq_ignore_ascii_case("dst")),
-            "請使用單字 DST"
-        );
+        let ch = letter_key(stem)?;
         total += fs::metadata(f)?.len();
         ensure!(total <= 3_500_000, "字庫過大，請分組轉入");
-        let mut pts = read(&fs::read(f)?)?.points;
-        ensure!(
-            !pts.iter().any(|p| p.op == Kind::Color),
-            "「{ch}」含換色，請先拆色"
-        );
-        // Keep entry jumps up to the first stitch. A return to machine origin is not part of a letter.
-        pts.truncate(
-            pts.iter()
-                .rposition(|p| p.op == Kind::Sew)
-                .context("無落針")?
-                + 1,
-        );
-        let mut l = Layer::new(&ch.to_string(), pts);
-        l.note.clear();
+        let l = glyph_dst(f, ch)?;
         layers.push(l);
     }
     crate::glyph::library(&layers)

@@ -13,9 +13,14 @@ struct Alphabet {
     letters: BTreeMap<char, Vec<Point>>,
     #[serde(default)]
     baseline: BTreeMap<char, f32>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    widths: BTreeMap<char, f32>,
 }
 
 pub fn library(layers: &[Layer]) -> Result<Vec<u8>> {
+    with_widths(layers, BTreeMap::new())
+}
+pub(crate) fn with_widths(layers: &[Layer], widths: BTreeMap<char, f32>) -> Result<Vec<u8>> {
     let mut letters = BTreeMap::new();
     let mut baseline = BTreeMap::new();
     for l in layers {
@@ -29,12 +34,24 @@ pub fn library(layers: &[Layer]) -> Result<Vec<u8>> {
         ensure!(l.points.iter().any(|p| p.op == Kind::Sew), "沒有落針");
     }
     ensure!(!letters.is_empty(), "請先加入要對應的字形");
-    let mut data = b"STF1\n".to_vec();
-    data.extend(serde_json::to_vec(&Alphabet { letters, baseline })?);
+    let mut data = if widths.is_empty() {
+        b"STF1\n"
+    } else {
+        b"STF2\n"
+    }
+    .to_vec();
+    data.extend(serde_json::to_vec(&Alphabet {
+        letters,
+        baseline,
+        widths,
+    })?);
     Ok(data)
 }
 pub fn validate(data: &[u8]) -> bool {
-    if let Some(bytes) = data.strip_prefix(b"STF1\n") {
+    if let Some(bytes) = data
+        .strip_prefix(b"STF1\n")
+        .or_else(|| data.strip_prefix(b"STF2\n"))
+    {
         return serde_json::from_slice::<Alphabet>(bytes).is_ok();
     }
     if data.starts_with(b"BX001") {
@@ -46,10 +63,16 @@ pub fn layout(text: &str, s: &Style, font: &[u8]) -> Result<Layer> {
     let curve = crate::edit::Baseline::new(s)?;
     let mut map = BTreeMap::new();
     let mut base = BTreeMap::new();
-    if let Some(data) = font.strip_prefix(b"STF1\n") {
+    let mut widths = BTreeMap::new();
+    let mut metrics = BTreeMap::new();
+    if let Some(data) = font
+        .strip_prefix(b"STF1\n")
+        .or_else(|| font.strip_prefix(b"STF2\n"))
+    {
         let alphabet = serde_json::from_slice::<Alphabet>(data)?;
         map = alphabet.letters;
         base = alphabet.baseline;
+        widths = alphabet.widths;
     } else {
         let bx = BxFont::parse(font, "BX")?;
         for ch in text.chars().filter(|c| !c.is_whitespace()) {
@@ -57,6 +80,7 @@ pub fn layout(text: &str, s: &Style, font: &[u8]) -> Result<Layer> {
                 .glyphs
                 .get(&ch)
                 .with_context(|| format!("BX 缺字「{ch}」"))?;
+            metrics.insert(ch, (bx.cap as f32, g.baseline as f32));
             let mut pts = vec![];
             for run in &g.runs {
                 if let Some(&(x, y)) = run.first() {
@@ -98,17 +122,22 @@ pub fn layout(text: &str, s: &Style, font: &[u8]) -> Result<Layer> {
             let max_x = ink.iter().map(|p| p.x).max().unwrap();
             let min_y = ink.iter().map(|p| p.y).min().unwrap();
             let max_y = ink.iter().map(|p| p.y).max().unwrap();
-            let scale = h / if max_y == min_y {
+            let span = if max_y == min_y {
                 (max_x - min_x).max(1)
             } else {
                 max_y - min_y
             } as f32;
-            let width = (max_x - min_x) as f32 * scale;
+            let (span, origin) = metrics.get(&ch).copied().unwrap_or((span, min_y as f32));
+            let scale = h / span;
+            let percent = widths.get(&ch).copied().unwrap_or(100.);
+            ensure!((25.0..=300.).contains(&percent), "「{ch}」字寬超出範圍");
+            let sx = scale * (percent / 100.);
+            let width = (max_x - min_x) as f32 * sx;
             let advance = if s.vertical { h } else { width.max(h * 0.2) };
             let at = |x, y| {
                 (
-                    ((x - min_x) as f32 * scale - width / 2.),
-                    ((y - min_y) as f32 * scale - h / 2.
+                    ((x - min_x) as f32 * sx - width / 2.),
+                    ((y as f32 - origin) * scale - h / 2.
                         + base.get(&ch).copied().unwrap_or(0.) * 10.),
                 )
             };
@@ -170,11 +199,54 @@ pub fn layout(text: &str, s: &Style, font: &[u8]) -> Result<Layer> {
             pos += advance + gap;
         }
     }
-    let mut l = Layer::new(text, points);
+    ensure!(!points.is_empty(), "請輸入有字形的文字");
+    let mut l = Layer::new(text, crate::finishing::restep(&points, 12., false)?);
     l.recipe = Some((text.to_owned(), s.clone()));
     l.font_id = Some(crc32fast::hash(font));
     l.x = s.x;
     l.y = s.y;
     l.note = "針跡字庫依字高縮放，請檢查針距與基線".into();
     Ok(l)
+}
+pub fn coverage(font: &[u8], text: &str) -> Result<String> {
+    let keys: std::collections::BTreeSet<_> = text.chars().filter(|c| !c.is_whitespace()).collect();
+    ensure!(!keys.is_empty(), "請輸入文字或先載入名單");
+    let mut detail = String::new();
+    let missing: Vec<_> = if let Some(data) = font
+        .strip_prefix(b"STF1\n")
+        .or_else(|| font.strip_prefix(b"STF2\n"))
+    {
+        let alphabet = serde_json::from_slice::<Alphabet>(data)?;
+        detail = format!("字庫共 {} 字", alphabet.letters.len());
+        keys.iter()
+            .filter(|c| !alphabet.letters.contains_key(*c))
+            .copied()
+            .collect()
+    } else if font.starts_with(b"BX001") {
+        let bx = BxFont::parse(font, "BX")?;
+        detail = format!(
+            "{} · {} 字\n{} {}",
+            bx.name,
+            bx.glyphs.len(),
+            bx.copyright.unwrap_or_default(),
+            bx.usage.unwrap_or_default()
+        );
+        keys.iter()
+            .filter(|c| !bx.glyphs.contains_key(*c))
+            .copied()
+            .collect()
+    } else {
+        let face = ttf_parser::Face::parse(font, 0).map_err(|_| anyhow::anyhow!("不支援的字型"))?;
+        keys.iter()
+            .copied()
+            .filter(|c| face.glyph_index(*c).is_none())
+            .collect()
+    };
+    Ok(format!(
+        "檢查 {} 字，缺 {} 字　{}\n{}",
+        keys.len(),
+        missing.len(),
+        missing.into_iter().collect::<String>(),
+        detail
+    ))
 }

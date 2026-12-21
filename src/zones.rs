@@ -138,3 +138,45 @@ impl Profile {
         self.check_path(points, hoop).is_ok()
     }
 }
+impl Profile {
+    // Conservative bound for an ellipse, exact point-to-edge distances for clamps.
+    pub fn disc_clearance(&self, hoop: [f32; 2], x: f64, y: f64, r: f64) -> Result<()> {
+        ensure!(
+            x.is_finite() && y.is_finite() && r > 0. && r.is_finite(),
+            "圓片座標或半徑無效"
+        );
+        let [a, b] = hoop.map(|v| v as f64 * 0.5 - self.inset as f64);
+        let u = (x - self.frame_center[0] as f64 / 10.).abs();
+        let v = (y - self.frame_center[1] as f64 / 10.).abs();
+        ensure!(
+            a > r
+                && b > r
+                && if self.oval {
+                    libm::hypot(u / a, v / b) + r / a.min(b) < 1. - 1e-7
+                } else {
+                    u + r < a - 1e-7 && v + r < b - 1e-7
+                },
+            "接近或超出可繡區"
+        );
+        for (j, poly) in self.zones.iter().enumerate() {
+            let mut inside = false;
+            for (p, q) in edges(poly) {
+                let [px, py] = p.map(|n| n as f64 / 10.);
+                let [qx, qy] = q.map(|n| n as f64 / 10.);
+                let (dx, dy) = (qx - px, qy - py);
+                let (a, b) = (x - px, y - py);
+                let f = ((a * dx + b * dy) / (dx * dx + dy * dy)).clamp(0., 1.);
+                ensure!(
+                    libm::hypot(a - dx * f, b - dy * f) > r + 1e-7,
+                    "碰觸禁區 {}",
+                    j + 1
+                );
+                if (py > y) != (qy > y) && x < px + b * dx / dy {
+                    inside = !inside;
+                }
+            }
+            ensure!(!inside, "位於禁區 {} 內", j + 1);
+        }
+        Ok(())
+    }
+}

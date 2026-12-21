@@ -54,6 +54,15 @@ impl Studio {
                                         ui.selectable_value(&mut self.desk.design, 0, "文字");
                                         ui.selectable_value(&mut self.desk.design, 1, "物件");
                                         ui.selectable_value(&mut self.desk.design, 2, "針法");
+                                        if self.p.layers.get(self.chosen).is_some_and(|l| {
+                                            l.source.is_none()
+                                                && (l.original.is_some() || l.modified)
+                                                && !l.locked
+                                        }) {
+                                            ui.selectable_value(&mut self.desk.design, 3, "重建");
+                                        } else if self.desk.design == 3 {
+                                            self.desk.design = 1;
+                                        }
                                     });
                                     if self.desk.design == 0 {
                                         self.tools(ui)
@@ -942,7 +951,11 @@ impl Studio {
         let Ok(scene) = std::env::var("STITCH_SCENE") else {
             return;
         };
-        if let Ok(p) = Project::load(std::path::Path::new(if scene == "F" {
+        if let Ok(p) = Project::load(std::path::Path::new(if scene == "D" {
+            "work/Studio06/包針間距.stitch"
+        } else if scene == "G" {
+            "work/Studio06/向量文字.stitch"
+        } else if scene == "F" {
             "work/Studio05/轉角比較.stitch"
         } else if scene == "X" {
             "work/Studio05/禁區攔截.stitch"
@@ -966,6 +979,14 @@ impl Studio {
                 self.bench.image_mode.mode = 4;
                 self.bench.preview_options =
                     Some((self.bench.image_mode.clone(), self.image_options()));
+            }
+            if scene == "G" {
+                self.desk.design = 1;
+            }
+            if scene == "D" {
+                self.desk.design = 3;
+                self.bench.density = true;
+                self.bench.spacing = 1.2;
             }
             if scene == "F" {
                 self.desk.design = 1;

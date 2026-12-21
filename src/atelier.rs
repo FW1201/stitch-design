@@ -284,6 +284,16 @@ impl Project {
         ratio: f64,
         redraw: bool,
     ) -> Result<()> {
+        self.transform_density(ids, action, ratio, redraw, false)
+    }
+    pub fn transform_density(
+        &mut self,
+        ids: &[usize],
+        action: usize,
+        ratio: f64,
+        redraw: bool,
+        keep_pitch: bool,
+    ) -> Result<()> {
         ensure!(
             !ids.is_empty() && (1..=6).contains(&action) && (0.1..=5.).contains(&ratio),
             "請選取物件與有效倍率"
@@ -356,13 +366,18 @@ impl Project {
                     l.reusable = false;
                     if action == 1 && redraw && ratio != 1. {
                         let pre = stats(&l.points).stitches;
+                        let mut runs = 0;
+                        if keep_pitch {
+                            (l.points, runs) =
+                                crate::repair::keep_pitch(&self.layers[id].points, &l.points)?;
+                        }
                         l.points = crate::finishing::restep(
                             &l.points,
                             self.profile.max_stitch.clamp(0.3, 12.1),
                             ratio < 1.,
                         )?;
                         l.note = format!(
-                            "原針跡重新分針 · {} → {} 落針，請核對密度",
+                            "分針 {} → {} 針 · 重排 {runs} 段包針，請核對密度",
                             pre,
                             stats(&l.points).stitches
                         );

@@ -18,6 +18,7 @@ pub(super) struct Desk {
     pub scale: f32,
     pub only_events: bool,
     pub edit_line: Option<usize>,
+    pub patch: Option<(usize, std::ops::Range<usize>, Layer)>,
     pub pick: usize,
     pub speed: u32,
     pub pause: bool,
@@ -174,6 +175,8 @@ impl Studio {
                 self.bench.nodes = false;
                 self.bench.drag = None;
                 self.chosen = i;
+                self.bench.range_key = None;
+                self.bench.run = 1;
                 self.point = 0;
                 self.ctl.overwrite = false;
                 self.desk.slot = slot;
@@ -306,7 +309,12 @@ impl Studio {
         });
         ui.checkbox(&mut self.bench.regenerate, "重算向量與走線，針跡自動分針");
         if self.bench.regenerate {
-            if l.modified || (l.source.is_none() && l.line.is_none()) {
+            if self.selected().iter().any(|&idx| {
+                let l = &self.p.layers[idx];
+                l.modified || (l.source.is_none() && l.line.is_none())
+            }) {
+                ui.checkbox(&mut self.bench.density, "維持規則包針間距")
+                    .on_hover_text("僅重排整段規則交替針，混合針段只分針。");
                 ui.horizontal(|ui| {
                     ui.label("補針上限");
                     val(ui, &mut self.p.profile.max_stitch, 0.5, 12.1, 0.1, " mm");
@@ -319,11 +327,12 @@ impl Studio {
         if change > 0 {
             let ids = self.selected();
             let mut next = self.p.clone();
-            match next.transform_set(
+            match next.transform_density(
                 &ids,
                 change,
                 self.desk.scale as f64 / 100.,
                 self.bench.regenerate,
+                self.bench.density,
             ) {
                 Ok(()) => {
                     let before_count = ids
@@ -581,6 +590,10 @@ impl Studio {
     }
     pub(super) fn line_editor(&mut self, ui: &mut Ui) {
         title(ui, "線屬性");
+        if let Some((_, r, _)) = &self.desk.patch {
+            ui.colored_label(CYAN, format!("原段編輯　{}–{} 針", r.start + 1, r.end));
+            ui.small("保留兩端針點。套用不增加物件，切換頁籤取消編輯。");
+        }
         if !self.desk.drawing {
             if primary(ui, "＋  手畫走線") {
                 self.desk.drawing = true;
@@ -683,7 +696,21 @@ impl Studio {
                 ui.label("端部封口");
                 val(ui, &mut line.caps, 0, 6, 0.2, " 組");
             });
-            ui.small("開放線兩端補繡，泡棉請先試樣。");
+            if ui
+                .button("泡棉試樣 · 自動封口")
+                .on_hover_text("依寬度與端部長度設定封口組數，針距改為 0.3 mm。")
+                .clicked()
+            {
+                match line.foam() {
+                    Ok(v) => {
+                        *line = v;
+                        self.status =
+                            format!("已設 0.3 mm 針距，兩端各 {} 組。請先檢查材料。", line.caps)
+                    }
+                    Err(e) => self.status = e.to_string(),
+                }
+            }
+            ui.small("限開放走線。請確認針距與泡棉厚度。");
         }
         ui.horizontal(|ui| {
             ui.label("起訖鎖針");
@@ -728,14 +755,40 @@ impl Studio {
         }
         if primary(
             ui,
-            if self.desk.edit_line.is_some() {
+            if self.desk.patch.is_some() {
+                "替換原針段"
+            } else if self.desk.edit_line.is_some() {
                 "套用原走線"
             } else {
                 "完成走線"
             },
         ) && let Ok(mut l) = built
         {
-            if let Some(i) = self.desk.edit_line {
+            if let Some((id, range, source)) = &self.desk.patch {
+                if self.p.layers.get(*id) != Some(source) {
+                    self.status = "原物件已變更，請取消再選取".into();
+                    return;
+                }
+                match source
+                    .patch_line(range.clone(), &self.desk.line)
+                    .and_then(|v| self.p.checked_patch(*id, v))
+                {
+                    Ok(project) => {
+                        self.chosen = *id;
+                        self.checkpoint();
+                        self.p = project;
+                        self.desk.patch = None;
+                        self.bench.range_key = None;
+                        self.tab = 0;
+                        self.desk.design = 3;
+                        self.status = "已替換原針段，換色與移框保留".into();
+                    }
+                    Err(e) => {
+                        self.status = e.to_string();
+                        return;
+                    }
+                }
+            } else if let Some(i) = self.desk.edit_line {
                 if let Some(old) = self.p.layers.get(i)
                     && old.line.is_some()
                     && !old.modified
@@ -759,6 +812,7 @@ impl Studio {
             self.progress = 1.;
         }
         if ui.button("取消繪製").clicked() {
+            self.desk.patch = None;
             self.desk.edit_line = None;
             self.desk.drawing = false;
             self.desk.line = Line::default();

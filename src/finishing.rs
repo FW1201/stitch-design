@@ -262,6 +262,10 @@ impl Project {
             let line = row?;
             let (x, y) = turn(line[1].parse()?, line[2].parse()?);
             let (x, y) = (x + dx, y + dy);
+            self.profile
+                .disc_clearance(self.hoop, x, y, d * 0.5 + 0.008)
+                .with_context(|| format!("第 {} 片外緣未通過框具檢查", &line[0]))
+                .map_err(|e| anyhow::anyhow!("{e:#}"))?;
             let (gx, gy) = ((x / d).floor() as i32, (y / d).floor() as i32);
             let mut conflict = false;
             for i in gx - 1..=gx + 1 {
@@ -286,5 +290,59 @@ impl Project {
             ])?;
         }
         Ok(out.into_inner()?)
+    }
+}
+impl Project {
+    pub fn placement_sheet(&self, idx: usize, pitch: f32, diameter: f32) -> Result<Vec<u8>> {
+        use std::fmt::Write;
+        let table = self.mounted_positions(idx, pitch, diameter)?;
+        let mut csv = csv::Reader::from_reader(&table[..]);
+        let [w, h] = self.hoop;
+        let [cx, cy] = self.profile.frame_center.map(|x| x as f64 / 10.);
+        let mut svg = format!(
+            r##"<svg xmlns="http://www.w3.org/2000/svg" width="{w}mm" height="{h}mm" viewBox="{} {} {w} {h}"><g fill="none" stroke="#334455" stroke-width="0.12"><path d="M-2 0H2 M0 -2V2"/>"##,
+            cx - w as f64 / 2.,
+            -cy - h as f64 / 2.
+        );
+        for row in csv.records() {
+            let row = row?;
+            ensure!(&row[5] == "—", "第 {} 片重疊，請調整間距或直徑", &row[0]);
+            let y = -row[2].parse::<f64>()?;
+            write!(
+                svg,
+                r#"<circle cx="{}" cy="{y}" r="{}"/><circle cx="{}" cy="{y}" r="0.15"/>"#,
+                &row[1],
+                diameter as f64 / 2.,
+                &row[1]
+            )?;
+        }
+        svg.push_str("</g></svg>");
+        Ok(svg.into_bytes())
+    }
+}
+impl Line {
+    pub fn foam(&self) -> Result<Self> {
+        ensure!(
+            !self.closed && self.knots.first() != self.knots.last() && self.knots.len() >= 2,
+            "泡棉封口請選開放線"
+        );
+        let mut line = self.clone();
+        let a = line.knots[0];
+        let last = *line.knots.last().unwrap();
+        let start = line.knots.iter().find(|&&p| p != a).unwrap();
+        let end = line.knots.iter().rev().find(|&&p| p != last).unwrap();
+        let room = length(a, *start)
+            .min(length(last, *end))
+            .min(length(a, last));
+        let caps = (room / 5.)
+            .floor()
+            .min((line.width * 1.5).ceil() as f64)
+            .min(6.) as u8;
+        ensure!(caps > 0, "端部太短，請調整節點");
+        line.mode = 3;
+        line.step = 0.3;
+        line.caps = caps;
+        line.build()?;
+        Ok(line)
     }
 }
