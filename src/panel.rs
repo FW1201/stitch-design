@@ -209,6 +209,49 @@ impl Studio {
             val(ui, &mut self.bench.run, 1, runs.len(), 0.2, "");
             ui.small(format!("／ {} 段", runs.len()));
         });
+        ui.horizontal(|ui| {
+            let prev = ui.button("上一段包針").clicked();
+            let next = ui
+                .button("找下一段包針")
+                .on_hover_text("搜尋整個物件，僅選取候選範圍。")
+                .clicked();
+            if prev || next {
+                let items = candidates(&l.points);
+                let location = if prev {
+                    items
+                        .iter()
+                        .rposition(|v| v.start + 1 < self.bench.bounds[0])
+                        .unwrap_or(items.len().saturating_sub(1))
+                } else {
+                    let from = if items
+                        .iter()
+                        .any(|v| [v.start + 1, v.end] == self.bench.bounds)
+                    {
+                        self.bench.bounds[0]
+                    } else {
+                        0
+                    };
+                    items.iter().position(|v| v.start + 1 > from).unwrap_or(0)
+                };
+                if let Some(v) = items.get(location) {
+                    let n = runs.partition_point(|a| a.end <= v.start);
+                    let r = &runs[n];
+                    self.bench.run = n + 1;
+                    self.bench.range_key = Some((id, r.start, r.end));
+                    self.bench.bounds = [v.start + 1, v.end];
+                    self.status = format!(
+                        "候選包針 {} / {} · 選取 {} 針，尚未替換。請確認兩側邊線。",
+                        location + 1,
+                        items.len(),
+                        v.len()
+                    );
+                    self.progress = 1.;
+                    self.play = false;
+                } else {
+                    self.status = "找不到連續 8 針的規則包針，可指定範圍後使用原段編輯。".into();
+                }
+            }
+        });
         let r = &runs[self.bench.run - 1];
         let key = (id, r.start, r.end);
         if self.bench.range_key != Some(key) {

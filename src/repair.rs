@@ -13,6 +13,56 @@ fn dot(a: [f64; 2], b: [f64; 2]) -> f64 {
     a[0] * b[0] + a[1] * b[1]
 }
 
+// Find disjoint candidate spans inside mixed runs. A break resets handedness.
+// These are editor suggestions only, never automatic changes to the needle stream.
+pub fn candidates(points: &[Point]) -> Vec<Range<usize>> {
+    let mut result = Vec::new();
+    let mut start = 0;
+    let mut sign = 0.;
+    for (i, q) in points.windows(3).enumerate() {
+        if i < start {
+            continue;
+        }
+        if q.iter().all(|p| p.op == Kind::Sew)
+            && let Some((next, _)) = regular(q, sign)
+        {
+            sign = next;
+            if i + 3 - start == 10000 {
+                result.push(start..i + 3);
+                start = i + 3;
+                sign = 0.;
+            }
+        } else {
+            if i + 2 - start >= 8 {
+                result.push(start..i + 2);
+                start = i + 2;
+            } else {
+                start = i + 1;
+            }
+            sign = 0.;
+        }
+    }
+    if points.len() >= start + 8 {
+        result.push(start..points.len());
+    }
+    result
+}
+fn regular(q: &[Point], sign: f64) -> Option<(f64, f64)> {
+    let u = delta(q[0], q[1]);
+    let v = delta(q[1], q[2]);
+    let t = delta(q[0], q[2]);
+    let step = norm(t);
+    let cross = u[0] * t[1] - u[1] * t[0];
+    (step >= 1.
+        && step <= norm(u) * 1.3
+        && norm(u) >= 4.
+        && norm(v) >= 4.
+        && dot(u, v) < -0.55 * norm(u) * norm(v)
+        && cross.abs() > 0.65 * norm(u) * step
+        && sign * cross <= 0.)
+        .then_some((cross, step))
+}
+
 // A narrow class of stitches: alternating, roughly parallel edges advancing without reversals.
 // No attempt to classify lock stitches, fills, or a mixed run.
 pub fn rails(run: &[Point]) -> Result<f64> {
@@ -26,21 +76,7 @@ pub fn rails(run: &[Point]) -> Result<f64> {
     let mut d = 0.;
     let mut sign = 0.;
     for q in run.windows(3) {
-        let u = delta(q[0], q[1]);
-        let v = delta(q[1], q[2]);
-        let t = delta(q[0], q[2]);
-        let step = norm(t);
-        let cross = u[0] * t[1] - u[1] * t[0];
-        ensure!(
-            step >= 1.
-                && step <= norm(u) * 1.3
-                && norm(u) >= 4.
-                && norm(v) >= 4.
-                && dot(u, v) < -0.55 * norm(u) * norm(v)
-                && cross.abs() > 0.65 * norm(u) * step
-                && sign * cross <= 0.,
-            "此段含轉折、鎖針或非規則包針，請縮小範圍"
-        );
+        let (cross, step) = regular(q, sign).context("此段含轉折、鎖針或非規則包針，請縮小範圍")?;
         sign = cross;
         d += step;
     }

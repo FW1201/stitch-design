@@ -1353,6 +1353,40 @@ impl Studio {
             }
             prev = q;
         }
+        if self.tab == 0
+            && self.desk.design == 3
+            && !self.ctl.review
+            && self.row_view.is_none()
+            && ink.is_none()
+            && !self.play
+            && self.progress >= 1.
+            && let Some((id, _, _)) = self.bench.range_key
+            && id == self.chosen
+            && let Some(l) = self.p.layers.get(id).filter(|l| !l.hidden)
+            && let Some(points) = l
+                .points
+                .get(self.bench.bounds[0].saturating_sub(1)..self.bench.bounds[1])
+            && (2..=10000).contains(&points.len())
+        {
+            let xy = |p: &Point| mid + vec2((p.x + l.x) as f32, -((p.y + l.y) as f32)) * k / 10.;
+            painter.add(Shape::line(
+                points.iter().map(xy).collect(),
+                Stroke::new(
+                    1.5_f32,
+                    if light {
+                        Color32::from_rgb(5, 65, 120)
+                    } else {
+                        CYAN
+                    },
+                ),
+            ));
+            for (p, c) in [
+                (points.first().unwrap(), CYAN),
+                (points.last().unwrap(), ORANGE),
+            ] {
+                painter.circle(xy(p), 5., c, Stroke::new(1.5_f32, BG));
+            }
+        }
         if self.bench.nodes && self.tab == 0 && !self.ctl.review && self.row_view.is_none() {
             self.path_canvas(&res, &painter, mid, k);
         }
@@ -1497,7 +1531,7 @@ impl eframe::App for Studio {
             .frame(Frame::new().fill(BG).inner_margin(10))
             .show(ctx, |ui| {
                 ui.horizontal_wrapped(|ui| {
-                    ui.colored_label(ORANGE, "0.6   試繡版");
+                    ui.colored_label(ORANGE, "0.6.1   試繡版");
                     ui.separator();
                     ui.label(&self.status);
                 });

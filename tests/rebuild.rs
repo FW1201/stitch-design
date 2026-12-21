@@ -221,3 +221,27 @@ fn paper_and_foam() {
     closed.closed = true;
     assert!(closed.foam().is_err());
 }
+#[test]
+fn find_inside_mixed_sequences() {
+    let mut pts = vec![Point::new(0, 0, Kind::Jump), Point::new(0, 0, Kind::Sew)];
+    pts.extend(column());
+    pts.extend([
+        Point::new(80, 0, Kind::Sew),
+        Point::new(80, 0, Kind::Color),
+        Point::new(0, 0, Kind::Jump),
+    ]);
+    pts.extend(column());
+    let ranges = candidates(&pts);
+    assert_eq!(ranges, vec![2..23, 26..47]);
+    for r in ranges {
+        rails(&pts[r]).unwrap();
+    }
+    for n in 0..pts.len() {
+        for r in candidates(&pts[..n]) {
+            assert!(rails(&pts[r]).is_ok())
+        }
+    }
+    let mut v = column();
+    v[10].op = Kind::Trim;
+    assert!(candidates(&v).iter().all(|r| !r.contains(&10)));
+}
