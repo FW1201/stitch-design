@@ -235,7 +235,9 @@ impl Studio {
             }
             if l.line.is_some() && !l.modified {
                 ui.collapsing("亮片定位輔助", |ui| {
-                    ui.small("輸出座標檢查圓片外緣與夾具。原線仍會繡出，不控制附件。");
+                    let ids = self.selected();
+                    ui.label(format!("合併 {} 件 · 同時檢查線內與跨線重疊", ids.len()));
+                    ui.small("按住 Shift 多選原走線。原線仍會繡出，不控制附件。");
                     ui.horizontal(|ui| {
                         ui.label("間距");
                         val(ui, &mut self.bench.pitch, 1., 30., 0.1, " mm");
@@ -245,11 +247,9 @@ impl Studio {
                         val(ui, &mut self.bench.diameter, 1., 15., 0.1, " mm");
                     });
                     if ui.button("輸出座標與重疊檢查 CSV").clicked() {
-                        let data = self.p.mounted_positions(
-                            self.chosen,
-                            self.bench.pitch,
-                            self.bench.diameter,
-                        );
+                        let data = self
+                            .p
+                            .mounted_set(&ids, self.bench.pitch, self.bench.diameter);
                         self.local_file("Mounted.csv", data)
                     }
                     if ui
@@ -257,14 +257,12 @@ impl Studio {
                         .on_hover_text("重疊或碰觸禁區會攔截。依輸出座標列印，十字為原點。")
                         .clicked()
                     {
-                        let data = self.p.placement_sheet(
-                            self.chosen,
-                            self.bench.pitch,
-                            self.bench.diameter,
-                        );
+                        let data =
+                            self.p
+                                .placement_set(&ids, self.bench.pitch, self.bench.diameter);
                         self.local_file("Placement.svg", data)
                     }
-                    if ui.button("設計座標 CSV").clicked() {
+                    if ui.button("目前單線設計座標 CSV").clicked() {
                         let data = stitch_design::atelier::placements(
                             &self.p.layers[self.chosen],
                             self.bench.pitch,

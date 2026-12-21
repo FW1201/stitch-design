@@ -223,10 +223,15 @@ impl Project {
 }
 impl Project {
     pub fn mounted_positions(&self, idx: usize, pitch: f32, diameter: f32) -> Result<Vec<u8>> {
+        self.mounted_set(&[idx], pitch, diameter)
+    }
+
+    pub fn mounted_set(&self, ids: &[usize], pitch: f32, diameter: f32) -> Result<Vec<u8>> {
+        ensure!(
+            !ids.is_empty() && ids.windows(2).all(|ab| ab[0] < ab[1]),
+            "請依物件順序選取不重複的走線"
+        );
         ensure!((1.0..=15.0).contains(&diameter), "亮片直徑請設 1–15 mm");
-        let l = self.layers.get(idx).context("請先選取手畫線")?;
-        let raw = crate::atelier::placements(l, pitch)?;
-        let mut r = csv::Reader::from_reader(&raw[..]);
         let original = route(&self.layers, &self.profile)?;
         let planned = self.profile.transform(original.clone())?;
         let expanded = expand(&planned, self.trim)?;
@@ -248,54 +253,81 @@ impl Project {
         let (x, y) = turn(a.x as f64, a.y as f64);
         let (dx, dy) = ((b.x as f64 - x) / 10., (b.y as f64 - y) / 10.);
         let mut out = csv::Writer::from_writer(vec![239, 187, 191]);
-        out.write_record([
+        let mut header = vec![
             "序號",
             "輸出 X mm",
             "輸出 Y mm",
             "沿線 mm",
             "直徑 mm",
             "與前面亮片重疊",
-        ])?;
-        let mut grid = std::collections::HashMap::<(i32, i32), Vec<(f64, f64)>>::new();
+        ];
+        if ids.len() > 1 {
+            header.extend(["物件序號", "線內序號", "重疊對象序號"]);
+        }
+        out.write_record(header)?;
+        let mut grid = std::collections::HashMap::<(i32, i32), Vec<(f64, f64, usize)>>::new();
         let d = diameter as f64;
-        for row in r.records() {
-            let line = row?;
-            let (x, y) = turn(line[1].parse()?, line[2].parse()?);
-            let (x, y) = (x + dx, y + dy);
-            self.profile
-                .disc_clearance(self.hoop, x, y, d * 0.5 + 0.008)
-                .with_context(|| format!("第 {} 片外緣未通過框具檢查", &line[0]))
-                .map_err(|e| anyhow::anyhow!("{e:#}"))?;
-            let (gx, gy) = ((x / d).floor() as i32, (y / d).floor() as i32);
-            let mut conflict = false;
-            for i in gx - 1..=gx + 1 {
-                for j in gy - 1..=gy + 1 {
-                    if let Some(neighbors) = grid.get(&(i, j))
-                        && neighbors
-                            .iter()
-                            .any(|(u, v)| (x - u).powi(2) + (y - v).powi(2) < d * d - 1e-8)
-                    {
-                        conflict = true;
+        let mut serial = 0;
+        for &idx in ids {
+            let l = self.layers.get(idx).context("走線已移除")?;
+            let raw = crate::atelier::placements(l, pitch)
+                .map_err(|e| anyhow::anyhow!("物件 {} 無法定位 · {e}", idx + 1))?;
+            let mut r = csv::Reader::from_reader(&raw[..]);
+            for row in r.records() {
+                serial += 1;
+                ensure!(serial <= 100000, "合併後超過十萬片，請分批製作");
+                let line = row?;
+                let (x, y) = turn(line[1].parse()?, line[2].parse()?);
+                let (x, y) = (x + dx, y + dy);
+                self.profile
+                    .disc_clearance(self.hoop, x, y, d * 0.5 + 0.008)
+                    .with_context(|| {
+                        format!("物件 {} 第 {} 片外緣未通過框具檢查", idx + 1, &line[0])
+                    })
+                    .map_err(|e| anyhow::anyhow!("{e:#}"))?;
+                let (gx, gy) = ((x / d).floor() as i32, (y / d).floor() as i32);
+                let mut conflict = None;
+                'near: for i in gx - 1..=gx + 1 {
+                    for j in gy - 1..=gy + 1 {
+                        if let Some(neighbors) = grid.get(&(i, j))
+                            && let Some(&(_, _, other)) = neighbors
+                                .iter()
+                                .find(|(u, v, _)| (x - u).powi(2) + (y - v).powi(2) < d * d - 1e-8)
+                        {
+                            conflict = Some(other);
+                            break 'near;
+                        }
                     }
                 }
+                grid.entry((gx, gy)).or_default().push((x, y, serial));
+                let mut record = vec![
+                    serial.to_string(),
+                    format!("{x:.2}"),
+                    format!("{y:.2}"),
+                    line[3].to_string(),
+                    format!("{d:.1}"),
+                    if conflict.is_some() { "重疊" } else { "—" }.into(),
+                ];
+                if ids.len() > 1 {
+                    record.extend([
+                        (idx + 1).to_string(),
+                        line[0].to_string(),
+                        conflict.map(|i| i.to_string()).unwrap_or_default(),
+                    ]);
+                }
+                out.write_record(record)?;
             }
-            grid.entry((gx, gy)).or_default().push((x, y));
-            out.write_record([
-                &line[0],
-                &format!("{x:.2}"),
-                &format!("{y:.2}"),
-                &line[3],
-                &format!("{d:.1}"),
-                if conflict { "重疊" } else { "—" },
-            ])?;
         }
         Ok(out.into_inner()?)
     }
 }
 impl Project {
     pub fn placement_sheet(&self, idx: usize, pitch: f32, diameter: f32) -> Result<Vec<u8>> {
+        self.placement_set(&[idx], pitch, diameter)
+    }
+    pub fn placement_set(&self, ids: &[usize], pitch: f32, diameter: f32) -> Result<Vec<u8>> {
         use std::fmt::Write;
-        let table = self.mounted_positions(idx, pitch, diameter)?;
+        let table = self.mounted_set(ids, pitch, diameter)?;
         let mut csv = csv::Reader::from_reader(&table[..]);
         let [w, h] = self.hoop;
         let [cx, cy] = self.profile.frame_center.map(|x| x as f64 / 10.);

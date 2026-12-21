@@ -1,5 +1,6 @@
 #![cfg_attr(windows, windows_subsystem = "windows")]
 mod desk;
+mod navigator;
 mod panel;
 mod studio;
 mod workshop;
@@ -127,6 +128,7 @@ struct Controls {
     jump_count: usize,
 }
 struct Studio {
+    nav: navigator::Navigator,
     desk: Desk,
     bench: workshop::Bench,
     clipboard: Vec<Layer>,
@@ -173,6 +175,7 @@ impl Studio {
             .unwrap_or_default();
         Self {
             p,
+            nav: Default::default(),
             desk: Desk::default(),
             bench: Default::default(),
             clipboard: vec![],
@@ -307,6 +310,13 @@ impl Studio {
         let key = |k: Key| {
             !ctx.wants_keyboard_input() && ctx.input(|i| i.modifiers.command && i.key_pressed(k))
         };
+        if !ctx.wants_keyboard_input()
+            && self.tab == 0
+            && !self.ctl.review
+            && ctx.input(|i| i.key_pressed(Key::F6))
+        {
+            self.nav.focus = !self.nav.focus;
+        }
         if self.tab == 0 && !self.ctl.review && key(Key::A) {
             self.desk.multi = (0..self.p.layers.len()).collect();
         }
@@ -319,6 +329,7 @@ impl Studio {
             self.desk.print = true;
         }
         if key(Key::T) {
+            self.nav.focus = false;
             self.tab = 0;
             self.ctl.review = false;
             self.desk.design = 0
@@ -513,30 +524,15 @@ impl Studio {
                         {
                             self.ctl.preview = None;
                             self.ctl.review = false;
+                            self.nav.focus = false;
+                            self.confirmed = false;
                             self.tab = i;
                             self.desk.isolate = false;
                             self.desk.print = false;
                         }
                     }
                     ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                        ui.label(
-                            RichText::new(if self.ctl.review {
-                                if self.tab == 1 {
-                                    "批次輸出"
-                                } else {
-                                    "單件輸出"
-                                }
-                            } else {
-                                match self.tab {
-                                    3 => "色段與針位",
-                                    4 => "走線與切線",
-                                    2 => "針點與事件",
-                                    1 => "名單與補出",
-                                    _ => "物件與屬性",
-                                }
-                            })
-                            .color(CYAN),
-                        );
+                        self.quick_tools(ui, key(Key::K));
                     });
                 });
             });
@@ -1041,11 +1037,16 @@ impl Studio {
             }
             ui.separator();
             ui.label("機台代碼 · 最多 8 碼");
-            ui.add(
-                TextEdit::singleline(&mut self.code)
-                    .char_limit(8)
-                    .desired_width(175.),
-            );
+            if ui
+                .add(
+                    TextEdit::singleline(&mut self.code)
+                        .char_limit(8)
+                        .desired_width(175.),
+                )
+                .changed()
+            {
+                self.confirmed = false;
+            }
             ok &= valid_code(&self.code);
             if ui.button("核對現有 DST 副本").clicked()
                 && let Some(file) = FileDialog::new().add_filter("DST", &["dst"]).pick_file()
@@ -1075,7 +1076,9 @@ impl Studio {
                 ok = false
             }
         } else {
-            ui.checkbox(&mut self.strict, "有異常就整批暫停");
+            if ui.checkbox(&mut self.strict, "有異常就整批暫停").changed() {
+                self.confirmed = false;
+            }
             if ui.button("逐件樣張與配線表 ZIP").clicked() {
                 self.desk.print = true;
             }
@@ -1531,13 +1534,14 @@ impl eframe::App for Studio {
             .frame(Frame::new().fill(BG).inner_margin(10))
             .show(ctx, |ui| {
                 ui.horizontal_wrapped(|ui| {
-                    ui.colored_label(ORANGE, "0.6.1   試繡版");
+                    ui.colored_label(ORANGE, "0.6.1   開發預覽");
                     ui.separator();
                     ui.label(&self.status);
                 });
             });
         self.workspace(ctx);
         self.desk_dialogs(ctx);
+        self.finder(ctx);
         if let Some(report) = &self.bench.coverage {
             let mut open = true;
             eg::Window::new("字型檢查結果")

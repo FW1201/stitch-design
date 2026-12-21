@@ -8,7 +8,8 @@ impl Studio {
                 .inner_margin(15)
         };
         let review = self.ctl.review;
-        if self.tab != 1 || review {
+        let focus = self.nav.focus && self.tab == 0 && !review;
+        if !focus && (self.tab != 1 || review) {
             SidePanel::left("navigator")
                 .exact_width(if review { 268. } else { 244. })
                 .resizable(false)
@@ -37,61 +38,67 @@ impl Studio {
             route(&self.p.layers, &self.p.profile)
         }
         .and_then(|p| expand(&p, self.p.trim));
-        SidePanel::right("properties")
-            .exact_width(if self.tab == 1 { 310. } else { 294. })
-            .resizable(false)
-            .frame(frame())
-            .show(ctx, |ui| {
-                ScrollArea::vertical()
-                    .id_salt(("inspect", self.tab, self.ctl.review))
-                    .show(ui, |ui| {
-                        if self.ctl.review {
-                            self.output(ui, &points);
-                        } else {
-                            match self.tab {
-                                0 => {
-                                    ui.horizontal(|ui| {
-                                        ui.selectable_value(&mut self.desk.design, 0, "文字");
-                                        ui.selectable_value(&mut self.desk.design, 1, "物件");
-                                        ui.selectable_value(&mut self.desk.design, 2, "針法");
-                                        if self.p.layers.get(self.chosen).is_some_and(|l| {
-                                            l.source.is_none()
-                                                && (l.original.is_some() || l.modified)
-                                                && !l.locked
-                                        }) {
-                                            ui.selectable_value(&mut self.desk.design, 3, "重建");
-                                        } else if self.desk.design == 3 {
-                                            self.desk.design = 1;
-                                        }
-                                    });
-                                    if self.desk.design == 0 {
-                                        self.tools(ui)
-                                    } else {
-                                        if self.desk.design == 1 {
-                                            self.properties(ui);
-                                        }
-                                        self.workshop(ui);
-                                        if self.desk.design == 1
-                                            && self
-                                                .p
-                                                .layers
-                                                .get(self.chosen)
-                                                .is_some_and(|l| !l.locked)
-                                        {
-                                            self.nodes(ui);
+        if !focus {
+            SidePanel::right("properties")
+                .exact_width(if self.tab == 1 { 310. } else { 294. })
+                .resizable(false)
+                .frame(frame())
+                .show(ctx, |ui| {
+                    ScrollArea::vertical()
+                        .id_salt(("inspect", self.tab, self.ctl.review))
+                        .show(ui, |ui| {
+                            if self.ctl.review {
+                                self.output(ui, &points);
+                            } else {
+                                match self.tab {
+                                    0 => {
+                                        ui.horizontal(|ui| {
+                                            ui.selectable_value(&mut self.desk.design, 0, "文字");
+                                            ui.selectable_value(&mut self.desk.design, 1, "物件");
+                                            ui.selectable_value(&mut self.desk.design, 2, "針法");
+                                            if self.p.layers.get(self.chosen).is_some_and(|l| {
+                                                l.source.is_none()
+                                                    && (l.original.is_some() || l.modified)
+                                                    && !l.locked
+                                            }) {
+                                                ui.selectable_value(
+                                                    &mut self.desk.design,
+                                                    3,
+                                                    "重建",
+                                                );
+                                            } else if self.desk.design == 3 {
+                                                self.desk.design = 1;
+                                            }
+                                        });
+                                        if self.desk.design == 0 {
+                                            self.tools(ui)
+                                        } else {
+                                            if self.desk.design == 1 {
+                                                self.properties(ui);
+                                            }
+                                            self.workshop(ui);
+                                            if self.desk.design == 1
+                                                && self
+                                                    .p
+                                                    .layers
+                                                    .get(self.chosen)
+                                                    .is_some_and(|l| !l.locked)
+                                            {
+                                                self.nodes(ui);
+                                            }
                                         }
                                     }
-                                }
-                                1 => self.batch_panel(ui),
-                                3 => self.color_editor(ui),
-                                4 => self.line_editor(ui),
-                                _ => {
-                                    self.inspect(ui, points.as_deref().unwrap_or_default());
+                                    1 => self.batch_panel(ui),
+                                    3 => self.color_editor(ui),
+                                    4 => self.line_editor(ui),
+                                    _ => {
+                                        self.inspect(ui, points.as_deref().unwrap_or_default());
+                                    }
                                 }
                             }
-                        }
-                    });
-            });
+                        });
+                });
+        }
         if self.tab == 2 && !review {
             TopBottomPanel::bottom("sequence")
                 .frame(frame())
@@ -99,7 +106,7 @@ impl Studio {
                     self.timeline(ui, points.as_deref().unwrap_or_default());
                 });
         }
-        if self.tab != 1 && self.tab != 2 && !review {
+        if !focus && self.tab != 1 && self.tab != 2 && !review {
             TopBottomPanel::bottom("rail")
                 .frame(frame())
                 .show(ctx, |ui| self.rail(ui, &points));
@@ -968,6 +975,11 @@ impl Studio {
         } else {
             "work/山海弧字.stitch"
         })) {
+            self.nav.open = scene == "K" || scene == "L";
+            if scene == "K" {
+                self.nav.query = "針位".into();
+            }
+            self.nav.focus = scene == "Z";
             self.p = p;
             self.p.sync_colors();
             self.ctl.review = scene == "O" || scene == "X";
