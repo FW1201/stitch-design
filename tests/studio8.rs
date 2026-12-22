@@ -263,8 +263,31 @@ fn local_read_only_validation() {
                         .map(|pt| pt.op)
                         .collect::<Vec<_>>()
                 };
-                p.reshape(&[0], [1.1, 1.1], 0., true, true).unwrap();
-                assert_eq!(events(&d.points), events(&p.layers[0].points));
+                for (scale, angle) in [
+                    ([1.1, 1.1], 0.),
+                    ([0.8, 0.8], 0.),
+                    ([1.25, 0.9], 15.),
+                    ([1., 1.], 90.),
+                    ([-1., 1.], 0.),
+                ] {
+                    let mut copy = p.clone();
+                    copy.reshape(&[0], scale, angle, true, true).unwrap();
+                    let commands = &copy.layers[0].points;
+                    assert_eq!(events(&d.points), events(commands));
+                    let out = read(&encode(commands, "LOCAL", 4).unwrap()).unwrap();
+                    assert_eq!(stats(&out.points).end, (0, 0));
+                    assert_eq!(stats(&out.points).changes, stats(&d.points).changes);
+                    assert_eq!(stats(&out.points).fours, stats(&d.points).fours);
+                    assert_eq!(out.reported[2..], stats(&out.points).bounds);
+                    let plan = copy.planned(&copy.layers).unwrap();
+                    let routed = read(&encode(&plan, "ROUTED", 4).unwrap()).unwrap();
+                    assert_eq!(stats(&routed.points).end, (0, 0));
+                    assert_eq!(stats(&routed.points).changes, stats(&d.points).changes);
+                    if angle == 90. || scale[0] < 0. {
+                        copy.reshape(&[0], scale, -angle, true, true).unwrap();
+                        assert_eq!(copy.layers[0].points, d.points);
+                    }
+                }
                 c[3] += candidates(&d.points).len();
             } else {
                 artwork::legacy_label(&b).unwrap();
@@ -290,6 +313,7 @@ fn local_read_only_validation() {
     }
     let mut counter = [0; 4];
     walk(std::path::Path::new(&root), &mut counter);
+    assert!(counter[0] > 0, "no DST files in sample folder");
     println!(
         "local DST {}, AS98 thumbnail {}, PXP labels {}, candidate runs {}",
         counter[0], counter[1], counter[2], counter[3]

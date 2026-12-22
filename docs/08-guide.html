@@ -1,0 +1,29 @@
+<!doctype html>
+<html lang="zh-Hant-TW"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>五項進階練習 · Stitch Design 0.8</title>
+<style>
+*{box-sizing:border-box}body{font:17px/1.75 system-ui,"PingFang TC","Microsoft JhengHei",sans-serif;background:#f3f6f6;color:#173537;margin:0}main{max-width:1120px;margin:auto;padding:2em 4%}a{color:#075f52;text-underline-offset:4px}header{display:flex;justify-content:space-between;align-items:center;gap:1em;flex-wrap:wrap;border-bottom:1px solid #bacdcb;padding:8px 0 20px}header b{display:flex;align-items:center;gap:10px}svg{width:33px;color:#087260}h1{font-size:clamp(26px,4vw,40px);letter-spacing:.03em;line-height:1.4;margin-bottom:.2em}h2{font-size:23px;line-height:1.45;margin-top:0}p{margin:.6em 0}nav{display:flex;flex-wrap:wrap;gap:8px;padding:18px 0}nav a{padding:7px 13px;border:1px solid #a3c4bf;border-radius:8px;text-decoration:none}nav a:hover,nav a:focus-visible{color:white;background:#126557}section{background:white;border:1px solid #cfdddb;border-radius:14px;margin:20px 0;padding:clamp(16px,3vw,32px);scroll-margin-top:14px}section:target{border-color:#107968}small{color:#09685a;letter-spacing:.1em}figure{margin:20px 0 0}img{display:block;width:100%;max-width:870px;border-radius:9px;margin:auto}figcaption{font-size:15px;margin:5px 0;color:#536667;text-align:center}li{margin:.5em 0}ol{padding-left:1.45em}aside{background:#fff6dc;color:#674406;border-left:4px solid #c68d26;padding:10px 16px;margin:.5em 0}footer{padding-bottom:24px}code{font:inherit;background:#e4f1ee;padding:2px 7px;border-radius:4px;overflow-wrap:anywhere}
+@media print{section{break-before:page;border:0;padding:0}nav,footer{display:none}body{background:white;font-size:11pt}figure{break-inside:avoid}img{max-height:34vh;object-fit:contain}}
+</style></head><body><main id="top">
+<header><b><svg viewBox="0 0 36 36" fill="none" stroke="currentColor" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 30 23 6Q29 0 32 5T27 13L3 30ZM23 11l5-5M3 30C16 24 25 32 32 23"/></svg>Stitch Design　0.8</b><a href="功能清單.html">搜尋全部 116 項功能</a></header>
+<h1>從改尺寸到分檔</h1><p>完整解壓縮後，在程式的「檔案 → 開啟」選擇練習專案。用 ⌘K 或 Ctrl K 搜尋下方三位數編號。每項都可單獨練習。</p>
+<aside>練習用圖樣和機台設定均為示範。請將模擬舊檔與 DST 留在電腦，勿直接送往機台。</aside>
+<nav><a href="#size">018　尺寸</a><a href="#col">037　包針</a><a href="#old">109　舊檔</a><a href="#ink">110　繡線與字庫</a><a href="#stage">113　工法與分檔</a></nav>
+<section id="size"><small>018　／　01 雙緞帶.stitch</small><h2>先看放大後的範圍和針數</h2>
+<ol><li>選取雙緞帶，按左側「尺寸」。鎖定比例，輸入 110%。也可以直接拖曳畫布角點，或拖曳圓點旋轉。</li><li>在「重算向量與走線」勾選「按來源重算，針跡自動分針」與「維持規則包針間距」。</li><li>按「試算尺寸與針數」。比較選取範圍和整件針數。按 Esc 取消，或按「確認套用，可復原」。</li></ol>
+<figure><img src="08-SIZE.png" alt="尺寸與針數試算"><figcaption>以文字示範旋轉後的範圍。混合針路請另核對轉角與鎖針。</figcaption></figure></section>
+<section id="col"><small>037　／　01 雙緞帶.stitch　＋　02 重排後的緞帶.stitch</small><h2>把兩段包針改成相同的目標間距</h2>
+<ol><li>重新開啟 01，選取物件，選「尺寸 → 重建 DST → 多段包針一起重排」。</li><li>勾選兩段，輸入 0.60 mm。點各段的指令範圍，看原段和新針路。</li><li>按「試算勾選段落」，整件從 82 針變成 110 針。確認後可與 02 比對。若保留了匯入原檔，還能預覽還原。</li></ol>
+<figure><img src="08-COL.png" alt="包針重排前後的對照"><figcaption>兩端固定且針數須取整。這一段的實際平均間距是 0.59 mm。</figcaption></figure></section>
+<section id="old"><small>109　／　05 舊檔配對</small><h2>舊檔與 DST 名稱不同時，用表格核對</h2>
+<ol><li>選「物件 → 舊檔與字庫轉入 → 不同檔名批次配對」。按「依配對表建立專案 ZIP」。</li><li>先選資料夾裡的 <code>Pairs.csv</code>，再同時選取模擬 PFD 和 <code>BANDS08.DST</code>。</li><li>解壓輸出的 ZIP，開啟 <code>Review.csv</code>，核對 110 落針。再打開 <code>Import001.stitch</code> 看雙緞帶。</li><li>若要練習重描，另從「PFD 縮圖與備用描圖」選同一份模擬 PFD。試著改寬度，查看重新產生的針路。</li></ol>
+<aside>此 PFD 只含模擬檔頭和 48 × 48 灰階縮圖。重描不會復原原針跡。實際舊檔仍需核對對應的 DST。</aside></section>
+<section id="ink"><small>110　／　03 四色走線.stitch　＋　04 山海字樣.stitch</small><h2>指定要替換的線色</h2>
+<p>開啟 03，進入「配線 → 品牌線卡與常用線庫 → 品牌線卡 · 色差比對」。選品牌後按「整件比色與套用」。取消勾選第二段，套用後確認第二段顏色未變，所有針位維持原值。</p>
+<figure><img src="08-BRAND.png" alt="品牌配色表"><figcaption>ΔE00 較小表示參考色較接近，請核對實體線卡。</figcaption></figure>
+<h2>依換色製作兩字字庫</h2><p>開啟 04，選取物件，從「物件 → 舊檔與字庫轉入 → 整張字樣轉字庫」選「依換色」。輸入「山海」，逐段確認後另存字庫。載入剛才建立的字庫，試排「海山」。練習包另含已完成的山海.stitchfont。</p>
+<figure><img src="08-SAM.png" alt="山字的針路及分字提示"><figcaption>字數須與段數一致。請使用有權轉製的字樣。</figcaption></figure></section>
+<section id="stage"><small>113　／　03 四色走線.stitch</small><h2>試算封口，再練習分三檔</h2>
+<ol><li>多選第一與第三條原走線。在「尺寸 → 輪廓、節點與特殊工法」試算泡棉封口。亮片紙樣可試找無重疊間距，原走線仍會繡出。</li><li>重新開啟未修改的 03。進入單件「檢查與輸出」，代碼設為 DEMO，核對原點與範圍，展開「按換色分檔」。</li><li>勾第一與第三色段後分檔，另存 ZIP。檢查 <code>Order.txt</code>，三檔應依序對應第一色、第二至三色、第四色。</li></ol>
+<aside>各檔獨立回原點，須保持裝框位置並人工停機換料。此版本沒有自動控制附件或機台的功能。</aside></section>
+<footer><a href="#top">回到練習選單</a>　·　<a href="功能清單.html">查閱操作位置與限制</a></footer></main></body></html>
