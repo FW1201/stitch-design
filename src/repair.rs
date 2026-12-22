@@ -176,31 +176,79 @@ impl Project {
         Ok(copy)
     }
 }
-// Keep the pre-scale same-side spacing only for high-confidence whole runs. Others use restep.
+// Refit only disjoint, independently validated two-rail spans. Preserve all other commands.
 pub(crate) fn keep_pitch(before: &[Point], scaled: &[Point]) -> Result<(Vec<Point>, usize)> {
     ensure!(before.len() == scaled.len(), "縮放前後指令不符");
-    let mut out = vec![];
+    let mut out = Vec::with_capacity(before.len());
     let mut count = 0;
     let mut start = 0;
-    for end in 0..=before.len() {
-        if end < before.len() && before[end].op == Kind::Sew {
-            continue;
-        }
-        let a = &before[start..end];
-        let b = &scaled[start..end];
+    for span in candidates(before) {
+        let a = &before[span.clone()];
+        let b = &scaled[span.clone()];
         if let Ok(pitch) = rails(a)
             && let Ok(next) = respace(b, pitch as f32)
+            && next.len() != a.len()
         {
+            ensure!(
+                out.len() + span.start - start + next.len() <= MAX,
+                "密度重算後指令超限"
+            );
+            out.extend_from_slice(&scaled[start..span.start]);
             out.extend(next);
+            start = span.end;
             count += 1;
-        } else {
-            out.extend_from_slice(b)
         }
-        if let Some(p) = scaled.get(end) {
-            out.push(*p)
-        }
-        ensure!(out.len() <= MAX, "密度重算後指令超限");
-        start = end + 1;
     }
+    out.extend_from_slice(&scaled[start..]);
+    ensure!(out.len() <= MAX, "密度重算後指令超限");
     Ok((out, count))
+}
+
+impl Layer {
+    /// One immutable source and one splice pass. Reject invalid batches before committing.
+    pub fn refit_columns(&self, ranges: &[Range<usize>], mm: f32) -> Result<Self> {
+        ensure!(
+            !self.locked && !ranges.is_empty(),
+            "請選取未鎖定物件的包針段"
+        );
+        let mut output = Vec::new();
+        let mut cursor = 0;
+        for (i, r) in ranges.iter().enumerate() {
+            let input = self.points.get(r.clone()).context("範圍超出來源")?;
+            ensure!(cursor <= r.start, "針段重疊或次序有誤");
+            let next = respace(input, mm).map_err(|e| anyhow::anyhow!("第 {} 段 · {e}", i + 1))?;
+            ensure!(
+                input.first() == next.first() && input.last() == next.last(),
+                "起訖不符"
+            );
+            ensure!(
+                output.len() + r.start - cursor + next.len() <= MAX,
+                "重排後指令超限"
+            );
+            output.extend_from_slice(&self.points[cursor..r.start]);
+            output.extend(next);
+            cursor = r.end;
+        }
+        output.extend_from_slice(&self.points[cursor..]);
+        ensure!(output.len() <= MAX, "重排後指令超限");
+        let mut result = self.clone();
+        result.points = output;
+        result.modified = true;
+        result.reusable = false;
+        result.note = format!("共重排 {} 段 · 同側目標 {mm:.2} mm", ranges.len());
+        Ok(result)
+    }
+    pub fn restore_dst(&self) -> Result<Self> {
+        ensure!(!self.locked, "物件已鎖定");
+        let mut result = self.clone();
+        result.points = read(self.original.as_deref().context("找不到原始 DST")?)?.points;
+        ensure!(
+            result.parts() == self.parts(),
+            "換色段數已改變，請另存原始 DST 後重新匯入"
+        );
+        result.modified = false;
+        result.reusable = false;
+        result.note = "已還原原始 DST 針跡，保留物件位置與配線。".into();
+        Ok(result)
+    }
 }

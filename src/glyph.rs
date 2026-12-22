@@ -250,3 +250,63 @@ pub fn coverage(font: &[u8], text: &str) -> Result<String> {
         detail
     ))
 }
+
+/// Explicit separators only. Keep internal pen-up travel, discard inter-letter jumps.
+pub fn sections(points: &[Point], split: usize) -> Vec<std::ops::Range<usize>> {
+    let mut ranges = Vec::new();
+    let mut start = None;
+    let mut last = 0;
+    let mut jumps = 0;
+    let mut prev = (0, 0);
+    for (i, p) in points.iter().enumerate() {
+        if p.op == Kind::Sew {
+            start.get_or_insert(i);
+            last = i;
+        }
+        jumps = if p.op == Kind::Jump && (p.x, p.y) == prev {
+            jumps + 1
+        } else {
+            0
+        };
+        if (p.op == Kind::Color || (split > 0 && (p.op == Kind::Trim || jumps >= split)))
+            && let Some(a) = start.take()
+        {
+            ranges.push(a..last + 1);
+        }
+        if p.op != Kind::Trim {
+            prev = (p.x, p.y);
+        }
+    }
+    if let Some(a) = start {
+        ranges.push(a..last + 1);
+    }
+    ranges
+}
+pub fn from_sampler(l: &Layer, text: &str, split: usize) -> Result<Vec<u8>> {
+    ensure!(split <= 9, "連跳設定須為 0–9");
+    let parts = sections(&l.points, split);
+    ensure!(
+        (1..=1000).contains(&parts.len()) && parts.len() == text.chars().count(),
+        "字數須與字形段數相同，最多一千字"
+    );
+    let mut layers = Vec::new();
+    for (ch, r) in text.chars().zip(parts) {
+        let mut points = l.points[r].to_vec();
+        ensure!(
+            points.len() > 1
+                && points
+                    .iter()
+                    .any(|p| p.op == Kind::Sew && (p.x, p.y) != (points[0].x, points[0].y)),
+            "「{ch}」缺少有效落針"
+        );
+        let (x, y) = (points[0].x, points[0].y);
+        for p in &mut points {
+            p.x = p.x.checked_sub(x).context("字形超出範圍")?;
+            p.y = p.y.checked_sub(y).context("字形超出範圍")?;
+        }
+        layers.push(Layer::new(&ch.to_string(), points));
+    }
+    let bytes = library(&layers)?;
+    ensure!(bytes.len() <= 25_000_000, "字庫過大，請分批轉入");
+    Ok(bytes)
+}

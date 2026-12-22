@@ -31,6 +31,44 @@ fn safe(v: &str) -> String {
     }
 }
 pub fn archive(files: &[PathBuf]) -> Result<Vec<u8>> {
+    paired(files, None)
+}
+pub fn paired(files: &[PathBuf], csv: Option<&Path>) -> Result<Vec<u8>> {
+    let mut pairs = BTreeMap::new();
+    let mut chosen = BTreeMap::new();
+    if let Some(table) = csv {
+        ensure!(fs::metadata(table)?.len() <= 256_000, "配對表超過 256 KB");
+        for f in files {
+            ensure!(
+                chosen.insert(name(f)?, f).is_none(),
+                "配對表模式須選取不重複的檔名"
+            );
+        }
+        let mut reader = csv::ReaderBuilder::new()
+            .trim(csv::Trim::All)
+            .from_path(table)?;
+        ensure!(
+            reader.headers()?.iter().eq(["原始檔", "DST"]),
+            "欄位須為「原始檔,DST」"
+        );
+        for (i, r) in reader.records().enumerate() {
+            let r = r?;
+            let a = chosen
+                .get(&r[0])
+                .with_context(|| format!("第 {} 列未選取該舊檔", i + 2))?;
+            let b = chosen
+                .get(&r[1])
+                .with_context(|| format!("第 {} 列未選取該 DST", i + 2))?;
+            ensure!(
+                matches!(ext(a).as_str(), "pxp" | "pfd")
+                    && ext(b) == "dst"
+                    && pairs.insert(*a, *b).is_none(),
+                "第 {} 列格式錯誤或重複配對",
+                i + 2
+            );
+        }
+        ensure!(!pairs.is_empty(), "配對表沒有資料");
+    }
     ensure!(
         !files.is_empty() && files.len() <= 500,
         "請選 1–500 份舊檔與 DST"
@@ -76,9 +114,13 @@ pub fn archive(files: &[PathBuf]) -> Result<Vec<u8>> {
         ];
         let check = (|| -> Result<Vec<u8>> {
             legacy_label(&data)?;
-            let candidates = dst.get(&stem(f)?).map_or(&[][..], Vec::as_slice);
+            let candidates = if csv.is_some() {
+                std::slice::from_ref(pairs.get(f).context("配對表未列此檔，未自動配對")?)
+            } else {
+                dst.get(&stem(f)?).map_or(&[][..], Vec::as_slice)
+            };
             ensure!(candidates.len() <= 1, "同名 DST 超過一份，請單件核對");
-            let mut layer = if let Ok(v) = crate::atelier::embedded(&data) {
+            let mut layer = if let Some(v) = crate::atelier::optional_embedded(&data)? {
                 if let Some(file) = candidates.first() {
                     ensure!(fs::read(file)? == v, "內嵌與同名 DST 不一致，未建立專案")
                 }
@@ -90,7 +132,12 @@ pub fn archive(files: &[PathBuf]) -> Result<Vec<u8>> {
                 let file = candidates.first().context("缺少唯一內嵌或同名 DST")?;
                 row[2] = safe(name(file)?);
                 let mut l = handoff(f, file)?;
-                l.note = "僅依同名配對，必須人工核對圖案。".into();
+                l.note = if csv.is_some() {
+                    "依指定配對表，請核對圖案。"
+                } else {
+                    "僅依同名配對，必須人工核對圖案。"
+                }
+                .into();
                 l
             };
             let sha = crc32fast::hash(layer.original.as_ref().unwrap());
@@ -191,4 +238,30 @@ pub fn from_table(csv: &Path, files: &[PathBuf]) -> Result<Vec<u8>> {
         "選取的 DST 有未對應字形，請檢查檔名"
     );
     crate::glyph::with_widths(&layers, widths)
+}
+
+/// Observed AS98 subset only. This bitmap is a low-resolution reference, never a stitch stream.
+pub fn thumbnail(bytes: &[u8], flip: bool) -> Result<Vec<u8>> {
+    const END: usize = 5 + 48 * 48 * 3;
+    ensure!(
+        bytes.starts_with(b"AS98\x1a") && bytes.len() > END,
+        "沒有可辨識的 AS98 縮圖"
+    );
+    let raw = &bytes[5..END];
+    ensure!(
+        raw.as_chunks::<3>()
+            .0
+            .iter()
+            .all(|p| p[0] == p[1] && p[1] == p[2])
+            && raw.iter().any(|&v| v < 180)
+            && raw.iter().any(|&v| v > 240),
+        "僅支援已辨識的灰階縮圖，請改配對 DST"
+    );
+    let mut img = image::RgbImage::from_raw(48, 48, raw.to_vec()).context("縮圖長度錯誤")?;
+    if flip {
+        image::imageops::flip_vertical_in_place(&mut img);
+    }
+    let mut buf = Cursor::new(Vec::new());
+    img.write_to(&mut buf, image::ImageFormat::Png)?;
+    Ok(buf.into_inner())
 }

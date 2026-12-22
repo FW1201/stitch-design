@@ -5,6 +5,9 @@ use stitch_design::{
 };
 use zigzag_core::formats::thread_library;
 pub(super) struct Bench {
+    pub review: Option<assist::Review>,
+    pub flip_thumbnail: bool,
+    pub stops: Vec<bool>,
     pub ops: Digitize,
     pub image_mode: stitch_design::artwork::ImageMode,
     pub preview_options: Option<(
@@ -43,6 +46,9 @@ pub(super) struct Bench {
 impl Default for Bench {
     fn default() -> Self {
         Self {
+            review: None,
+            flip_thumbnail: false,
+            stops: vec![],
             ops: Digitize::default(),
             image_mode: Default::default(),
             preview_options: None,
@@ -234,6 +240,15 @@ impl Studio {
                 return;
             }
             if l.line.is_some() && !l.modified {
+                if tool(ui, "layers", "試算選取走線的泡棉封口")
+                    .on_hover_text("多選開放走線，依各線端部空間試算斜包針與封口")
+                    .clicked()
+                {
+                    self.bench.review = Some(assist::Review::change(
+                        "泡棉封口",
+                        self.p.foam_lines(&self.selected()),
+                    ));
+                }
                 ui.collapsing("亮片定位輔助", |ui| {
                     let ids = self.selected();
                     ui.label(format!("合併 {} 件 · 同時檢查線內與跨線重疊", ids.len()));
@@ -246,6 +261,25 @@ impl Studio {
                         ui.label("直徑");
                         val(ui, &mut self.bench.diameter, 1., 15., 0.1, " mm");
                     });
+                    if ui
+                        .button("試找無重疊間距")
+                        .on_hover_text(
+                            "從目前間距與直徑的較大值起，向上試算最多 4 mm。僅更新紙樣參數。",
+                        )
+                        .clicked()
+                    {
+                        self.status =
+                            match self
+                                .p
+                                .clear_pitch(&ids, self.bench.pitch, self.bench.diameter)
+                            {
+                                Ok((pitch, n)) => {
+                                    self.bench.pitch = pitch;
+                                    format!("試算 {n} 片 · 間距 {pitch:.1} mm，請核對紙樣")
+                                }
+                                Err(e) => format!("{e:#}"),
+                            };
+                    }
                     if ui.button("輸出座標與重疊檢查 CSV").clicked() {
                         let data = self
                             .p
@@ -576,6 +610,12 @@ impl Studio {
                     }
                 });
             let line = &lines[*id];
+            if tool(ui, "thread", "整件比色與套用").clicked() {
+                match self.p.match_brand(*id) {
+                    Ok(data) => self.bench.review = Some(assist::Review::color(data)),
+                    Err(e) => self.status = e.to_string(),
+                }
+            }
             let (nearest, de) = line.nearest(spool.rgb);
             ui.small(format!("{} 色　ΔE₀₀ {:.2}", line.threads.len(), de));
             let mut target = None;

@@ -1069,23 +1069,25 @@ impl Studio {
         let Ok(scene) = std::env::var("STITCH_SCENE") else {
             return;
         };
-        if let Ok(p) = Project::load(std::path::Path::new(if scene == "D" {
-            "work/Studio06/包針間距.stitch"
-        } else if scene == "G" {
-            "work/Studio06/向量文字.stitch"
-        } else if scene == "F" {
-            "work/Studio05/轉角比較.stitch"
-        } else if scene == "X" {
-            "work/Studio05/禁區攔截.stitch"
-        } else if scene == "I" {
-            "work/Studio05/山景明暗.stitch"
-        } else if scene == "C" {
-            "work/批次練習.stitch"
-        } else if matches!(scene.as_str(), "T" | "O" | "P" | "V" | "B") {
-            "work/Studio03/三色走線練習.stitch"
-        } else {
-            "work/山海弧字.stitch"
-        })) {
+        if let Ok(p) = Project::load(std::path::Path::new(
+            if matches!(scene.as_str(), "D" | "COL") {
+                "work/Studio06/包針間距.stitch"
+            } else if scene == "G" {
+                "work/Studio06/向量文字.stitch"
+            } else if scene == "F" {
+                "work/Studio05/轉角比較.stitch"
+            } else if scene == "X" {
+                "work/Studio05/禁區攔截.stitch"
+            } else if scene == "I" {
+                "work/Studio05/山景明暗.stitch"
+            } else if scene == "C" {
+                "work/批次練習.stitch"
+            } else if matches!(scene.as_str(), "T" | "O" | "P" | "V" | "B" | "BRAND") {
+                "work/Studio03/三色走線練習.stitch"
+            } else {
+                "work/山海弧字.stitch"
+            },
+        )) {
             self.nav.open = scene == "K" || scene == "L";
             if scene == "K" {
                 self.nav.query = "針位".into();
@@ -1161,11 +1163,46 @@ impl Studio {
 
             self.tab = match scene.as_str() {
                 "C" => 1,
-                "T" => 3,
+                "T" | "BRAND" => 3,
                 "R" => 4,
                 "E" | "H" => 2,
                 _ => 0,
             };
+            match scene.as_str() {
+                "BRAND" => {
+                    self.bench.review = Some(assist::Review::color(self.p.match_brand(0).unwrap()))
+                }
+                "COL" => {
+                    self.desk.design = 3;
+                    self.bench.review = Some(assist::Review::columns(&self.p.layers[self.chosen]));
+                }
+                "SIZE" => {
+                    self.desk.design = 1;
+                    let mut next = self.p.clone();
+                    next.reshape(&[self.chosen], [1.2, 1.2], 15., true, true)
+                        .unwrap();
+                    self.bench.review = Some(assist::Review::change("尺寸與針數試算", Ok(next)));
+                }
+                "SAM" => {
+                    self.nav.files = true;
+                    let style = stitch_design::model::Style::default();
+                    let mut first = lettering("山", &style, FONT).unwrap();
+                    let second = lettering("海", &style, FONT).unwrap();
+                    let last = *first.points.last().unwrap();
+                    first.points.push(Point::new(last.x, last.y, Kind::Color));
+                    first.points.extend(second.points.into_iter().map(|mut p| {
+                        p.x += 200;
+                        p
+                    }));
+                    first.source = None;
+                    first.recipe = None;
+                    self.bench.review = Some(assist::Review::sampler(&first));
+                    self.chosen = 0;
+                    self.p.layers = vec![first];
+                    self.p.sync_colors();
+                }
+                _ => {}
+            }
             if self.tab == 2 {
                 self.ctl.last_tab = 2;
                 self.progress = 0.65;

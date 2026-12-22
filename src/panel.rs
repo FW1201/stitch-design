@@ -60,8 +60,20 @@ impl Studio {
     }
     pub(super) fn recovery_ui(&mut self, ui: &mut Ui) {
         ui.collapsing("舊檔與字庫轉入", |ui| {
-            ui.small("請另選由原軟體匯出的對應 DST。");
-            ui.small("配對後請自行核對作品。");
+            ui.collapsing("PFD 縮圖與備用描圖",|ui|{
+                ui.small("AS98 灰階縮圖僅 48 × 48。請核對上下方向，描圖會重新產生針跡。");
+                ui.checkbox(&mut self.bench.flip_thumbnail,"上下翻轉縮圖");
+                if ui.button("查看縮圖與描圖預覽").clicked() && let Some(path)=FileDialog::new().add_filter("PFD",&["pfd"]).pick_file(){
+                    let load=(||->Result<Layer>{
+                        anyhow::ensure!(std::fs::metadata(&path)?.len()<=25_000_000,"檔案超過 25 MB");
+                        let mut l=Layer::new("PFD 低解析縮圖重描",vec![]);
+                        l.raster=Some(stitch_design::migration::thumbnail(&std::fs::read(&path)?,self.bench.flip_thumbnail)?);
+                        Ok(l)
+                    })();
+                    match load {Ok(l)=>self.show_source(path,l),Err(e)=>self.status=e.to_string()}
+                }
+            });
+            ui.small("另選已匯出的 DST。配對後請核對作品。");
             if ui.button("配對舊檔與 DST").clicked()
                 && let Some(old) = FileDialog::new()
                     .add_filter("原始設計", &["pxp", "pfd"])
@@ -77,8 +89,22 @@ impl Studio {
             && let Some(files)=FileDialog::new().set_title("同時選取舊檔和已另存的同名 DST").add_filter("舊檔與針跡",&["pxp","pfd","dst"]).pick_files(){
                 self.local_file("Review.zip",stitch_design::migration::archive(&files));
             }
-            ui.small("同名僅供比對。解壓後先看 Review.csv，逐件核對圖案。");
+            ui.collapsing("不同檔名批次配對",|ui|{
+                ui.small("以 UTF-8 CSV 指定檔名，再一併選取原檔與 DST。未列入的檔案不會自動配對。");
+                if ui.button("另存配對表範例").clicked(){
+                    self.local_file("Pairs.csv",Ok("\u{feff}原始檔,DST\r\n作品.PFD,A01.DST\r\n花樣.PXP,B02.DST\r\n".as_bytes().to_vec()));
+                }
+                if ui.button("依配對表建立專案 ZIP").clicked()
+                    && let Some(table)=FileDialog::new().add_filter("配對表",&["csv"]).pick_file()
+                    && let Some(files)=FileDialog::new().set_title("同時選取原檔與 DST").add_filter("舊檔與針跡",&["pxp","pfd","dst"]).pick_files(){
+                    self.local_file("Paired.zip",stitch_design::migration::paired(&files,Some(&table)));
+                }
+            });
+            ui.small("解壓後先看 Review.csv，逐件核對圖案。");
             ui.separator();
+            if let Some(l)=self.p.layers.get(self.chosen) && tool(ui,"text","整張字樣轉字庫").on_hover_text("將目前物件按換色或剪線分字").clicked(){
+                self.bench.review=Some(assist::Review::sampler(l));
+            }
             ui.small("多選已授權的單字單色 DST。");
             ui.small("如「山.DST」或「U+5C71.DST」。");
             ui.small("轉入後從文字頁載入。");
@@ -197,6 +223,15 @@ impl Studio {
         use stitch_design::repair::*;
         let id = self.chosen;
         let l = &self.p.layers[id];
+        if l.modified && l.original.is_some() && ui.button("預覽還原原始 DST").clicked() {
+            self.bench.review = Some(assist::Review::change(
+                "還原原始針跡",
+                l.restore_dst().and_then(|v| self.p.checked_patch(id, v)),
+            ));
+        }
+        if tool(ui, "layers", "多段包針一起重排").clicked() {
+            self.bench.review = Some(assist::Review::columns(l));
+        }
         let runs = l.runs_for_edit();
         if runs.is_empty() {
             ui.label("找不到相連的兩針。請改用逐針剪輯。");

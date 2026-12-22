@@ -161,6 +161,21 @@ impl Studio {
             );
             ui.small("正值向左");
         });
+        if (state.scale != [1.; 2] || state.angle != 0.)
+            && tool(ui, "find", "試算尺寸與針數").clicked()
+        {
+            let mut next = self.p.clone();
+            let result = next
+                .reshape(
+                    &ids,
+                    state.scale,
+                    state.angle,
+                    self.bench.regenerate,
+                    self.bench.density,
+                )
+                .map(|_| next);
+            self.bench.review = Some(assist::Review::change("尺寸與針數試算", result));
+        }
         if primary(ui, "套用尺寸與角度") {
             action = Some((state.scale, state.angle, false));
         }
@@ -193,7 +208,10 @@ impl Studio {
                 })
             {
                 ui.checkbox(&mut self.bench.density, "維持規則包針間距")
-                    .on_hover_text("僅重排整段規則交替針，混合針段只分針。");
+                    .on_hover_text("混合針段只重排辨識成功的包針區間，其他針點按補針上限處理。");
+                if self.bench.density {
+                    ui.small("含混合段。鎖針、折返與不規則區域請逐針核對。");
+                }
                 ui.horizontal(|ui| {
                     ui.label("補針上限");
                     val(ui, &mut self.p.profile.max_stitch, 0.5, 12.1, 0.1, " mm");

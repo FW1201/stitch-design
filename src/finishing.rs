@@ -168,7 +168,30 @@ impl Layer {
 }
 impl Project {
     pub fn stages(&self, code: &str) -> Result<Vec<u8>> {
-        ensure!(valid_code(code) && code.len() <= 7, "分段代碼請用 1–7 碼");
+        ensure!(
+            self.schedule(&self.layers).len() == 3,
+            "請單獨選用三色段貼布作品"
+        );
+        self.stage_files(code, &[1, 2], true)
+    }
+    /// Split at zero-motion colour changes, retaining the complete project's coordinate system.
+    pub fn separate(&self, code: &str, breaks: &[usize]) -> Result<Vec<u8>> {
+        self.stage_files(code, breaks, false)
+    }
+    fn stage_files(&self, code: &str, breaks: &[usize], applique: bool) -> Result<Vec<u8>> {
+        ensure!(
+            !breaks.is_empty()
+                && breaks.len() <= 98
+                && breaks.windows(2).all(|p| p[0] < p[1])
+                && breaks[0] > 0,
+            "請依序選擇 1 至 98 個分檔位置"
+        );
+        let digits = if breaks.len() >= 9 { 2 } else { 1 };
+        ensure!(
+            valid_code(code) && code.len() + digits <= 8,
+            "分段代碼最多 {} 碼",
+            8 - digits
+        );
         self.output(code)?;
         let pts = self.planned(&self.layers)?;
         let mut pos = (0, 0);
@@ -181,16 +204,35 @@ impl Project {
                 pos = (p.x, p.y)
             }
         }
-        let parts: Vec<_> = pts.split(|p| p.op == Kind::Color).collect();
-        ensure!(parts.len() == 3, "請單獨選用三色段貼布作品");
+        let changes: Vec<_> = pts
+            .iter()
+            .enumerate()
+            .filter_map(|(i, p)| (p.op == Kind::Color).then_some(i))
+            .collect();
+        ensure!(
+            *breaks.last().unwrap() <= changes.len(),
+            "分檔位置超過色段數"
+        );
+        let mut start = 0;
+        let mut parts = Vec::new();
+        for end in breaks.iter().map(|n| changes[n - 1]).chain([pts.len()]) {
+            let part = &pts[start..end];
+            ensure!(part.iter().any(|p| p.op == Kind::Sew), "分檔後有空白段");
+            parts.push(part);
+            start = end + 1;
+        }
         let mut w = zip::ZipWriter::new(std::io::Cursor::new(vec![]));
         let mut prev = [0, 0];
         use std::io::Write;
         let mut notes = String::from(
-            "三段獨立檔，請保持繡框與原點一致。每段皆回原點，請自行確認停機及換料。\n",
+            "各段為獨立檔，請保持繡框與原點一致。每段皆回原點，請自行確認停機及換料。\n",
         );
         for (i, part) in parts.iter().enumerate() {
-            let id = format!("{code}{}", i + 1);
+            let id = format!("{code}{:0digits$}", i + 1);
+            ensure!(
+                valid_code(&id),
+                "分檔名稱 {id} 為系統保留名稱，請更換機台代碼"
+            );
             let mut raw = vec![];
             if prev != [0, 0] {
                 raw.push(Point::new(prev[0], prev[1], Kind::Jump));
@@ -212,7 +254,12 @@ impl Project {
             w.write_all(&bytes)?;
             notes.push_str(&format!(
                 "{id}.DST　{}　{} 落針\n",
-                ["定位", "固定", "包邊"][i],
+                if applique {
+                    ["定位", "固定", "包邊"][i].to_owned()
+                } else {
+                    let first = if i == 0 { 1 } else { breaks[i - 1] + 1 };
+                    format!("原色段 {}–{}", first, first + stats(part).changes)
+                },
                 stats(&parsed.points).stitches
             ));
         }
@@ -376,5 +423,57 @@ impl Line {
         line.caps = caps;
         line.build()?;
         Ok(line)
+    }
+}
+
+impl Project {
+    /// Convert the whole selection or leave the original project untouched.
+    pub fn foam_lines(&self, ids: &[usize]) -> Result<Self> {
+        ensure!(
+            !ids.is_empty() && ids.windows(2).all(|r| r[0] < r[1]),
+            "請選取不同走線"
+        );
+        let mut p = self.clone();
+        for &id in ids {
+            let l = p.layers.get_mut(id).context("物件已移除")?;
+            ensure!(
+                !l.locked && !l.modified && l.parts() == 1,
+                "第 {} 件已鎖定、手改或含換色",
+                id + 1
+            );
+            let mut next = l.line.as_ref().context("請只選取原走線")?.foam()?.build()?;
+            next.keep_properties(l);
+            next.name = l.name.clone();
+            *l = next;
+        }
+        p.sync_colors();
+        let route = expand(&p.planned(&p.layers)?, p.trim)?;
+        p.profile.check_path(&route, p.hoop)?;
+        Ok(p)
+    }
+    pub fn clear_pitch(&self, ids: &[usize], pitch: f32, diameter: f32) -> Result<(f32, usize)> {
+        ensure!(
+            (1.0..=30.0).contains(&pitch) && (1.0..=15.).contains(&diameter),
+            "請檢查間距與直徑"
+        );
+        // Bound the search. A larger pitch does not necessarily clear intersecting guides.
+        let start = (pitch.max(diameter) * 10.).ceil() as usize;
+        for j in (start..=300).take(41) {
+            let step = j as f32 / 10.;
+            let data = self.mounted_set(ids, step, diameter)?;
+            let mut count = 0;
+            let mut clear = true;
+            for row in csv::Reader::from_reader(&data[..]).records() {
+                if &row?[5] == "重疊" {
+                    clear = false;
+                    break;
+                }
+                count += 1;
+            }
+            if clear && count >= ids.len() {
+                return Ok((step, count));
+            }
+        }
+        anyhow::bail!("試算範圍內仍有重疊，請調整起點、方向或縮小直徑")
     }
 }

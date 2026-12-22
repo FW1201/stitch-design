@@ -304,6 +304,9 @@ pub fn handoff(old: &Path, dst: &Path) -> Result<Layer> {
     let legacy = fs::read(old)?;
     let ty = legacy_label(&legacy)?;
     let data = fs::read(dst)?;
+    if let Some(embedded) = crate::atelier::optional_embedded(&legacy)? {
+        ensure!(embedded == data, "內嵌與指定 DST 不一致，請核對");
+    }
     let d = read(&data)?;
     let s = stats(&d.points);
     let mut l = Layer::new(

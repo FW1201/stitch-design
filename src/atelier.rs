@@ -540,13 +540,13 @@ impl Project {
 }
 /// Only extract a complete, unique and internally consistent embedded DST.
 pub fn embedded(input: &[u8]) -> Result<Vec<u8>> {
-    let format = if input.starts_with(b"AS98") {
-        "PFD / AS98"
-    } else if input.get(4..=20) == Some(b"20 AutoStitch PXP") {
-        "AutoStitch PXP"
-    } else {
-        bail!("無法辨識舊檔標記，請使用原軟體另存 DST")
-    };
+    let label = crate::artwork::legacy_label(input)?;
+    optional_embedded(input)?.with_context(|| {
+        format!("辨識為 {label}，未找到可驗證的完整內嵌 DST。請配對另存的 DST，或檢查 PFD 縮圖。")
+    })
+}
+pub(crate) fn optional_embedded(input: &[u8]) -> Result<Option<Vec<u8>>> {
+    crate::artwork::legacy_label(input)?;
     ensure!(input.len() <= 25_000_000, "來源檔過大");
     let mut candidate = None;
     for (n, (i, _)) in input
@@ -583,9 +583,7 @@ pub fn embedded(input: &[u8]) -> Result<Vec<u8>> {
             }
         }
     }
-    candidate.with_context(|| {
-        format!("辨識為 {format}，未找到可驗證的完整內嵌 DST，未轉換。請從原軟體另存 DST。")
-    })
+    Ok(candidate)
 }
 
 /// Sample a hand-drawn guide for a separate placement sheet. No sequin commands in the DST.
@@ -662,5 +660,50 @@ impl Layer {
         }
         fresh.keep_properties(self);
         Ok(fresh)
+    }
+}
+
+impl Project {
+    pub fn match_brand(&self, brand: usize) -> Result<(Vec<Spool>, Vec<f64>)> {
+        let card = formats::thread_library::lines()
+            .get(brand)
+            .context("線卡不存在")?;
+        let mut schedule = self.schedule(&self.layers);
+        ensure!(
+            (1..=1000).contains(&schedule.len()),
+            "請選用 1–1000 段的作品"
+        );
+        let mut differences = Vec::with_capacity(schedule.len());
+        for item in &mut schedule {
+            let (t, d) = card.nearest(item.rgb);
+            differences.push(d);
+            *item = Spool {
+                rgb: t.rgb,
+                brand: card.maker.into(),
+                material: card.line.into(),
+                code: t.number.into(),
+                name: t.name.into(),
+                needle: item.needle,
+                weight: String::new(),
+            };
+        }
+        Ok((schedule, differences))
+    }
+    pub fn put_schedule(&mut self, slots: &[Spool]) -> Result<()> {
+        ensure!(
+            self.schedule(&self.layers).len() == slots.len() && slots.iter().all(Spool::valid),
+            "配線表與作品不符"
+        );
+        let mut i = 0;
+        for l in self.layers.iter_mut().filter(|l| !l.points.is_empty()) {
+            if i > 0 && !l.color {
+                i -= 1;
+            }
+            let end = i + l.parts();
+            l.inks = slots[i..end].to_vec();
+            i = end;
+        }
+        self.sync_colors();
+        Ok(())
     }
 }

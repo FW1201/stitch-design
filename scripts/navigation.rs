@@ -24,6 +24,7 @@ mod ui_smoke {
                 });
                 a.workspace(ctx);
                 a.finder(ctx);
+                a.review_edits(ctx);
             });
             o.shapes
                 .iter()

@@ -1,4 +1,5 @@
 #![cfg_attr(windows, windows_subsystem = "windows")]
+mod assist;
 mod desk;
 mod navigator;
 mod panel;
@@ -221,6 +222,8 @@ impl Studio {
     }
     fn invalidate(&mut self) {
         self.clear_cursor();
+        self.bench.review = None;
+        self.bench.stops.clear();
         self.ctl.preview = None;
         self.row_view = None;
         self.ctl.overwrite = false;
@@ -250,6 +253,7 @@ impl Studio {
     fn checkpoint(&mut self) {
         self.pending = None;
         self.revision += 1;
+        self.bench.stops.clear();
         if self.history.len() >= 40 {
             self.history.remove(0);
         }
@@ -315,8 +319,10 @@ impl Studio {
         }
     }
     fn top(&mut self, ctx: &eg::Context) {
+        let idle = self.bench.review.is_none();
         let key = |k: Key| {
-            !ctx.wants_keyboard_input() && ctx.input(|i| i.modifiers.command && i.key_pressed(k))
+            idle && !ctx.wants_keyboard_input()
+                && ctx.input(|i| i.modifiers.command && i.key_pressed(k))
         };
         if !ctx.wants_keyboard_input()
             && self.tab == 0
@@ -1183,6 +1189,45 @@ impl Studio {
                 let data = stitch_design::transfer::bundle(&self.p, &self.code);
                 self.local_file(&format!("{}.zip", self.code), data)
             }
+            if self.tab!=1 && let Ok(v)=points {
+                let n=stats(v).changes;
+                if n>0{
+                    ui.collapsing("按換色分檔",|ui|{
+                        ui.small("各檔回到同一原點。請人工停機換料並保持裝框位置。");
+                        if self.bench.stops.len()!=n{self.bench.stops=vec![false;n];}
+                        ui.horizontal(|ui|{
+                            if ui.button("每色一檔").clicked(){self.bench.stops.fill(true);}
+                            if ui.button("清除").clicked(){self.bench.stops.fill(false);}
+                        });
+                        ScrollArea::vertical().id_salt("stops").max_height(114.).show_rows(ui,30.,n,|ui,range|{
+                            for i in range{ui.checkbox(&mut self.bench.stops[i], format!("第 {} 色段後分檔",i+1));}
+                        });
+                        let cuts:Vec<_>=self.bench.stops.iter().enumerate().filter_map(|(i,b)|b.then_some(i+1)).collect();
+                        let max=if cuts.len()>=9{6}else{7};
+                        if cuts.is_empty(){
+                            ui.small("勾選分檔位置，例如在第一色段後停機換料。");
+                        } else if cuts.len()>98 {
+                            ui.colored_label(warn(ui),"單次最多 99 份，請減少分檔位置");
+                        } else if self.code.len()>max{
+                            ui.colored_label(warn(ui),format!("分段需預留序號，代碼最多 {max} 碼"));
+                            if valid_code(&self.code) {
+                                let short=format!("{}{}", &self.code[..1], &self.code[self.code.len()+1-max..]);
+                                if ui.button(format!("機台代碼改為 {short}")).clicked() {
+                                    self.code=short;
+                                    self.confirmed=false;
+                                }
+                            }
+                        } else {
+                            let digits=8-max;
+                            let last=cuts.len()+1;
+                            ui.small(format!("{0}{1:0digits$}.DST → {0}{last:0digits$}.DST",self.code,1));
+                        }
+                        if ui.add_enabled(self.confirmed && !cuts.is_empty() && cuts.len()<99 && self.code.len()<=max,Button::new(format!("另存 {} 份 DST 與順序表 ZIP",cuts.len()+1))).clicked(){
+                            self.local_file("Stages.zip",self.p.separate(&self.code,&cuts));
+                        }
+                    });
+                }
+            }
             if self.tab != 1 && points.as_ref().is_ok_and(|v| stats(v).changes == 2) {
                 ui.collapsing("分段貼布 · 三檔", |ui| {
                     ui.small(
@@ -1701,7 +1746,7 @@ impl eframe::App for Studio {
             )
             .show(ctx, |ui| {
                 ui.horizontal_wrapped(|ui| {
-                    ui.colored_label(accent(ui), "0.7.0   試繡版");
+                    ui.colored_label(accent(ui), concat!(env!("CARGO_PKG_VERSION"), "   試繡版"));
                     ui.separator();
                     ui.add(Label::new(&self.status).truncate())
                         .on_hover_text(&self.status);
@@ -1710,6 +1755,7 @@ impl eframe::App for Studio {
         self.workspace(ctx);
         self.desk_dialogs(ctx);
         self.finder(ctx);
+        self.review_edits(ctx);
         if let Some(report) = &self.bench.coverage {
             let mut open = true;
             eg::Window::new("字型檢查結果")
@@ -1753,6 +1799,7 @@ impl eframe::App for Studio {
                 || prev.hoop != self.p.hoop)
         {
             self.ctl.preview = None;
+            self.bench.stops.clear();
             self.row_view = None;
             for row in &mut self.p.rows {
                 if !row.done && !row.hold {
