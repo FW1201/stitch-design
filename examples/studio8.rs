@@ -38,6 +38,27 @@ fn main() -> Result<()> {
     save("02 重排後的緞帶", &rebuilt)?;
     save_new(&root.join("BANDS08.DST"), &rebuilt.output("BANDS08")?)?;
 
+    // Header plus a synthetic gray thumbnail only. No proprietary editor data.
+    let mut mock = b"AS98\x1a".to_vec();
+    for y in 0..48 {
+        for x in 0..48 {
+            let band = (21..27).contains(&y) && ((2..22).contains(&x) || (26..46).contains(&x));
+            mock.extend([if band { 24 } else { 255 }; 3]);
+        }
+    }
+    mock.extend(b"synthetic preview only");
+    let source = root.join("05 雙緞帶模擬縮圖.PFD");
+    let table = root.join("Pairs.csv");
+    save_new(&source, &mock)?;
+    save_new(
+        &table,
+        "\u{feff}原始檔,DST\r\n05 雙緞帶模擬縮圖.PFD,BANDS08.DST\r\n".as_bytes(),
+    )?;
+    stitch_design::migration::thumbnail(&mock, false)?;
+    let archive =
+        stitch_design::migration::paired(&[source, root.join("BANDS08.DST")], Some(&table))?;
+    let zip = zip::ZipArchive::new(std::io::Cursor::new(archive))?;
+    assert!(zip.file_names().any(|s| s.ends_with(".stitch")));
     p.layers.clear();
     for i in 0..4 {
         let mut l = Line {
@@ -48,7 +69,9 @@ fn main() -> Result<()> {
         l.y = i * 75 - 120;
         l.name = format!("第 {} 線", i + 1);
         l.color = i != 0;
-        l.inks = vec![Spool::new((i + 1) as usize)];
+        let mut ink = Spool::new((i + 1) as usize);
+        ink.needle = (i + 1) as _;
+        l.inks = vec![ink];
         p.layers.push(l);
     }
     p.sync_colors();

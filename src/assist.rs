@@ -172,8 +172,13 @@ impl Studio {
                                                 ));
                                             }
                                             ui.label(format!(
-                                                "Δ {:.1}　針 {}",
-                                                d.delta[i], a.needle
+                                                "Δ {:.1}　{}",
+                                                d.delta[i],
+                                                if a.needle == 0 {
+                                                    "待配".to_owned()
+                                                } else {
+                                                    format!("針 {}", a.needle)
+                                                }
                                             ));
                                         });
                                     }
@@ -231,12 +236,35 @@ impl Studio {
                             {
                                 d.msg.clear();
                             }
-                            ui.label(format!(
-                                "{} 字 ／ {} 段　逐段檢查筆畫是否完整",
-                                d.chars.chars().count(),
-                                d.ranges.len()
-                            ));
                             let chars: Vec<_> = d.chars.chars().collect();
+                            let mut seen = std::collections::BTreeSet::new();
+                            let hint = if let Some((idx, ch)) = chars
+                                .iter()
+                                .enumerate()
+                                .find(|(_, c)| c.is_whitespace() || !seen.insert(**c))
+                            {
+                                if ch.is_whitespace() {
+                                    format!("第 {} 字為空白", idx + 1)
+                                } else {
+                                    format!("第 {} 字「{ch}」重複", idx + 1)
+                                }
+                            } else if chars.len() < d.ranges.len() {
+                                format!("還需輸入 {} 字", d.ranges.len() - chars.len())
+                            } else if chars.len() > d.ranges.len() {
+                                format!("多了 {} 字，請核對分段", chars.len() - d.ranges.len())
+                            } else {
+                                String::new()
+                            };
+                            ui.label(format!(
+                                "{} 字 ／ {} 段　{}",
+                                chars.len(),
+                                d.ranges.len(),
+                                if hint.is_empty() {
+                                    "逐段檢查筆畫是否完整"
+                                } else {
+                                    &hint
+                                }
+                            ));
                             ScrollArea::vertical()
                                 .id_salt("chars")
                                 .max_height(92.)
@@ -266,7 +294,12 @@ impl Studio {
                             if range.len() > 20000 {
                                 ui.small("長段預覽只畫前兩萬筆。");
                             }
-                            if primary(ui, "建立 .stitchfont 字庫") {
+                            if ui
+                                .add_enabled_ui(hint.is_empty(), |ui| {
+                                    primary(ui, "建立 .stitchfont 字庫")
+                                })
+                                .inner
+                            {
                                 match glyph::from_sampler(l, &d.chars, d.split) {
                                     Ok(data) => save = Some(data),
                                     Err(e) => d.msg = e.to_string(),

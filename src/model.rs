@@ -369,6 +369,15 @@ pub fn lettering(text: &str, s: &Style, font: &[u8]) -> Result<Layer> {
                 format!("_l={}", s.length)
             };
             let mode = ["fill", "satin", "run"][s.mode];
+            // A 30° fill puts vertical underlay turns exactly at ZigZag's
+            // 3 mm split boundary. Keep the standard 1.5 mm row pitch just
+            // below that tie (1e-9 mm), so CPU rounding cannot add a stitch.
+            // Only new fill lettering uses this. Leave imported paths alone.
+            let pitch = if s.mode == 0 && s.underlay {
+                "_us=1.499999999"
+            } else {
+                ""
+            };
             let paint = if s.mode == 2 {
                 "fill='none' stroke='#217fa8' stroke-width='0.3'"
             } else {
@@ -377,7 +386,7 @@ pub fn lettering(text: &str, s: &Style, font: &[u8]) -> Result<Layer> {
             if !d.is_empty() {
                 write!(
                     body,
-                    "<path id='g{line_no}k{i}_{mode}_s={}_a={}_u={}_pc={}{len}' {paint} transform='{transform}' d='{d}'/>",
+                    "<path id='g{line_no}k{i}_{mode}_s={}_a={}_u={}{pitch}_pc={}{len}' {paint} transform='{transform}' d='{d}'/>",
                     s.spacing, s.angle, s.underlay as u8, s.pull
                 )?
             }

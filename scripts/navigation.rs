@@ -97,6 +97,67 @@ mod ui_smoke {
         }
     }
     #[test]
+    fn full_menu_navigation_previews() {
+        use stitch_design::{dst::*, model::Layer};
+        for size in [vec2(1000., 650.), vec2(1240., 800.)] {
+            let mut r = Run::new(size);
+            let mut pts: Vec<_> = (0..=40)
+                .map(|i| Point::new(4 * i, 30 * (i % 2), Kind::Sew))
+                .collect();
+            pts.push(Point::new(160, 0, Kind::Color));
+            pts.push(Point::new(200, 0, Kind::Jump));
+            pts.extend((0..=40).map(|i| Point::new(200 + 4 * i, 30 * (i % 2), Kind::Sew)));
+            r.a.p.layers = vec![Layer::new("測試", pts.clone())];
+            r.a.p.sync_colors();
+            r.a.chosen = 0;
+            r.a.confirmed = true;
+            r.a.bench.review = Some(assist::Review::columns(&r.a.p.layers[0]));
+            r.click("試算勾選段落", false);
+            assert_eq!(r.a.p.layers[0].points, pts);
+            r.click("清除", false);
+            assert!(!r.frame(vec![]).iter().any(|(s, _)| s == "確認套用，可復原"));
+            r.click("全選", false);
+            r.click("試算勾選段落", false);
+            r.click("確認套用，可復原", false);
+            assert!(r.a.bench.review.is_none() && !r.a.confirmed);
+            assert_eq!(stats(&r.a.p.layers[0].points).stitches, 110);
+            assert_eq!(r.a.history.last().unwrap().layers[0].points, pts);
+            let before = r.a.p.schedule(&r.a.p.layers);
+            let matched = r.a.p.match_brand(0).unwrap();
+            let first = matched.0[0].clone();
+            r.a.bench.review = Some(assist::Review::color(matched));
+            r.click("02", false);
+            r.click("套用勾選色段", false);
+            assert!(r.a.bench.review.is_none());
+            assert_eq!(r.a.p.schedule(&r.a.p.layers), [first, before[1].clone()]);
+            r.a.bench.review = Some(assist::Review::sampler(&r.a.p.layers[0]));
+            r.click("換色與剪線", false);
+            r.click("依換色", false);
+            let shown = r.frame(vec![]);
+            let button = shown
+                .iter()
+                .find(|(s, _)| s.contains("建立 .stitchfont"))
+                .unwrap();
+            assert!(button.1.y < size.y - 10.);
+            r.frame(vec![Event::Key {
+                key: Key::Escape,
+                physical_key: None,
+                pressed: true,
+                repeat: false,
+                modifiers: Default::default(),
+            }]);
+            assert!(r.a.bench.review.is_none());
+            let mut next = r.a.p.clone();
+            next.reshape(&[0], [1.2, 1.2], 15., true, true).unwrap();
+            let expected = next.layers[0].points.clone();
+            r.a.bench.review = Some(assist::Review::change("尺寸與針數試算", Ok(next)));
+            r.click("確認套用，可復原", false);
+            assert_eq!(r.a.p.layers[0].points, expected);
+            assert!(r.a.bench.review.is_none());
+            println!("passed {size:?} · columns, selection reset, color, sampler, cancel and size");
+        }
+    }
+    #[test]
     fn full_menu_navigation() {
         for size in [vec2(1000., 650.), vec2(1240., 800.)] {
             let mut r = Run::new(size);

@@ -295,3 +295,27 @@ fn local_read_only_validation() {
         counter[0], counter[1], counter[2], counter[3]
     );
 }
+
+#[test]
+fn fill_underlay_tie_at_three_mm() {
+    // Intel formerly inserted an extra midpoint on the left of 山.
+    let l = lettering("山", &Style::default(), FONT).unwrap();
+    assert_eq!(stats(&l.points).stitches, 195);
+    assert_eq!(
+        crc32fast::hash(&serde_json::to_vec(&l.points).unwrap()),
+        650676040
+    );
+    let copy = Layer::svg("山", l.source.unwrap()).unwrap();
+    assert_eq!(copy.points, l.points);
+    let plain = Style {
+        underlay: false,
+        ..Default::default()
+    };
+    assert!(
+        !lettering("山", &plain, FONT)
+            .unwrap()
+            .source
+            .unwrap()
+            .contains("_us=")
+    );
+}
