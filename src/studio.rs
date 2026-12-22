@@ -1070,7 +1070,13 @@ impl Studio {
             return;
         };
         if let Ok(p) = Project::load(std::path::Path::new(
-            if matches!(scene.as_str(), "D" | "COL") {
+            if matches!(scene.as_str(), "FILL9" | "MATCH9" | "PIVOT9") {
+                "work/Studio09/01 往返填繡.stitch"
+            } else if scene == "PATCH9" {
+                "work/Studio09/03 閉合名牌.stitch"
+            } else if scene == "RACK9" {
+                "work/Studio09/05 三色山線.stitch"
+            } else if matches!(scene.as_str(), "D" | "COL") {
                 "work/Studio06/包針間距.stitch"
             } else if scene == "G" {
                 "work/Studio06/向量文字.stitch"
@@ -1163,12 +1169,55 @@ impl Studio {
 
             self.tab = match scene.as_str() {
                 "C" => 1,
-                "T" | "BRAND" => 3,
+                "T" | "BRAND" | "RACK9" => 3,
                 "R" => 4,
                 "E" | "H" => 2,
                 _ => 0,
             };
             match scene.as_str() {
+                "PATCH9" => {
+                    self.desk.design = 1;
+                    self.bench.review = Some(assist::Review::applique(
+                        self.bench.applique.make(&self.p, 0),
+                    ));
+                }
+                "RACK9" => {
+                    use stitch_design::matching::*;
+                    let stock = rack(THREAD_SAMPLE.as_bytes()).unwrap();
+                    self.bench.review = Some(assist::Review::rack(
+                        rack_match(&self.p, &stock).unwrap(),
+                        stock,
+                    ));
+                }
+                "PIVOT9" => {
+                    self.desk.design = 1;
+                    self.bench.pivot = 0;
+                }
+                "FILL9" => {
+                    self.desk.design = 3;
+                    let l = &self.p.layers[0];
+                    let r = l.runs_for_edit()[0].clone();
+                    let next = stitch_design::fabric::Rows::detect(&l.points[r.clone()])
+                        .unwrap()
+                        .rebuild(0.4, 2., true)
+                        .unwrap();
+                    self.bench.review = Some(assist::Review::fill(
+                        self.p
+                            .checked_patch(0, l.patch(r, &next).unwrap())
+                            .map(|p| (p, "17 → 21 列 · 實際 0.40 mm · 起訖固定".into())),
+                    ));
+                }
+                "MATCH9" => {
+                    self.nav.files = true;
+                    let root = std::path::Path::new("work/Studio09");
+                    let files = ["GRID.DST", "PEAKS.DST", "EDGE.DST"]
+                        .map(|s| root.join(s))
+                        .to_vec();
+                    self.bench.comparison = Some(picker::Picker::fixture(
+                        stitch_design::matching::Comparison::scan(root.join("示範縮圖.PFD"), files)
+                            .unwrap(),
+                    ));
+                }
                 "BRAND" => {
                     self.bench.review = Some(assist::Review::color(self.p.match_brand(0).unwrap()))
                 }

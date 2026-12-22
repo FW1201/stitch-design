@@ -5,6 +5,12 @@ use stitch_design::{
 };
 use zigzag_core::formats::thread_library;
 pub(super) struct Bench {
+    pub comparison: Option<picker::Picker>,
+    pub pivot: usize,
+    pub fill_pitch: f32,
+    pub fill_step: f32,
+    pub stagger: bool,
+    pub applique: stitch_design::fabric::Applique,
     pub review: Option<assist::Review>,
     pub flip_thumbnail: bool,
     pub stops: Vec<bool>,
@@ -46,6 +52,12 @@ pub(super) struct Bench {
 impl Default for Bench {
     fn default() -> Self {
         Self {
+            comparison: None,
+            pivot: 4,
+            fill_pitch: 0.4,
+            fill_step: 3.,
+            stagger: true,
+            applique: Default::default(),
             review: None,
             flip_thumbnail: false,
             stops: vec![],
@@ -240,7 +252,28 @@ impl Studio {
                 return;
             }
             if l.line.is_some() && !l.modified {
-                if tool(ui, "layers", "試算選取走線的泡棉封口")
+                if l.line.as_ref().is_some_and(|s| s.closed) {
+                    ui.collapsing("閉合線製作貼布", |ui| {
+                        ui.small("替換目前一條原走線。定位、固定、包邊分成三個可編輯物件。");
+                        let a = &mut self.bench.applique;
+                        for (label, v, min, max) in [
+                            ("包邊寬", &mut a.width, 1., 8.),
+                            ("包邊步距", &mut a.step, 0.3, 1.5),
+                            ("固定內縮", &mut a.inset, 0.1, 4.),
+                            ("裁片外放", &mut a.allowance, 0., 4.),
+                        ] {
+                            ui.horizontal(|ui| {
+                                ui.label(label);
+                                val(ui, v, min, max, 0.05, " mm");
+                            });
+                        }
+                        ui.checkbox(&mut a.triple, "三針固定");
+                        if tool(ui, "layers", "預覽貼布與裁片").clicked() {
+                            self.bench.review =
+                                Some(assist::Review::applique(a.make(&self.p, self.chosen)));
+                        }
+                    });
+                } else if tool(ui, "layers", "試算選取走線的泡棉封口")
                     .on_hover_text("多選開放走線，依各線端部空間試算斜包針與封口")
                     .clicked()
                 {
@@ -600,6 +633,29 @@ impl Studio {
         }
         let mut current = self.bench.catalog;
         let id = &mut current;
+        ui.collapsing("依機台現有針位配色", |ui| {
+            ui.small("用 UTF-8 CSV 列出已裝線的針位，依色差推薦。只調整專案配線表。");
+            if ui.button("另存 15 針機範例表").clicked() {
+                self.local_file(
+                    "Needles.csv",
+                    Ok(stitch_design::matching::THREAD_SAMPLE.as_bytes().to_vec()),
+                );
+            }
+            if tool(ui, "thread", "讀取針位表並預覽").clicked()
+                && let Some(path) = FileDialog::new().add_filter("針位表", &["csv"]).pick_file()
+            {
+                let result = (|| -> Result<assist::Review> {
+                    anyhow::ensure!(std::fs::metadata(&path)?.len() <= 64000, "針位表超過 64 KB");
+                    let stock = stitch_design::matching::rack(&std::fs::read(path)?)?;
+                    let matched = stitch_design::matching::rack_match(&self.p, &stock)?;
+                    Ok(assist::Review::rack(matched, stock))
+                })();
+                match result {
+                    Ok(v) => self.bench.review = Some(v),
+                    Err(e) => self.status = format!("未換線 · {e:#}"),
+                }
+            }
+        });
         ui.collapsing("品牌線卡 · 色差比對", |ui| {
             ComboBox::from_id_salt("brand")
                 .width(174.)

@@ -25,6 +25,7 @@ mod ui_smoke {
                 a.workspace(ctx);
                 a.finder(ctx);
                 a.review_edits(ctx);
+                a.compare_ui(ctx);
             });
             o.shapes
                 .iter()
@@ -155,6 +156,41 @@ mod ui_smoke {
             assert_eq!(r.a.p.layers[0].points, expected);
             assert!(r.a.bench.review.is_none());
             println!("passed {size:?} · columns, selection reset, color, sampler, cancel and size");
+        }
+    }
+    #[test]
+    fn full_menu_navigation_advanced() {
+        use stitch_design::{fabric::Applique, matching::*, production::Line};
+        for size in [vec2(1000., 650.), vec2(1240., 800.)] {
+            let mut r = Run::new(size);
+            r.click("尺寸", false);
+            r.click("固定位置 · 中心", true);
+            r.click("左上", false);
+            assert_eq!(r.a.bench.pivot, 0);
+            r.a.p.layers = vec![
+                Line {
+                    knots: vec![[-100, -60], [100, -60], [100, 60], [-100, 60]],
+                    closed: true,
+                    ..Default::default()
+                }
+                .build()
+                .unwrap(),
+            ];
+            r.a.p.sync_colors();
+            r.a.bench.review = Some(assist::Review::applique(
+                Applique::default().make(&r.a.p, 0),
+            ));
+            r.click("確認套用，可復原", false);
+            assert_eq!(r.a.p.layers.len(), 3);
+            let stock = rack(THREAD_SAMPLE.as_bytes()).unwrap();
+            r.a.bench.review = Some(assist::Review::rack(
+                rack_match(&r.a.p, &stock).unwrap(),
+                stock,
+            ));
+            r.click("全選", false);
+            r.click("套用勾選色段", false);
+            assert!(r.a.p.schedule(&r.a.p.layers).iter().all(|s| s.needle != 0));
+            println!("passed {size:?} · pivot, applique, needle assignment");
         }
     }
     #[test]

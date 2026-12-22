@@ -14,5 +14,7 @@ pub mod edit;
 
 pub mod jobs;
 
+pub mod fabric;
+pub mod matching;
 pub mod production;
 pub mod sheet;

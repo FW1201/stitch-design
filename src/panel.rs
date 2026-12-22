@@ -60,6 +60,11 @@ impl Studio {
     }
     pub(super) fn recovery_ui(&mut self, ui: &mut Ui) {
         ui.collapsing("舊檔與字庫轉入", |ui| {
+            if tool(ui,"find","舊檔與 DST 圖形核對").on_hover_text("先選舊檔，再選 1–60 份 DST。僅可讀灰階縮圖支援相似排序。").clicked()
+                && let Some(old)=FileDialog::new().set_title("選取一份 PFD 或 PXP").add_filter("舊檔",&["pfd","pxp"]).pick_file()
+                && let Some(files)=FileDialog::new().set_title("選取待比對的 DST").add_filter("DST",&["dst"]).pick_files(){
+                    self.bench.comparison=Some(picker::Picker::start(old,files));
+            }
             ui.collapsing("PFD 縮圖與備用描圖",|ui|{
                 ui.small("AS98 灰階縮圖僅 48 × 48。請核對上下方向，描圖會重新產生針跡。");
                 ui.checkbox(&mut self.bench.flip_thumbnail,"上下翻轉縮圖");
@@ -334,6 +339,47 @@ impl Studio {
             p.circle_filled(pos(points.last().unwrap()), 3., ORANGE);
         };
         ui.small(format!("原段 {} 針　藍色起針，橘色收針", pts.len()));
+        ui.collapsing("重建往返填繡", |ui| {
+            let rows = match stitch_design::fabric::Rows::detect(pts) {
+                Ok(rows) => rows,
+                Err(e) => {
+                    ui.small(format!("{e}。調整起訖指令，避開剪線及鎖針。"));
+                    return;
+                }
+            };
+            ui.label(format!("{} 列 · 原列距 {:.2} mm", rows.count(), rows.pitch));
+            ui.horizontal(|ui| {
+                ui.label("列距");
+                val(ui, &mut self.bench.fill_pitch, 0.2, 2., 0.05, " mm");
+            });
+            ui.horizontal(|ui| {
+                ui.label("針長上限");
+                val(ui, &mut self.bench.fill_step, 0.6, 10., 0.1, " mm");
+            });
+            ui.checkbox(&mut self.bench.stagger, "隔列錯開半針");
+            if tool(ui, "find", "預覽填繡重排").clicked() {
+                let change = rows
+                    .rebuild(
+                        self.bench.fill_pitch,
+                        self.bench.fill_step,
+                        self.bench.stagger,
+                    )
+                    .and_then(|v| {
+                        let n = stitch_design::fabric::Rows::detect(&v)?;
+                        let next = self.p.checked_patch(id, l.patch(range.clone(), &v)?)?;
+                        Ok((
+                            next,
+                            format!(
+                                "{} → {} 列 · 實際 {:.2} mm · 起訖固定",
+                                rows.count(),
+                                n.count(),
+                                n.pitch
+                            ),
+                        ))
+                    });
+                self.bench.review = Some(assist::Review::fill(change));
+            }
+        });
         if pts.len() > 10000 {
             ui.label("請縮短至一萬針內");
             return;

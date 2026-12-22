@@ -285,13 +285,25 @@ pub fn sections(points: &[Point], split: usize) -> Vec<std::ops::Range<usize>> {
 pub fn from_sampler(l: &Layer, text: &str, split: usize) -> Result<Vec<u8>> {
     ensure!(split <= 9, "連跳設定須為 0–9");
     let parts = sections(&l.points, split);
+    from_groups(l, text, &parts)
+}
+/// Group neighbouring pen strokes without losing their internal trims and jumps.
+pub fn from_groups(l: &Layer, text: &str, parts: &[std::ops::Range<usize>]) -> Result<Vec<u8>> {
+    ensure!(
+        parts.windows(2).all(|r| r[0].end <= r[1].start)
+            && parts.iter().all(|r| l
+                .points
+                .get(r.clone())
+                .is_some_and(|v| !v.is_empty() && v.iter().all(|p| p.op != Kind::Color))),
+        "分字範圍重疊、跨換色或已失效"
+    );
     ensure!(
         (1..=1000).contains(&parts.len()) && parts.len() == text.chars().count(),
         "字數須與字形段數相同，最多一千字"
     );
     let mut layers = Vec::new();
     for (ch, r) in text.chars().zip(parts) {
-        let mut points = l.points[r].to_vec();
+        let mut points = l.points[r.clone()].to_vec();
         ensure!(
             points.len() > 1
                 && points

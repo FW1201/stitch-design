@@ -18,10 +18,12 @@ fn stem(f: &Path) -> Result<String> {
         .to_ascii_lowercase())
 }
 fn ext(f: &Path) -> String {
-    f.extension()
+    f.file_name()
         .unwrap_or_default()
         .to_string_lossy()
-        .to_ascii_lowercase()
+        .rsplit_once('.')
+        .map(|(_, ext)| ext.to_ascii_lowercase())
+        .unwrap_or_default()
 }
 fn safe(v: &str) -> String {
     if v.trim_start().starts_with(['=', '+', '-', '@']) || v.starts_with(['\r', '\n', '\t']) {

@@ -312,7 +312,34 @@ fn local_read_only_validation() {
         }
     }
     let mut counter = [0; 4];
-    walk(std::path::Path::new(&root), &mut counter);
+    let root = std::path::Path::new(&root);
+    walk(root, &mut counter);
+    let mut sources = Vec::new();
+    let mut dst = Vec::new();
+    for entry in fs::read_dir(root).unwrap() {
+        let path = entry.unwrap().path();
+        if !path.is_file() || path.is_symlink() {
+            continue;
+        }
+        let name = path
+            .file_name()
+            .unwrap()
+            .to_string_lossy()
+            .to_ascii_lowercase();
+        if name.ends_with(".dst") {
+            dst.push(path)
+        } else if name.ends_with(".pfd") || name.ends_with(".pxp") {
+            sources.push(path)
+        }
+    }
+    for old in sources {
+        let result = stitch_design::matching::Comparison::scan(old, dst.clone()).unwrap();
+        println!(
+            "candidate scans {}, thumbnail present {}",
+            result.choices.len(),
+            result.mask.is_some()
+        );
+    }
     assert!(counter[0] > 0, "no DST files in sample folder");
     println!(
         "local DST {}, AS98 thumbnail {}, PXP labels {}, candidate runs {}",

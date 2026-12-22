@@ -42,7 +42,14 @@ impl Studio {
         let result = if center {
             next.transform_set(ids, 6, 1., false)
         } else {
-            next.reshape(ids, scale, angle, self.bench.regenerate, self.bench.density)
+            next.pivot_shape(
+                ids,
+                scale,
+                angle,
+                self.bench.regenerate,
+                self.bench.density,
+                self.bench.pivot,
+            )
         };
         match result {
             Ok(()) => {
@@ -161,17 +168,35 @@ impl Studio {
             );
             ui.small("正值向左");
         });
+        let labels = [
+            "左上", "上中", "右上", "左中", "中心", "右中", "左下", "下中", "右下",
+        ];
+        CollapsingHeader::new(format!("固定位置 · {}", labels[self.bench.pivot]))
+            .id_salt("anchor-grid")
+            .default_open(self.bench.pivot != 4)
+            .show(ui, |ui| {
+                Grid::new("pivot").spacing([4., 4.]).show(ui, |ui| {
+                    for (i, label) in labels.iter().enumerate() {
+                        ui.selectable_value(&mut self.bench.pivot, i, *label);
+                        if i % 3 == 2 {
+                            ui.end_row();
+                        }
+                    }
+                });
+                ui.small("拖曳其他角調整大小，旋轉也以此點為中心。");
+            });
         if (state.scale != [1.; 2] || state.angle != 0.)
             && tool(ui, "find", "試算尺寸與針數").clicked()
         {
             let mut next = self.p.clone();
             let result = next
-                .reshape(
+                .pivot_shape(
                     &ids,
                     state.scale,
                     state.angle,
                     self.bench.regenerate,
                     self.bench.density,
+                    self.bench.pivot,
                 )
                 .map(|_| next);
             self.bench.review = Some(assist::Review::change("尺寸與針數試算", result));
@@ -207,8 +232,10 @@ impl Studio {
                     l.modified || (l.source.is_none() && l.line.is_none())
                 })
             {
-                ui.checkbox(&mut self.bench.density, "維持規則包針間距")
-                    .on_hover_text("混合針段只重排辨識成功的包針區間，其他針點按補針上限處理。");
+                ui.checkbox(&mut self.bench.density, "維持包針與規則填繡間距")
+                    .on_hover_text(
+                        "完整往返填繡列、混合段內規則包針可依原間距重排，其他按補針上限處理。",
+                    );
                 if self.bench.density {
                     ui.small("含混合段。鎖針、折返與不規則區域請逐針核對。");
                 }
@@ -244,7 +271,9 @@ impl Studio {
             mid + vec2(u as f32, -y as f32) * k / 10.,
         )
         .expand(6.);
-        let c = b.center();
+        let pivot = self.bench.pivot;
+        let c = b.center()
+            + vec2((pivot % 3) as f32 - 1., (pivot / 3) as f32 - 1.) * b.shrink(6.).size() * 0.5;
         let top = b.center_top();
         let rotate = top - vec2(0., 26.);
         let corners = [
@@ -266,11 +295,16 @@ impl Studio {
             paint.rect(rect, 2., Color32::WHITE, stroke, StrokeKind::Outside);
         }
         paint.circle(rotate, 5.5, Color32::WHITE, stroke);
+        if pivot != 4 && self.tab == 0 && self.desk.design == 1 {
+            paint.circle(c, 4., ORANGE, Stroke::new(1_f32, Color32::WHITE));
+        }
         let hit = |p: Pos2| {
             if p.distance(rotate) < 12. {
                 Some(4)
             } else {
-                corners.iter().position(|q| q.distance(p) < 11.)
+                corners
+                    .iter()
+                    .position(|q| q.distance(p) < 11. && q.distance(c) > 8.6)
             }
         };
         if r.hovered()
@@ -311,7 +345,13 @@ impl Studio {
         if let Some(p) = r.interact_pointer_pos() {
             let d = p - c;
             if h.turn {
-                h.angle = turn_angle(d, r.ctx.input(|i| i.modifiers.shift))
+                let deg = turn_angle(d, false) - turn_angle(h.start, false);
+                let a = (deg + 180.).rem_euclid(360.) - 180.;
+                h.angle = if r.ctx.input(|i| i.modifiers.shift) {
+                    (a / 15.).round() * 15.
+                } else {
+                    a
+                }
             } else {
                 h.scale = drag_ratio(h.start, d, self.nav.sizing.free);
             }

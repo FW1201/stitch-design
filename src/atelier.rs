@@ -418,7 +418,7 @@ impl Project {
                             sx.min(sy) < 1.,
                         )?;
                         l.note = format!(
-                            "分針 {} → {} 針 · 重排 {runs} 段包針，請核對密度",
+                            "分針 {} → {} 針 · 重排 {runs} 段包針或填繡，請核對密度",
                             pre,
                             stats(&l.points).stitches
                         );

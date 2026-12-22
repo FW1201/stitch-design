@@ -3,6 +3,7 @@ mod assist;
 mod desk;
 mod navigator;
 mod panel;
+mod picker;
 mod shell;
 mod sizing;
 mod studio;
@@ -223,6 +224,7 @@ impl Studio {
     fn invalidate(&mut self) {
         self.clear_cursor();
         self.bench.review = None;
+        self.bench.comparison = None;
         self.bench.stops.clear();
         self.ctl.preview = None;
         self.row_view = None;
@@ -319,7 +321,7 @@ impl Studio {
         }
     }
     fn top(&mut self, ctx: &eg::Context) {
-        let idle = self.bench.review.is_none();
+        let idle = self.bench.review.is_none() && self.bench.comparison.is_none();
         let key = |k: Key| {
             idle && !ctx.wants_keyboard_input()
                 && ctx.input(|i| i.modifiers.command && i.key_pressed(k))
@@ -1756,6 +1758,7 @@ impl eframe::App for Studio {
         self.desk_dialogs(ctx);
         self.finder(ctx);
         self.review_edits(ctx);
+        self.compare_ui(ctx);
         if let Some(report) = &self.bench.coverage {
             let mut open = true;
             eg::Window::new("字型檢查結果")
@@ -1827,7 +1830,7 @@ impl eframe::App for Studio {
         }
         self.frames += 1;
         if let Some(path) = std::env::var_os("STITCH_UI_CHECK") {
-            if self.frames == 4 {
+            if self.frames == 18 {
                 ctx.send_viewport_cmd(ViewportCommand::Screenshot(Default::default()));
             }
             let mut captured = false;

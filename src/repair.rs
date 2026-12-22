@@ -182,13 +182,41 @@ pub(crate) fn keep_pitch(before: &[Point], scaled: &[Point]) -> Result<(Vec<Poin
     let mut out = Vec::with_capacity(before.len());
     let mut count = 0;
     let mut start = 0;
-    for span in candidates(before) {
+    // Only whole alternating multi-stitch rows are eligible for automatic fill recovery.
+    let mut spans: Vec<(Range<usize>, Option<Vec<Point>>)> = Vec::new();
+    let mut added = 0;
+    let mut base = 0;
+    for run in before.split(|p| p.op != Kind::Sew) {
+        if run.len() >= 8 {
+            let end = base + run.len();
+            if let Ok(rows) = crate::fabric::Rows::detect(run)
+                && let Ok(b) = crate::fabric::Rows::detect(&scaled[base..end])
+                && (rows.pitch - b.pitch).abs() > 0.01
+                && let Ok(next) = b.rebuild(rows.pitch, rows.step.clamp(0.6, 10.), true)
+                && rows.count() != crate::fabric::Rows::detect(&next)?.count()
+            {
+                added += next.len();
+                ensure!(added <= MAX, "密度重算後指令超限");
+                spans.push((base..end, Some(next)));
+            } else {
+                spans.extend(
+                    candidates(run)
+                        .into_iter()
+                        .map(|r| (r.start + base..r.end + base, None)),
+                );
+            }
+        }
+        base += run.len() + 1;
+    }
+    // Splice in input order, including satin spans before any later fill.
+    for (span, fill) in spans {
         let a = &before[span.clone()];
         let b = &scaled[span.clone()];
-        if let Ok(pitch) = rails(a)
-            && let Ok(next) = respace(b, pitch as f32)
-            && next.len() != a.len()
-        {
+        if let Some(next) = fill.or_else(|| {
+            respace(b, rails(a).ok()? as f32)
+                .ok()
+                .filter(|v| v.len() != a.len())
+        }) {
             ensure!(
                 out.len() + span.start - start + next.len() <= MAX,
                 "密度重算後指令超限"
