@@ -38,11 +38,7 @@ static ENTRIES: LazyLock<Vec<Entry>> = LazyLock::new(|| {
             kind: group[4],
             title: cells[2],
             route: cells[3],
-            detail: if id == 113 {
-                "多選未修改的原走線可合併查重及輸出紙樣。重疊時請查看 CSV。不控制亮片附件。"
-            } else {
-                cells[4]
-            },
+            detail: cells[4],
             state: cells[5],
         });
     }
@@ -56,41 +52,19 @@ pub(super) struct Navigator {
     pub focus: bool,
     pub query: String,
     request: bool,
-    icons: Vec<TextureHandle>,
+    pub guide: bool,
+    pub files: bool,
+    pub theme: Option<usize>,
+    pub hand: Option<sizing::Handle>,
+    pub sizing: sizing::Sizing,
+    pub records: bool,
+    pub connections: bool,
 }
 impl Studio {
     pub(super) fn quick_tools(&mut self, ui: &mut Ui, key: bool) {
         let nav = &mut self.nav;
-        if nav.icons.is_empty() {
-            for (i, d) in [
-                "M16 10a6 6 0 1 1-12 0a6 6 0 0 1 12 0m-2 4 7 7",
-                "M4 9V4h5m6 0h5v5m0 6v5h-5m-6 0H4v-5",
-                "M9 4v5H4m16 0h-5V4m0 16v-5h5M4 15h5v5",
-            ]
-            .iter()
-            .enumerate()
-            {
-                let svg = format!(
-                    r##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" width="24" height="24"><path d="{d}" fill="none" stroke="#e6edf3" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>"##
-                );
-                let tree = resvg::usvg::Tree::from_str(&svg, &Default::default()).unwrap();
-                let mut pix = resvg::tiny_skia::Pixmap::new(48, 48).unwrap();
-                resvg::render(
-                    &tree,
-                    resvg::tiny_skia::Transform::from_scale(2., 2.),
-                    &mut pix.as_mut(),
-                );
-                nav.icons.push(ui.ctx().load_texture(
-                    format!("tools{i}"),
-                    ColorImage::from_rgba_premultiplied([48, 48], pix.data()),
-                    TextureOptions::LINEAR,
-                ));
-            }
-        }
-        let icon = |i: usize| (nav.icons[i].id(), vec2(18., 18.));
-        if ui
-            .add(Button::image_and_text(icon(0), "找功能"))
-            .on_hover_text("搜尋功能、狀態、操作位置 · Ctrl / ⌘ K")
+        if tool(ui, "find", "找功能")
+            .on_hover_text("搜尋功能、狀態、位置 · Ctrl / ⌘ K")
             .clicked()
             || key
         {
@@ -100,19 +74,18 @@ impl Studio {
         }
         if !self.ctl.review
             && self.tab == 0
-            && ui
-                .add(Button::image_and_text(
-                    icon(1 + usize::from(nav.focus)),
-                    if nav.focus {
-                        "展開工具"
-                    } else {
-                        "專注畫布"
-                    },
-                ))
-                .on_hover_text("收合或展開左右工具欄 · F6")
-                .clicked()
+            && symbol(
+                ui,
+                if nav.focus { "panel" } else { "fit" },
+                if nav.focus {
+                    "展開工具 · F6"
+                } else {
+                    "專注畫布 · F6"
+                },
+            )
+            .clicked()
         {
-            nav.focus = !nav.focus
+            nav.focus = !nav.focus;
         }
     }
     pub(super) fn finder(&mut self, ctx: &eg::Context) {
@@ -207,8 +180,14 @@ impl Studio {
             }
             if e.kind != "info" {
                 self.nav.focus = false;
+                self.nav.guide = false;
+                self.nav.files = matches!(e.id,10..=14|27|32..=33|38|109|114);
+                self.nav.records = matches!(e.id, 67 | 68);
+                self.nav.connections = matches!(e.id, 61..=66);
+                self.nav.hand = None;
                 self.ctl.review = e.kind == "review";
                 self.tab = match e.kind {
+                    _ if e.id == 9 => 2,
                     "thread" => 3,
                     "line" => 4,
                     "edit" => 2,

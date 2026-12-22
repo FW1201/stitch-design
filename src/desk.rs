@@ -15,7 +15,6 @@ pub(super) struct Desk {
 
     pub print: bool,
     pub snap: bool,
-    pub scale: f32,
     pub only_events: bool,
     pub edit_line: Option<usize>,
     pub patch: Option<(usize, std::ops::Range<usize>, Layer)>,
@@ -40,11 +39,11 @@ pub(super) fn swatch(ui: &mut Ui, c: Color32, text: &str, selected: bool) -> Res
         rect,
         5.,
         if selected {
-            Color32::from_rgb(26, 74, 94)
+            ui.visuals().selection.bg_fill
         } else if r.hovered() {
-            Color32::from_rgb(40, 57, 73)
+            ui.visuals().widgets.hovered.bg_fill
         } else {
-            Color32::from_rgb(28, 40, 54)
+            ui.visuals().widgets.inactive.weak_bg_fill
         },
     );
     paint.rect_filled(
@@ -57,7 +56,7 @@ pub(super) fn swatch(ui: &mut Ui, c: Color32, text: &str, selected: bool) -> Res
         Align2::LEFT_CENTER,
         text,
         FontId::proportional(14.),
-        FG,
+        ink(ui),
     );
     r.on_hover_text(text)
 }
@@ -75,9 +74,11 @@ fn spool_fields(ui: &mut Ui, s: &mut Spool) {
         val(ui, &mut s.needle, 0, 15, 0.2, "");
     });
     ui.small("0 表示未指定針位");
-    input(ui, "色名", &mut s.name);
-    input(ui, "品牌", &mut s.brand);
-    input(ui, "線號", &mut s.code);
+    ui.collapsing("色名、品牌與線號", |ui| {
+        input(ui, "色名", &mut s.name);
+        input(ui, "品牌", &mut s.brand);
+        input(ui, "線號", &mut s.code);
+    });
     ui.collapsing("材質與粗細", |ui| {
         input(ui, "材質", &mut s.material);
         input(ui, "粗細", &mut s.weight);
@@ -93,9 +94,10 @@ fn spool_fields(ui: &mut Ui, s: &mut Spool) {
                 if ui
                     .add_sized(
                         [24., 25.],
-                        Button::new("")
-                            .fill(col)
-                            .stroke(Stroke::new(if *rgb == s.rgb { 2_f32 } else { 0.4 }, FG)),
+                        Button::new("").fill(col).stroke(Stroke::new(
+                            if *rgb == s.rgb { 2_f32 } else { 0.4 },
+                            ink(ui),
+                        )),
                     )
                     .on_hover_text(*name)
                     .clicked()
@@ -128,7 +130,7 @@ impl Studio {
         }
         pairs
     }
-    fn slot_of(&self, i: usize) -> usize {
+    pub(super) fn slot_of(&self, i: usize) -> usize {
         self.owner()
             .iter()
             .rposition(|(a, b)| *a < i || (*a == i && *b == 0))
@@ -229,7 +231,7 @@ impl Studio {
     }
     pub(super) fn rail(&mut self, ui: &mut Ui, points: &Result<Vec<Point>>) {
         ui.horizontal(|ui| {
-            if ui.button("換色順序").clicked() {
+            if tool(ui, "thread", "換色順序").clicked() {
                 self.tab = 3;
             }
             ScrollArea::horizontal().max_height(36.).show(ui, |ui| {
@@ -253,6 +255,11 @@ impl Studio {
                             .clicked()
                         {
                             self.desk.slot = i;
+                            if let Some(&(idx, _)) = self.owner().get(i) {
+                                self.chosen = idx;
+                                self.desk.multi.clear();
+                                self.ctl.overwrite = false;
+                            }
                             self.tab = 3
                         }
                     }
@@ -270,193 +277,126 @@ impl Studio {
                     "{w:.1} × {h:.1} mm　　{} 落針　　{} 跳針　　{} 換色",
                     a.stitches, a.jumps, a.changes
                 ))
-                .color(MUTED),
+                .color(muted(ui)),
             );
         }
     }
     pub(super) fn properties(&mut self, ui: &mut Ui) {
-        title(ui, "花樣屬性");
         if self.selected().iter().any(|&i| self.p.layers[i].locked) {
-            ui.small("有物件鎖定，解鎖後可進行群組變形。");
+            ui.label("物件已鎖定，請到「物件」解除鎖定。");
             return;
         }
+        self.sizing(ui);
         self.align_tools(ui);
-        let Some(l) = self.p.layers.get(self.chosen) else {
-            ui.label("請選取底片物件");
-            return;
-        };
-        let mut change = 0;
-        let (w, h) = stats(&l.points).size();
-        ui.label(format!("{w:.1} × {h:.1} mm"));
-        if self.desk.scale == 0. {
-            self.desk.scale = 100.
-        }
-        ui.horizontal(|ui| {
-            val(ui, &mut self.desk.scale, 20., 300., 1., " %");
-            if ui.button("套用縮放").clicked() {
-                change = 1
-            }
-        });
-        ui.horizontal_wrapped(|ui| {
-            for (i, k) in ["向左 90°", "向右 90°", "水平翻轉", "垂直翻轉", "置中"]
-                .iter()
-                .enumerate()
-            {
-                if ui.button(*k).clicked() {
-                    change = i + 2
-                }
-            }
-        });
-        ui.checkbox(&mut self.bench.regenerate, "重算向量與走線，針跡自動分針");
-        if self.bench.regenerate {
-            if self.selected().iter().any(|&idx| {
-                let l = &self.p.layers[idx];
-                l.modified || (l.source.is_none() && l.line.is_none())
-            }) {
-                ui.checkbox(&mut self.bench.density, "維持規則包針間距")
-                    .on_hover_text("僅重排整段規則交替針，混合針段只分針。");
-                ui.horizontal(|ui| {
-                    ui.label("補針上限");
-                    val(ui, &mut self.p.profile.max_stitch, 0.5, 12.1, 0.1, " mm");
-                });
-                ui.small("共用輸出針距提示值。保留轉折與換色，縮小時精簡過短直線針。");
-            } else {
-                ui.small("依來源重算密度，文字會轉為輪廓。");
-            }
-        }
-        if change > 0 {
-            let ids = self.selected();
-            let mut next = self.p.clone();
-            match next.transform_density(
-                &ids,
-                change,
-                self.desk.scale as f64 / 100.,
-                self.bench.regenerate,
-                self.bench.density,
-            ) {
-                Ok(()) => {
-                    let before_count = ids
-                        .iter()
-                        .map(|&i| stats(&self.p.layers[i].points).stitches)
-                        .sum::<usize>();
-                    self.checkpoint();
-                    self.p = next;
-                    let after_count = ids
-                        .iter()
-                        .map(|&i| stats(&self.p.layers[i].points).stitches)
-                        .sum::<usize>();
-                    self.status = format!(
-                        "已變形 {} 件 · {} → {} 落針，請核對密度",
-                        ids.len(),
-                        before_count,
-                        after_count
-                    )
-                }
-                Err(e) => self.status = e.to_string(),
-            }
-        }
-        if ui.button("編輯這個物件的線色").clicked() {
+        if tool(ui, "thread", "編輯物件線色").clicked() {
             self.tab = 3;
             self.desk.slot = self.slot_of(self.chosen);
         }
     }
     pub(super) fn color_list(&mut self, ui: &mut Ui) {
-        title(ui, "顏色表單");
-        ui.small("由上而下為實際換色順序");
+        title(ui, "換色順序");
         let t = self.p.schedule(&self.p.layers);
         let owners = self.owner();
         self.desk.slot = self.desk.slot.min(t.len().saturating_sub(1));
-        for (i, s) in t.iter().enumerate() {
-            let n = if s.needle > 0 {
-                format!("針 {}", s.needle)
-            } else {
-                "待配".into()
-            };
-            if swatch(
-                ui,
-                color(s),
-                &format!(
-                    "{:02}　{}　{}",
-                    i + 1,
-                    if s.name.is_empty() { &s.code } else { &s.name },
-                    n
-                ),
-                i == self.desk.slot,
-            )
-            .clicked()
-            {
-                self.desk.slot = i;
-                self.chosen = owners[i].0;
-                self.progress = 1.;
-            }
-        }
+        ScrollArea::vertical()
+            .id_salt("slots")
+            .max_height(186.)
+            .show(ui, |ui| {
+                for (i, s) in t.iter().enumerate() {
+                    let n = if s.needle > 0 {
+                        format!("針 {}", s.needle)
+                    } else {
+                        "待配".into()
+                    };
+                    if swatch(
+                        ui,
+                        color(s),
+                        &format!(
+                            "{:02}　{}　{}",
+                            i + 1,
+                            if s.name.is_empty() { &s.code } else { &s.name },
+                            n
+                        ),
+                        i == self.desk.slot,
+                    )
+                    .clicked()
+                    {
+                        self.desk.slot = i;
+                        self.chosen = owners[i].0;
+                        self.desk.multi.clear();
+                        self.ctl.overwrite = false;
+                        self.progress = 1.;
+                    }
+                }
+            });
         if t.is_empty() {
             ui.label("請先在圖文打版加入作品");
             return;
         }
         ui.checkbox(&mut self.desk.isolate, "只亮顯選取色段");
         ui.separator();
-        self.thread_chart(ui);
-        ui.separator();
-        title(ui, "配線工具");
-        if ui
-            .button("自動分配針位")
-            .on_hover_text("同一款線使用相同針位，重新分配所有針位")
-            .clicked()
-        {
-            let mut unique = vec![];
-            let mut nums = vec![];
-            for mut s in t.clone() {
-                s.needle = 0;
-                let n = unique.iter().position(|a| a == &s).unwrap_or_else(|| {
-                    unique.push(s);
-                    unique.len() - 1
-                });
-                nums.push(n + 1)
-            }
-            if unique.len() > 15 {
-                self.status = "超過 15 款繡線，請手動規劃".into()
-            } else {
-                self.checkpoint();
-                for ((i, j), n) in owners.iter().copied().zip(nums) {
-                    self.p.layers[i].inks[j].needle = n as u8;
+        self.color_editor(ui);
+        ui.collapsing("品牌線卡與常用線庫", |ui| self.thread_chart(ui));
+        ui.collapsing("配線工具與檔案", |ui| {
+            if ui
+                .button("自動分配針位")
+                .on_hover_text("同一款線使用相同針位，重新分配所有針位")
+                .clicked()
+            {
+                let mut unique = vec![];
+                let mut nums = vec![];
+                for mut s in t.clone() {
+                    s.needle = 0;
+                    let n = unique.iter().position(|a| a == &s).unwrap_or_else(|| {
+                        unique.push(s);
+                        unique.len() - 1
+                    });
+                    nums.push(n + 1)
                 }
-                self.p.sync_colors();
-                self.status = "已按不同繡線分配針位，請核對面板".into();
-            }
-        }
-        if ui.button("儲存配線表").clicked() {
-            self.local_file(
-                "Palette.json",
-                serde_json::to_vec_pretty(&t).map_err(Into::into),
-            );
-        }
-        if ui.button("載入配線表").clicked()
-            && let Some(path) = FileDialog::new()
-                .add_filter("配線表", &["json"])
-                .pick_file()
-        {
-            let data = (|| -> Result<Vec<Spool>> {
-                ensure!(std::fs::metadata(&path)?.len() < 1_000_000, "配線表過大");
-                let a: Vec<Spool> = serde_json::from_slice(&std::fs::read(path)?)?;
-                ensure!(
-                    a.len() == owners.len() && a.iter().all(Spool::valid),
-                    "色段數或線號格式不符"
-                );
-                Ok(a)
-            })();
-            match data {
-                Ok(a) => {
+                if unique.len() > 15 {
+                    self.status = "超過 15 款繡線，請手動規劃".into()
+                } else {
                     self.checkpoint();
-                    for ((i, j), thread) in owners.into_iter().zip(a) {
-                        self.p.layers[i].inks[j] = thread
+                    for ((i, j), n) in owners.iter().copied().zip(nums) {
+                        self.p.layers[i].inks[j].needle = n as u8;
                     }
                     self.p.sync_colors();
-                    self.status = "已按色段套用配線表".into()
+                    self.status = "已按不同繡線分配針位，請核對面板".into();
                 }
-                Err(e) => self.status = e.to_string(),
             }
-        }
+            if ui.button("儲存配線表").clicked() {
+                self.local_file(
+                    "Palette.json",
+                    serde_json::to_vec_pretty(&t).map_err(Into::into),
+                );
+            }
+            if ui.button("載入配線表").clicked()
+                && let Some(path) = FileDialog::new()
+                    .add_filter("配線表", &["json"])
+                    .pick_file()
+            {
+                let data = (|| -> Result<Vec<Spool>> {
+                    ensure!(std::fs::metadata(&path)?.len() < 1_000_000, "配線表過大");
+                    let a: Vec<Spool> = serde_json::from_slice(&std::fs::read(path)?)?;
+                    ensure!(
+                        a.len() == owners.len() && a.iter().all(Spool::valid),
+                        "色段數或線號格式不符"
+                    );
+                    Ok(a)
+                })();
+                match data {
+                    Ok(a) => {
+                        self.checkpoint();
+                        for ((i, j), thread) in owners.into_iter().zip(a) {
+                            self.p.layers[i].inks[j] = thread
+                        }
+                        self.p.sync_colors();
+                        self.status = "已按色段套用配線表".into()
+                    }
+                    Err(e) => self.status = e.to_string(),
+                }
+            }
+        });
     }
     pub(super) fn color_editor(&mut self, ui: &mut Ui) {
         let owners = self.owner();
@@ -474,43 +414,46 @@ impl Studio {
             self.p.sync_colors()
         }
         ui.separator();
-        ui.small("線號和針位保存在專案與樣張。DST 只記錄換色。");
-        if let Ok(v) = route(&self.p.layers, &self.p.profile).and_then(|p| expand(&p, self.p.trim))
-        {
-            let info = sheet::inspect(&v, self.p.trim, &self.p.profile);
-            if let Some(s) = info.sections.get(self.desk.slot) {
-                ui.label(format!("{} 落針  ·  線跡 {:.1} mm", s.stitches, s.length));
-                ui.label(format!("指令 {} 至 {}", s.start, s.end));
-            }
-            if ui.button("另存顏色明細 CSV").clicked() {
-                self.local_file(
-                    "Threads.csv",
-                    sheet::thread_csv(&self.p.schedule(&self.p.layers), &info),
-                );
-            }
-        }
-        ui.separator();
-        title(ui, "物件換色");
-        let mut toggle = None;
-        for (k, l) in self.p.layers.iter().enumerate().skip(1) {
-            let mut sep = l.color;
-            if ui
-                .checkbox(&mut sep, format!("{} 前換色", l.name))
-                .changed()
+        ui.collapsing("色段明細與 CSV", |ui| {
+            ui.small("線號和針位保存在專案與樣張。DST 只記錄換色。");
+            if let Ok(v) =
+                route(&self.p.layers, &self.p.profile).and_then(|p| expand(&p, self.p.trim))
             {
-                toggle = Some((k, sep))
+                let info = sheet::inspect(&v, self.p.trim, &self.p.profile);
+                if let Some(s) = info.sections.get(self.desk.slot) {
+                    ui.label(format!("{} 落針  ·  線跡 {:.1} mm", s.stitches, s.length));
+                    ui.label(format!("指令 {} 至 {}", s.start, s.end));
+                }
+                if ui.button("另存顏色明細 CSV").clicked() {
+                    self.local_file(
+                        "Threads.csv",
+                        sheet::thread_csv(&self.p.schedule(&self.p.layers), &info),
+                    );
+                }
             }
-        }
-        if let Some((k, b)) = toggle {
-            self.checkpoint();
-            let l = &mut self.p.layers[k];
-            l.color = b;
-            if b && !l.inks.is_empty() {
-                l.inks[0] = Spool::new(self.desk.slot + 1)
+        });
+        ui.collapsing("物件換色", |ui| {
+            let mut toggle = None;
+            for (k, l) in self.p.layers.iter().enumerate().skip(1) {
+                let mut sep = l.color;
+                if ui
+                    .checkbox(&mut sep, format!("{} 前換色", l.name))
+                    .changed()
+                {
+                    toggle = Some((k, sep))
+                }
             }
-            self.p.sync_colors();
-            self.desk.slot = self.slot_of(k);
-        }
+            if let Some((k, b)) = toggle {
+                self.checkpoint();
+                let l = &mut self.p.layers[k];
+                l.color = b;
+                if b && !l.inks.is_empty() {
+                    l.inks[0] = Spool::new(self.desk.slot + 1)
+                }
+                self.p.sync_colors();
+                self.desk.slot = self.slot_of(k);
+            }
+        });
     }
     pub(super) fn batch_colors(&mut self, ui: &mut Ui) {
         ui.collapsing("姓名繡線與針位", |ui| {
@@ -591,7 +534,10 @@ impl Studio {
     pub(super) fn line_editor(&mut self, ui: &mut Ui) {
         title(ui, "線屬性");
         if let Some((_, r, _)) = &self.desk.patch {
-            ui.colored_label(CYAN, format!("原段編輯　{}–{} 針", r.start + 1, r.end));
+            ui.colored_label(
+                accent(ui),
+                format!("原段編輯　{}–{} 針", r.start + 1, r.end),
+            );
             ui.small("保留兩端針點。套用不增加物件，切換頁籤取消編輯。");
         }
         if !self.desk.drawing {
@@ -751,7 +697,7 @@ impl Studio {
         if let Ok(layer) = &built {
             ui.label(format!("{} 次落針", stats(&layer.points).stitches));
         } else if let Err(e) = &built {
-            ui.colored_label(ORANGE, e.to_string());
+            ui.colored_label(warn(ui), e.to_string());
         }
         if primary(
             ui,
@@ -826,7 +772,7 @@ impl Studio {
         k: f32,
         v: &[Point],
     ) {
-        if !self.desk.drawing {
+        if !self.desk.drawing || self.nav.connections {
             let mut start = mid;
             for p in v {
                 let q = mid + vec2(p.x as f32, -p.y as f32) * k / 10.;
@@ -894,6 +840,7 @@ impl Studio {
         {
             self.chosen = i;
             self.tab = 4;
+            self.nav.connections = true;
             self.bench.link = None;
         }
 
@@ -965,9 +912,14 @@ impl Studio {
         let c = &mut self.p.profile;
         ui.separator();
         title(ui, "輸出方向與定位");
+        ui.small("僅改變機台輸出，原稿保持原方向。");
         ui.horizontal(|ui| {
             for i in 0..4 {
-                ui.selectable_value(&mut c.angle, i, format!("{}°", i as u16 * 90));
+                ui.selectable_value(
+                    &mut c.angle,
+                    i,
+                    ["原向", "左 90°", "180°", "右 90°"][i as usize],
+                );
             }
         });
         ui.horizontal(|ui| {
@@ -1174,7 +1126,7 @@ impl Studio {
             {
                 Ok(d) => self.ctl.preview = Some((i, d.points)),
                 Err(e) => {
-                    ui.colored_label(ORANGE, e.to_string());
+                    ui.colored_label(warn(ui), e.to_string());
                 }
             }
         }
@@ -1338,6 +1290,7 @@ impl Studio {
                     .find(|(_, l)| !l.hidden && box_for(l).is_some_and(|b| b.contains(q)))
                     .map(|(i, _)| i);
                 if let Some(i) = pick {
+                    self.nav.files = false;
                     if r.ctx.input(|i| i.modifiers.shift) {
                         if self.desk.multi.is_empty() {
                             self.desk.multi.push(self.chosen)
@@ -1395,7 +1348,11 @@ impl Studio {
             self.desk.moving.clear();
             self.desk.anchor = None;
         }
-        for i in self.selected() {
+        let ids = self.selected();
+        if ids.len() <= 1 {
+            return;
+        }
+        for i in ids {
             if !self.p.layers[i].hidden
                 && let Some(b) = box_for(&self.p.layers[i])
             {
@@ -1591,6 +1548,52 @@ impl Studio {
         })();
         if let Err(e) = save {
             self.status = format!("自動備份失敗 · {e}");
+        }
+    }
+}
+
+impl Studio {
+    pub(super) fn shortcuts(&mut self, ui: &mut Ui) {
+        if self.tab != 0 || self.p.layers.is_empty() {
+            return;
+        }
+        let slot = self.slot_of(self.chosen);
+        let Some(&(i, j)) = self.owner().get(slot) else {
+            return;
+        };
+        let Some(spool) = self.p.layers[i].inks.get(j) else {
+            return;
+        };
+        let mut rgb = spool.rgb;
+        ui.separator();
+        ui.horizontal(|ui| {
+            if ui.color_edit_button_srgb(&mut rgb).changed() {
+                let t = &mut self.p.layers[i].inks[j];
+                t.rgb = rgb;
+                t.brand.clear();
+                t.code.clear();
+                t.name = "自訂色".into();
+                t.material.clear();
+                t.weight.clear();
+                self.p.sync_colors();
+            }
+            if ui
+                .button(format!("色段 {:02}　配線", slot + 1))
+                .on_hover_text("編輯共用這個色段的全部物件")
+                .clicked()
+            {
+                self.switch_page(3, None);
+            }
+            if tool(ui, "size", "尺寸").clicked() {
+                self.desk.design = 1;
+            }
+        });
+        if let Ok([x, y, u, v]) = self.p.sewn_box(&self.selected()) {
+            ui.small(format!(
+                "選取範圍　{:.1} × {:.1} mm",
+                (u - x) as f64 / 10.,
+                (v - y) as f64 / 10.
+            ));
         }
     }
 }

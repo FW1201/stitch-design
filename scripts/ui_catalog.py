@@ -19,8 +19,6 @@ for key, area, title, spec, kind, modules, *_ in groups:
 for row in guide.splitlines():
     fields = [s.strip() for s in row.split("|")]
     if len(fields) == 7 and fields[1].isdigit():
-        if fields[1] == "113":
-            fields[4] = fields[4].replace("檢查同線重疊", "在開發版可多選原走線，合併檢查線內與跨線重疊")
         features.append([index[int(fields[1])], *fields[1:-1]])
 assert sorted(int(r[1]) for r in features) == sorted(index) == list(range(1, 117))
 assert all(any(f[0] == g[0] for f in features) for g in groups)

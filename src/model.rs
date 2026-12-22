@@ -77,6 +77,8 @@ pub struct Layer {
     pub font_id: Option<u32>,
     #[serde(default)]
     pub recipe: Option<(String, Style)>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub text_transform: Option<[f64; 4]>,
     #[serde(default)]
     pub baseline: f32,
     #[serde(default)]
@@ -101,6 +103,7 @@ impl Layer {
             line: None,
             name: name.into(),
             recipe: None,
+            text_transform: None,
             raster: None,
             reusable: false,
             font_id: None,

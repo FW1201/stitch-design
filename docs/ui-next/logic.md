@@ -1,8 +1,8 @@
 # Stitch Design 系統架構與介面改版
 
-[五版離線比較](index.html)　·　[原有操作手冊](../功能清單.md)　·　[試繡驗收範圍](../0.6.md)
+[五版離線比較](index.html)　·　[現行操作手冊](../功能清單.md)　·　[統一介面](../0.7.md)
 
-本表以 0.6.1 為基準。原有 8 類、116 項功能重排為 23 組，保留原編號與入口。107 項可操作、5 項部分支援、3 項待驗、1 項尚未提供。分組代表主要入口，跨區操作可查原編號。新版預覽另加入找功能、專注畫布和 #113 多線亮片核對。可用只表示軟體中已有入口。
+本表已對應 0.7.0，五版網頁保留為原型紀錄。原有 8 類、116 項功能重排為 23 組，保留原編號。107 項可操作、5 項部分支援、3 項待驗、1 項尚未提供。分組代表主要入口，跨區操作可查原編號。桌面版包含找功能、專注畫布和 #113 多線亮片核對。可用只表示軟體中已有入口。
 
 ## 為什麼需要改版
 
@@ -63,10 +63,10 @@ flowchart TD
 
 ## 驗證與重建
 
-- 桌面預覽在本機執行 `cargo fmt --check`、`cargo clippy --locked --all-targets -- -D warnings` 與 `cargo test --locked`。共 59 項測試通過，含全功能索引、跨線碰撞與來源失效檢查。合併紙樣未實體列印。Mac 預覽已用 arm64 及 Rosetta 啟動，Windows 介面仍待驗證。
+- 改版前的桌面預覽在本機執行 `cargo fmt --check`、`cargo clippy --locked --all-targets -- -D warnings` 與 `cargo test --locked`。共 59 項測試通過，含全功能索引、跨線碰撞與來源失效檢查。合併紙樣未實體列印。Mac 預覽已用 arm64 及 Rosetta 啟動，Windows 介面仍待驗證。
 - 網頁原型測試依賴 Node.js、Playwright 與 Chromium。安裝後執行 `node scripts/ui_review.cjs`。用已安裝的 Chrome 可設 `CHROME_CHANNEL=chrome`。如需更新總覽縮圖，設定 `UI_SHOTS=1` 再執行一次。測試包含 375、390、768、1024、1240、1440 px 寬度、狀態篩選、交件阻擋、換色與跨版保留修改。
 - 更新縮圖後執行 `python3 scripts/ui_offline.py`，在 `work/StudioUI` 生成可離線攜帶的「五版介面與功能索引.html」。可把該檔路徑作為 `node scripts/ui_review.cjs` 的第一個參數驗證。
 
 ## 完整功能對照
 
-索引由 [groups.json](groups.json) 和手冊產生。執行 `python3 scripts/ui_catalog.py` 更新，重複、遺漏或模組不存在會失敗。以下每項保留舊版入口，方便回查。
+索引由 [groups.json](groups.json) 和手冊產生。執行 `python3 scripts/ui_catalog.py` 更新，重複、遺漏或模組不存在會失敗。以下每項使用 0.7.0 入口。

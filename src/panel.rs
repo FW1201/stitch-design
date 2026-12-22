@@ -12,7 +12,7 @@ impl Studio {
                 let mut remove = None;
                 for (i, z) in all.iter().enumerate() {
                     ui.horizontal(|ui| {
-                        ui.colored_label(ORANGE, format!("區 {}　{} 點", i + 1, z.len()));
+                        ui.colored_label(warn(ui), format!("區 {}　{} 點", i + 1, z.len()));
                         if ui.button("複用").clicked() {
                             self.bench.polygon = z
                                 .iter()
@@ -54,7 +54,7 @@ impl Studio {
                     }
                 });
                 if !self.bench.polygon.trim().is_empty() {
-                    ui.colored_label(ORANGE, "草稿尚未加入，請先加入或清空。");
+                    ui.colored_label(warn(ui), "草稿尚未加入，請先加入或清空。");
                 }
             });
     }
@@ -329,6 +329,7 @@ impl Studio {
             self.desk.patch = replace.then(|| (id, range, l.clone()));
             self.desk.drawing = true;
             self.tab = 4;
+            self.nav.connections = false;
             self.status = if replace {
                 "套用時只替換原段，請保留兩端針點"
             } else {
@@ -365,7 +366,7 @@ impl Studio {
                     }
                 }
                 Err(e) => {
-                    ui.colored_label(ORANGE, e.to_string());
+                    ui.colored_label(warn(ui), e.to_string());
                 }
             }
             if ui

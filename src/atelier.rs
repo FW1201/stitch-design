@@ -276,6 +276,55 @@ impl Layer {
 }
 
 impl Project {
+    pub fn sewn_box(&self, ids: &[usize]) -> Result<[i32; 4]> {
+        let mut bounds = [i32::MAX, i32::MAX, i32::MIN, i32::MIN];
+        for &id in ids {
+            let l = self.layers.get(id).context("物件已變更")?;
+            for p in l.points.iter().filter(|p| p.op == Kind::Sew) {
+                let (x, y) = (p.x + l.x, p.y + l.y);
+                bounds = [
+                    bounds[0].min(x),
+                    bounds[1].min(y),
+                    bounds[2].max(x),
+                    bounds[3].max(y),
+                ];
+            }
+        }
+        ensure!(bounds[0] <= bounds[2], "請先選取有落針的物件");
+        Ok(bounds)
+    }
+    /// Scale in design axes and then rotate counter-clockwise in machine coordinates.
+    pub fn reshape(
+        &mut self,
+        ids: &[usize],
+        scale: [f64; 2],
+        degrees: f64,
+        redraw: bool,
+        keep_pitch: bool,
+    ) -> Result<()> {
+        ensure!(
+            scale.iter().all(|v| (0.2..=3.).contains(&v.abs())) && degrees.abs() <= 360.,
+            "請使用 20–300% 與 ±360° 以內的角度"
+        );
+        let (s, c) = match degrees.rem_euclid(360.) {
+            0. => (0., 1.),
+            90. => (1., 0.),
+            180. => (0., -1.),
+            270. => (-1., 0.),
+            _ => (
+                libm::sin(degrees.to_radians()),
+                libm::cos(degrees.to_radians()),
+            ),
+        };
+        let [x, y] = scale;
+        self.transform_selection(
+            ids,
+            [x * c, x * s, -y * s, y * c],
+            false,
+            redraw,
+            keep_pitch,
+        )
+    }
     /// Transform about one common sewn bounding box. Commit only if all layers could be planned.
     pub fn transform_set(
         &mut self,
@@ -298,21 +347,6 @@ impl Project {
             !ids.is_empty() && (1..=6).contains(&action) && (0.1..=5.).contains(&ratio),
             "請選取物件與有效倍率"
         );
-        let (mut x0, mut y0, mut x1, mut y1) = (i32::MAX, i32::MAX, i32::MIN, i32::MIN);
-        for &id in ids {
-            let l = self.layers.get(id).context("物件已變更")?;
-            ensure!(!l.locked, "選取範圍含鎖定物件");
-            for p in l.points.iter().filter(|p| p.op == Kind::Sew) {
-                let (x, y) = (p.x + l.x, p.y + l.y);
-                x0 = x0.min(x);
-                y0 = y0.min(y);
-                x1 = x1.max(x);
-                y1 = y1.max(y)
-            }
-        }
-        ensure!(x0 <= x1, "無落針");
-        let cx = (x0 + x1) as f64 / 2.;
-        let cy = (y0 + y1) as f64 / 2.;
         let m = match action {
             1 => [ratio, 0., 0., ratio],
             2 => [0., 1., -1., 0.],
@@ -321,19 +355,34 @@ impl Project {
             5 => [1., 0., 0., -1.],
             _ => [1., 0., 0., 1.],
         };
+        self.transform_selection(ids, m, action == 6, redraw, keep_pitch)
+    }
+    fn transform_selection(
+        &mut self,
+        ids: &[usize],
+        m: [f64; 4],
+        center: bool,
+        redraw: bool,
+        keep_pitch: bool,
+    ) -> Result<()> {
+        let [x0, y0, x1, y1] = self.sewn_box(ids)?;
+        let mut seen = std::collections::HashSet::new();
+        for &id in ids {
+            ensure!(seen.insert(id), "選取物件重複");
+            ensure!(!self.layers[id].locked, "選取範圍含鎖定物件");
+        }
+        let cx = (x0 + x1) as f64 / 2.;
+        let cy = (y0 + y1) as f64 / 2.;
         let [a, b, c, d] = m;
+        let (sx, sy) = (libm::hypot(a, b), libm::hypot(c, d));
         let apply = |x: f64, y: f64| [x * a + y * c, x * b + y * d];
         let local = |x: i32, y: i32| apply(x as f64, y as f64).map(|v| v.round() as i32);
         let mut next = self.layers.clone();
         for &id in ids {
             let l = &mut next[id];
             let [dx, dy] = apply(l.x as f64 - cx, l.y as f64 - cy);
-            let [x, y] = if action == 6 {
-                [dx, dy]
-            } else {
-                [dx + cx, dy + cy]
-            };
-            if action != 6 {
+            let [x, y] = if center { [dx, dy] } else { [dx + cx, dy + cy] };
+            if !center {
                 if redraw && !l.modified && l.line.is_some() {
                     let mut line = l.line.clone().unwrap();
                     for p in &mut line.knots {
@@ -344,15 +393,7 @@ impl Project {
                     out.name = l.name.clone();
                     *l = out;
                 } else if redraw && !l.modified && l.source.is_some() {
-                    let mut doc = l.doc()?;
-                    doc.transform(
-                        &(0..doc.shapes.len()).collect::<Vec<_>>(),
-                        [a, -b, -c, d, 0., 0.],
-                    )?;
-                    let mut out = l.rebuilt(&doc)?;
-                    out.inks = l.inks.clone();
-                    out.note = "已由向量重算密度，文字已轉輪廓".into();
-                    *l = out;
+                    *l = l.transform_vector(m)?;
                 } else {
                     for p in &mut l.points {
                         [p.x, p.y] = local(p.x, p.y);
@@ -364,7 +405,7 @@ impl Project {
                     }
                     l.modified = true;
                     l.reusable = false;
-                    if action == 1 && redraw && ratio != 1. {
+                    if redraw && ((sx - 1.).abs() > 1e-7 || (sy - 1.).abs() > 1e-7) {
                         let pre = stats(&l.points).stitches;
                         let mut runs = 0;
                         if keep_pitch {
@@ -374,7 +415,7 @@ impl Project {
                         l.points = crate::finishing::restep(
                             &l.points,
                             self.profile.max_stitch.clamp(0.3, 12.1),
-                            ratio < 1.,
+                            sx.min(sy) < 1.,
                         )?;
                         l.note = format!(
                             "分針 {} → {} 針 · 重排 {runs} 段包針，請核對密度",
@@ -589,4 +630,37 @@ pub fn placements(layer: &Layer, pitch: f32) -> Result<Vec<u8>> {
     }
     ensure!(n > 0, "請加長路線");
     Ok(writer.into_inner()?)
+}
+
+impl Layer {
+    fn transform_vector(&self, [a, b, c, d]: [f64; 4]) -> Result<Self> {
+        let mut doc = self.doc()?;
+        doc.transform(
+            &(0..doc.shapes.len()).collect::<Vec<_>>(),
+            [a, -b, -c, d, 0., 0.],
+        )?;
+        let mut out = self.rebuilt(&doc)?;
+        out.inks = self.inks.clone();
+        if self.recipe.is_some() {
+            let [u, v, w, z] = self.text_transform.unwrap_or([1., 0., 0., 1.]);
+            out.text_transform = Some([a * u + c * v, b * u + d * v, a * w + c * z, b * w + d * z]);
+            out.recipe = self.recipe.clone();
+            out.font_id = self.font_id;
+        }
+        out.note = "已依向量重算，請核對實際落針尺寸".into();
+        Ok(out)
+    }
+    pub fn reletter(&self, text: &str, style: &Style, font: &[u8]) -> Result<Self> {
+        ensure!(!self.locked && self.recipe.is_some(), "請選可編輯文字");
+        let mut fresh = lettering(text, style, font)?;
+        if let Some(m) = self.text_transform {
+            ensure!(
+                m.iter().all(|v| v.abs() <= 100.),
+                "累積變形過大，請重新建立文字"
+            );
+            fresh = fresh.transform_vector(m)?;
+        }
+        fresh.keep_properties(self);
+        Ok(fresh)
+    }
 }

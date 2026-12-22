@@ -160,7 +160,7 @@ impl Studio {
             ui.checkbox(&mut l.hidden, "畫布隱藏");
         });
         if self.p.layers.iter().any(|l| l.hidden) {
-            ui.colored_label(ORANGE, "隱藏僅影響打版畫布，仍會輸出。");
+            ui.colored_label(shell::warn(ui), "隱藏僅影響打版畫布，仍會輸出。");
             if ui.button("全部顯示").clicked() {
                 for l in &mut self.p.layers {
                     l.hidden = false;
@@ -353,10 +353,13 @@ impl Studio {
                 });
             }
             if opts.mode == 10 {
-                ui.colored_label(ORANGE, "定位 → 固定 → 包邊。請確認換色時的停機方式。");
+                ui.colored_label(
+                    shell::warn(ui),
+                    "定位 → 固定 → 包邊。請確認換色時的停機方式。",
+                );
             }
             if opts.mode == 11 {
-                ui.colored_label(ORANGE, "試樣會加密並關閉底針，端部需另行封口。");
+                ui.colored_label(shell::warn(ui), "試樣會加密並關閉底針，端部需另行封口。");
             }
             let s = &mut self.p.style;
             ui.horizontal(|ui| {

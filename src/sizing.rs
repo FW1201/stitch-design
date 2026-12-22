@@ -1,0 +1,404 @@
+//! Direct manipulation uses the sewn bounding box in design coordinates.
+//! Only release commits a new design. A drag does not change output settings.
+use super::*;
+#[derive(Default)]
+pub(super) struct Sizing {
+    key: Option<(Vec<usize>, [i32; 4])>,
+    pub free: bool,
+    scale: [f64; 2],
+    angle: f64,
+}
+pub(super) struct Handle {
+    ids: Vec<usize>,
+    bounds: [i32; 4],
+    start: Vec2,
+    turn: bool,
+    scale: [f64; 2],
+    angle: f64,
+}
+fn dims([x, y, u, v]: [i32; 4]) -> [f64; 2] {
+    [(u - x) as f64 / 10., (v - y) as f64 / 10.]
+}
+fn drag_ratio(start: Vec2, end: Vec2, free: bool) -> [f64; 2] {
+    let limit = |v: f32| f64::from(v).clamp(0.2, 3.);
+    if !free {
+        [limit(start.dot(end) / start.length_sq().max(1.)); 2]
+    } else {
+        let axis = |s: f32, e: f32| if s.abs() < 1. { 1. } else { limit(e / s) };
+        [axis(start.x, end.x), axis(start.y, end.y)]
+    }
+}
+fn turn_angle(d: Vec2, snap: bool) -> f64 {
+    let angle = f64::from((-d.x).atan2(-d.y).to_degrees());
+    let unit = if snap { 15. } else { 0.1 };
+    (angle / unit).round() * unit
+}
+impl Studio {
+    fn apply_shape(&mut self, ids: &[usize], scale: [f64; 2], angle: f64, center: bool) {
+        if !center && scale == [1., 1.] && angle == 0. {
+            return;
+        }
+        let mut next = self.p.clone();
+        let result = if center {
+            next.transform_set(ids, 6, 1., false)
+        } else {
+            next.reshape(ids, scale, angle, self.bench.regenerate, self.bench.density)
+        };
+        match result {
+            Ok(()) => {
+                let Ok(b) = next.sewn_box(ids) else {
+                    self.status = "變形後沒有落針，已保留原作".into();
+                    return;
+                };
+                let [w, h] = dims(b);
+                let count = |p: &Project| {
+                    ids.iter()
+                        .map(|&i| stats(&p.layers[i].points).stitches)
+                        .sum::<usize>()
+                };
+                let old = count(&self.p);
+                let new = count(&next);
+                self.checkpoint();
+                self.p = next;
+                self.progress = 1.;
+                self.play = false;
+                self.bench.range_key = None;
+                self.ctl.hotspot = None;
+                self.ctl.overwrite = false;
+                self.nav.sizing.key = None;
+                self.status = format!(
+                    "{} 件 · 實際 {w:.1} × {h:.1} mm · {old} → {new} 落針，請核對密度與繡框",
+                    ids.len()
+                );
+            }
+            Err(e) => self.status = format!("未變更 · {e:#}"),
+        }
+    }
+    pub(super) fn sizing(&mut self, ui: &mut Ui) {
+        let ids = self.selected();
+        let Ok(bounds) = self.p.sewn_box(&ids) else {
+            ui.label("請先選取物件");
+            return;
+        };
+        let original = dims(bounds);
+        let state = &mut self.nav.sizing;
+        if !state
+            .key
+            .as_ref()
+            .is_some_and(|(a, b)| a == &ids && *b == bounds)
+        {
+            state.key = Some((ids.clone(), bounds));
+            state.scale = [1.; 2];
+            state.angle = 0.;
+        }
+        title(ui, "尺寸與方向");
+        ui.horizontal(|ui| {
+            ui.strong(format!(
+                "{} 件　{:.1} × {:.1} mm",
+                ids.len(),
+                original[0],
+                original[1]
+            ));
+            if symbol(ui, "reset", "重設未套用的數值").clicked() {
+                state.scale = [1.; 2];
+                state.angle = 0.;
+            }
+        });
+        let mut action = None;
+        ui.horizontal(|ui| {
+            for i in [0, 1] {
+                let mut mm = original[i] * state.scale[i];
+                ui.label(["寬", "高"][i]);
+                let response = ui.add_enabled(
+                    original[i] > 0.,
+                    DragValue::new(&mut mm)
+                        .range(original[i] * 0.2..=original[i] * 3.)
+                        .speed(0.1)
+                        .fixed_decimals(1)
+                        .suffix(" mm"),
+                );
+                if response.changed() && original[i] > 0. {
+                    let r = (mm / original[i]).clamp(0.2, 3.);
+                    state.scale[i] = r;
+                    if !state.free {
+                        state.scale = [r; 2];
+                    }
+                }
+            }
+        });
+        ui.horizontal(|ui| {
+            if tool(
+                ui,
+                if state.free { "unlock" } else { "lock" },
+                if state.free {
+                    "自由比例"
+                } else {
+                    "鎖定比例"
+                },
+            )
+            .on_hover_text("點選切換，鎖定時寬高連動")
+            .clicked()
+            {
+                state.free = !state.free;
+                if !state.free {
+                    state.scale = [state.scale[usize::from(original[0] == 0.)]; 2];
+                }
+            }
+            if !state.free {
+                let mut percent = state.scale[0] * 100.;
+                if val(ui, &mut percent, 20., 300., 1., " %") {
+                    state.scale = [percent / 100.; 2];
+                }
+            }
+        });
+        ui.horizontal(|ui| {
+            ui.label("旋轉");
+            ui.add(
+                DragValue::new(&mut state.angle)
+                    .range(-360.0..=360.)
+                    .speed(1.)
+                    .suffix("°"),
+            );
+            ui.small("正值向左");
+        });
+        if primary(ui, "套用尺寸與角度") {
+            action = Some((state.scale, state.angle, false));
+        }
+        ui.horizontal(|ui| {
+            if tool(ui, "rotl", "左轉 90°").clicked() {
+                action = Some(([1.; 2], 90., false))
+            }
+            if tool(ui, "rotr", "右轉 90°").clicked() {
+                action = Some(([1.; 2], -90., false))
+            }
+        });
+        ui.horizontal(|ui| {
+            if tool(ui, "mx", "左右翻面").clicked() {
+                action = Some(([-1., 1.], 0., false))
+            }
+            if tool(ui, "my", "上下翻面").clicked() {
+                action = Some(([1., -1.], 0., false))
+            }
+        });
+        if tool(ui, "center", "移至原點").clicked() {
+            action = Some(([1.; 2], 0., true))
+        }
+        ui.small("角點縮放，圓點旋轉。按住 Shift 每次轉 15°。");
+        ui.collapsing("重算向量與走線", |ui| {
+            ui.checkbox(&mut self.bench.regenerate, "按來源重算，針跡自動分針");
+            if self.bench.regenerate
+                && ids.iter().any(|&i| {
+                    let l = &self.p.layers[i];
+                    l.modified || (l.source.is_none() && l.line.is_none())
+                })
+            {
+                ui.checkbox(&mut self.bench.density, "維持規則包針間距")
+                    .on_hover_text("僅重排整段規則交替針，混合針段只分針。");
+                ui.horizontal(|ui| {
+                    ui.label("補針上限");
+                    val(ui, &mut self.p.profile.max_stitch, 0.5, 12.1, 0.1, " mm");
+                });
+                ui.small("與輸出針距提示共用設定。");
+            }
+            ui.small("依實際落針顯示尺寸。重算後可能有少許差異。");
+        });
+        if let Some((s, a, c)) = action {
+            self.apply_shape(&ids, s, a, c);
+        }
+    }
+    pub(super) fn handles(&mut self, r: &Response, paint: &Painter, mid: Pos2, k: f32) -> bool {
+        let ids = self.selected();
+        let Ok(bounds) = self.p.sewn_box(&ids) else {
+            self.nav.hand = None;
+            return false;
+        };
+        if ids
+            .iter()
+            .any(|&i| self.p.layers[i].locked || self.p.layers[i].hidden)
+            || k <= 0.
+        {
+            self.nav.hand = None;
+            return false;
+        }
+        let [x, y, u, v] = bounds;
+        let b = Rect::from_min_max(
+            mid + vec2(x as f32, -v as f32) * k / 10.,
+            mid + vec2(u as f32, -y as f32) * k / 10.,
+        )
+        .expand(6.);
+        let c = b.center();
+        let top = b.center_top();
+        let rotate = top - vec2(0., 26.);
+        let corners = [
+            b.left_top(),
+            b.right_top(),
+            b.left_bottom(),
+            b.right_bottom(),
+        ];
+        let col = if self.ctl.light == Some(true) {
+            GREEN
+        } else {
+            Color32::from_rgb(31, 174, 151)
+        };
+        let stroke = Stroke::new(1.5_f32, col);
+        paint.rect_stroke(b, 2., stroke, StrokeKind::Outside);
+        paint.line_segment([top, rotate], stroke);
+        for q in corners {
+            let rect = Rect::from_center_size(q, Vec2::splat(9.));
+            paint.rect(rect, 2., Color32::WHITE, stroke, StrokeKind::Outside);
+        }
+        paint.circle(rotate, 5.5, Color32::WHITE, stroke);
+        let hit = |p: Pos2| {
+            if p.distance(rotate) < 12. {
+                Some(4)
+            } else {
+                corners.iter().position(|q| q.distance(p) < 11.)
+            }
+        };
+        if r.hovered()
+            && let Some(i) = r.hover_pos().and_then(hit)
+        {
+            r.ctx.set_cursor_icon(match i {
+                4 => CursorIcon::Grab,
+                0 | 3 => CursorIcon::ResizeNwSe,
+                _ => CursorIcon::ResizeNeSw,
+            });
+            if r.clicked() {
+                self.nav.files = false;
+                self.desk.design = 1;
+                return true;
+            }
+        }
+        if r.drag_started()
+            && let Some(q) = r.ctx.input(|i| i.pointer.press_origin())
+            && let Some(i) = hit(q)
+        {
+            self.nav.hand = Some(Handle {
+                ids: ids.clone(),
+                bounds,
+                start: q - c,
+                turn: i == 4,
+                scale: [1.; 2],
+                angle: 0.,
+            });
+            self.desk.moving.clear();
+        }
+        let Some(h) = &mut self.nav.hand else {
+            return false;
+        };
+        if ids != h.ids || bounds != h.bounds || r.ctx.input(|i| i.key_pressed(Key::Escape)) {
+            self.nav.hand = None;
+            return true;
+        }
+        if let Some(p) = r.interact_pointer_pos() {
+            let d = p - c;
+            if h.turn {
+                h.angle = turn_angle(d, r.ctx.input(|i| i.modifiers.shift))
+            } else {
+                h.scale = drag_ratio(h.start, d, self.nav.sizing.free);
+            }
+            let angle = (-h.angle).to_radians();
+            let (s, cos) = (angle.sin() as f32, angle.cos() as f32);
+            let mut frame = vec![];
+            for q in corners {
+                let t = (q - c) * vec2(h.scale[0] as f32, h.scale[1] as f32);
+                frame.push(c + vec2(t.x * cos - t.y * s, t.x * s + t.y * cos));
+            }
+            paint.add(Shape::closed_line(frame, Stroke::new(2_f32, ORANGE)));
+            let [w, hgt] = dims(bounds);
+            let text = if h.turn {
+                format!("{:.1}°", h.angle)
+            } else {
+                format!("{:.1} × {:.1} mm", w * h.scale[0], hgt * h.scale[1])
+            };
+            let pos = r.rect.shrink2(vec2(86., 19.)).clamp(p + vec2(0., 30.));
+            paint.rect_filled(Rect::from_center_size(pos, vec2(160., 30.)), 6., INK);
+            paint.text(
+                pos,
+                Align2::CENTER_CENTER,
+                text,
+                FontId::proportional(15.),
+                Color32::WHITE,
+            );
+        }
+        if r.drag_stopped() {
+            let h = self.nav.hand.take().unwrap();
+            self.apply_shape(&ids, h.scale, h.angle, false);
+            self.nav.files = false;
+            self.desk.design = 1;
+        } else if !r.dragged() {
+            self.nav.hand = None;
+        }
+        true
+    }
+}
+#[test]
+fn direct_controls() {
+    assert_eq!(turn_angle(vec2(-1., 0.), false), 90.);
+    assert_eq!(turn_angle(vec2(0.9, -1.), true), -45.);
+    assert_eq!(drag_ratio(vec2(2., 2.), vec2(2., 4.), false), [1.5; 2]);
+    assert_eq!(drag_ratio(vec2(2., 2.), vec2(2., 4.), true), [1., 2.]);
+}
+
+#[cfg(test)]
+mod interaction {
+    use super::*;
+    use eg::Event;
+    fn pointer(p: Pos2, down: bool) -> Event {
+        Event::PointerButton {
+            pos: p,
+            button: PointerButton::Primary,
+            pressed: down,
+            modifiers: Modifiers::default(),
+        }
+    }
+    fn frame(ctx: &eg::Context, app: &mut Studio, events: Vec<Event>) {
+        let input = RawInput {
+            screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(640., 480.))),
+            events,
+            ..Default::default()
+        };
+        let _ = ctx.run(input, |ctx| {
+            CentralPanel::default().show(ctx, |ui| {
+                let (_, r) = ui.allocate_exact_size(vec2(600., 450.), Sense::click_and_drag());
+                if !app.handles(&r, ui.painter(), pos2(300., 220.), 10.) {
+                    app.select_canvas(&r, ui.painter(), pos2(300., 220.), 10.);
+                }
+            });
+        });
+    }
+    fn drag(app: &mut Studio, from: Pos2, to: Pos2) {
+        let ctx = eg::Context::default();
+        frame(&ctx, app, vec![]);
+        frame(
+            &ctx,
+            app,
+            vec![Event::PointerMoved(from), pointer(from, true)],
+        );
+        frame(&ctx, app, vec![Event::PointerMoved(to)]);
+        assert!(app.nav.hand.is_some());
+        frame(&ctx, app, vec![pointer(to, false)]);
+        assert!(app.nav.hand.is_none());
+    }
+    #[test]
+    fn pointer_drag_commits_once_and_can_undo() {
+        let mut app = Studio::new();
+        app.p.layers = vec![Layer::new(
+            "test",
+            vec![
+                Point::new(-40, -20, Kind::Jump),
+                Point::new(-40, -20, Kind::Sew),
+                Point::new(40, 20, Kind::Sew),
+            ],
+        )];
+        let old = app.p.clone();
+        drag(&mut app, pos2(346., 246.), pos2(369., 259.));
+        assert_eq!(app.p.sewn_box(&[0]).unwrap(), [-60, -30, 60, 30]);
+        assert_eq!(app.history.len(), 1);
+        assert!(app.history[0] == old);
+        drag(&mut app, pos2(300., 158.), pos2(365., 220.));
+        assert_eq!(app.p.sewn_box(&[0]).unwrap(), [-30, -60, 30, 60]);
+        assert_eq!(app.history.len(), 2);
+        assert!(!app.confirmed);
+    }
+}

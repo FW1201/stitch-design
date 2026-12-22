@@ -2,16 +2,15 @@ use super::*;
 use stitch_design::edit::{Edit, warnings};
 impl Studio {
     pub(super) fn workspace(&mut self, ctx: &eg::Context) {
-        let frame = || {
-            Frame::new()
-                .fill(Color32::from_rgb(21, 29, 39))
-                .inner_margin(15)
-        };
+        self.sidebar(ctx);
+        self.theme(ctx);
         let review = self.ctl.review;
         let focus = self.nav.focus && self.tab == 0 && !review;
-        if !focus && (self.tab != 1 || review) {
+        let surface = ctx.style().visuals.panel_fill;
+        let frame = || frame(surface);
+        if review || self.tab == 3 {
             SidePanel::left("navigator")
-                .exact_width(if review { 268. } else { 244. })
+                .exact_width(if review { 286. } else { 322. })
                 .resizable(false)
                 .frame(frame())
                 .show(ctx, |ui| {
@@ -21,12 +20,7 @@ impl Studio {
                             if review {
                                 self.machine(ui)
                             } else {
-                                match self.tab {
-                                    0 => self.files(ui),
-                                    3 => self.color_list(ui),
-                                    4 => self.route_list(ui),
-                                    _ => self.records(ui),
-                                }
+                                self.color_list(ui)
                             }
                         });
                 });
@@ -38,45 +32,73 @@ impl Studio {
             route(&self.p.layers, &self.p.profile)
         }
         .and_then(|p| expand(&p, self.p.trim));
-        if !focus {
+        if !focus && (review || self.tab != 3) {
             SidePanel::right("properties")
-                .exact_width(if self.tab == 1 { 310. } else { 294. })
+                .exact_width(if review {
+                    302.
+                } else if self.tab == 1 {
+                    (ctx.content_rect().width() * 0.33).clamp(308., 420.)
+                } else {
+                    318.
+                })
                 .resizable(false)
                 .frame(frame())
                 .show(ctx, |ui| {
                     ScrollArea::vertical()
-                        .id_salt(("inspect", self.tab, self.ctl.review))
+                        .id_salt((
+                            "inspect",
+                            self.tab,
+                            self.ctl.review,
+                            self.nav.files,
+                            self.desk.design,
+                            self.nav.records,
+                        ))
                         .show(ui, |ui| {
                             if self.ctl.review {
                                 self.output(ui, &points);
                             } else {
                                 match self.tab {
                                     0 => {
-                                        ui.horizontal(|ui| {
-                                            ui.selectable_value(&mut self.desk.design, 0, "文字");
-                                            ui.selectable_value(&mut self.desk.design, 1, "物件");
-                                            ui.selectable_value(&mut self.desk.design, 2, "針法");
-                                            if self.p.layers.get(self.chosen).is_some_and(|l| {
+                                        if self.nav.files {
+                                            self.files(ui);
+                                            return;
+                                        }
+                                        let repair =
+                                            self.p.layers.get(self.chosen).is_some_and(|l| {
                                                 l.source.is_none()
                                                     && (l.original.is_some() || l.modified)
                                                     && !l.locked
-                                            }) {
+                                            });
+                                        if repair {
+                                            ui.horizontal(|ui| {
+                                                ui.selectable_value(
+                                                    &mut self.desk.design,
+                                                    1,
+                                                    "尺寸與方向",
+                                                );
                                                 ui.selectable_value(
                                                     &mut self.desk.design,
                                                     3,
-                                                    "重建",
+                                                    "重建 DST",
                                                 );
-                                            } else if self.desk.design == 3 {
-                                                self.desk.design = 1;
-                                            }
-                                        });
+                                            });
+                                        } else if self.desk.design == 3 {
+                                            self.desk.design = 1;
+                                        }
                                         if self.desk.design == 0 {
                                             self.tools(ui)
                                         } else {
                                             if self.desk.design == 1 {
                                                 self.properties(ui);
                                             }
-                                            self.workshop(ui);
+                                            if self.desk.design == 1 {
+                                                ui.collapsing(
+                                                    "輪廓、節點與特殊工法",
+                                                    |ui| self.workshop(ui),
+                                                );
+                                            } else {
+                                                self.workshop(ui);
+                                            }
                                             if self.desk.design == 1
                                                 && self
                                                     .p
@@ -89,10 +111,43 @@ impl Studio {
                                         }
                                     }
                                     1 => self.batch_panel(ui),
-                                    3 => self.color_editor(ui),
-                                    4 => self.line_editor(ui),
+                                    4 => {
+                                        ui.horizontal(|ui| {
+                                            ui.selectable_value(
+                                                &mut self.nav.connections,
+                                                false,
+                                                "手畫走線",
+                                            );
+                                            ui.selectable_value(
+                                                &mut self.nav.connections,
+                                                true,
+                                                "物件間接線",
+                                            );
+                                        });
+                                        if self.nav.connections {
+                                            self.route_list(ui)
+                                        } else {
+                                            self.line_editor(ui)
+                                        }
+                                    }
                                     _ => {
-                                        self.inspect(ui, points.as_deref().unwrap_or_default());
+                                        ui.horizontal(|ui| {
+                                            ui.selectable_value(
+                                                &mut self.nav.records,
+                                                false,
+                                                "定位與修整",
+                                            );
+                                            ui.selectable_value(
+                                                &mut self.nav.records,
+                                                true,
+                                                "指令清單",
+                                            );
+                                        });
+                                        if self.nav.records {
+                                            self.records(ui)
+                                        } else {
+                                            self.inspect(ui, points.as_deref().unwrap_or_default())
+                                        }
                                     }
                                 }
                             }
@@ -106,7 +161,7 @@ impl Studio {
                     self.timeline(ui, points.as_deref().unwrap_or_default());
                 });
         }
-        if !focus && self.tab != 1 && self.tab != 2 && !review {
+        if !focus && self.tab == 3 && !review {
             TopBottomPanel::bottom("rail")
                 .frame(frame())
                 .show(ctx, |ui| self.rail(ui, &points));
@@ -116,8 +171,12 @@ impl Studio {
                 Frame::new()
                     .fill(if self.tab == 1 && !review {
                         Color32::from_rgb(240, 246, 249)
-                    } else {
+                    } else if self.tab == 2 && !review {
                         BG
+                    } else if self.tab == 3 && !review {
+                        Color32::from_rgb(245, 244, 250)
+                    } else {
+                        Color32::from_rgb(239, 244, 242)
                     })
                     .inner_margin(16),
             )
@@ -128,7 +187,7 @@ impl Studio {
                     self.table(ui)
                 } else {
                     if let Err(e) = &points {
-                        ui.colored_label(ORANGE, e.to_string());
+                        ui.colored_label(warn(ui), e.to_string());
                     }
                     self.canvas(ui, points.as_deref().unwrap_or_default());
                 }
@@ -251,10 +310,10 @@ impl Studio {
                             && !layer.points.is_empty();
                         add = ui.add_enabled(ready, Button::new("加入目前預覽")).clicked();
                         if !ready && stale {
-                            ui.colored_label(ORANGE, "參數已改，請重新描圖");
+                            ui.colored_label(warn(ui), "參數已改，請重新描圖");
                         }
                         if !self.bench.preview_error.is_empty() {
-                            ui.colored_label(ORANGE, &self.bench.preview_error);
+                            ui.colored_label(warn(ui), &self.bench.preview_error);
                         }
                     });
                     if !self.bench.preview_error.is_empty() || self.bench.tracing.is_some() {
@@ -424,26 +483,44 @@ impl Studio {
                     } else {
                         Color32::WHITE
                     };
-                    if ui
-                        .add_sized(
-                            [w, 32.],
-                            Button::new(
-                                RichText::new(format!("{:02}   ·   {n}", i + 1))
-                                    .color(ink)
-                                    .strong(),
-                            )
-                            .fill(c),
+                    let block = ui.add_sized(
+                        [w, 34.],
+                        Button::new(
+                            RichText::new(format!("{:02}   ·   {n}", i + 1))
+                                .color(ink)
+                                .strong(),
                         )
-                        .clicked()
-                    {
+                        .fill(c),
+                    );
+                    let cursor = self.progress * v.len() as f32;
+                    if n > 0 && cursor >= s[0] as f32 && cursor <= s[1] as f32 {
+                        let x = block.rect.left()
+                            + block.rect.width() * (cursor - s[0] as f32) / n as f32;
+                        ui.painter()
+                            .vline(x, block.rect.y_range(), Stroke::new(2_f32, ink));
+                    }
+                    if block.clicked() {
                         self.locate(s[0], v.len())
                     }
                 }
             });
         });
     }
+    pub(super) fn clear_cursor(&mut self) {
+        self.ctl.automatic = false;
+        self.ctl.hotspot = None;
+        self.bench.link = None;
+    }
+    pub(super) fn pause_at_cursor(&mut self, total: usize) {
+        self.play = false;
+        let current = (self.progress * total as f32).round() as usize;
+        if self.tab == 2 && !self.ctl.review && current > 0 {
+            self.locate(current - 1, total);
+        }
+    }
     pub(super) fn locate(&mut self, at: usize, total: usize) {
         self.play = false;
+        self.ctl.automatic = false;
         self.ctl.hotspot = Some(at);
         self.bench.link = None;
         if let Some((layer, point)) = self.p.source_at(at) {
@@ -451,6 +528,7 @@ impl Studio {
             self.point = point;
             self.ctl.overwrite = false;
         } else {
+            self.ctl.automatic = true;
             self.bench.link = self.p.link_at(at);
             if let Some(i) = self.bench.link {
                 self.chosen = i;
@@ -475,10 +553,10 @@ impl Studio {
                 .color(ORANGE),
         );
         ui.horizontal(|ui| {
-            if ui.button("前一針").clicked() {
+            if tool(ui, "prev", "前一針").clicked() {
                 self.locate(cur.saturating_sub(2), v.len())
             }
-            if ui.button("後一針").clicked() {
+            if tool(ui, "next", "後一針").clicked() {
                 self.locate(cur.min(v.len() - 1), v.len())
             }
         });
@@ -514,14 +592,34 @@ impl Studio {
             ));
         }
         ui.separator();
-        ui.strong("編輯來源物件");
-        for (i, l) in self.p.layers.iter().enumerate() {
-            if ui.selectable_value(&mut self.chosen, i, &l.name).clicked() {
-                self.point = 0;
-                self.ctl.overwrite = false
+        ui.collapsing("編輯來源物件", |ui| {
+            for (i, l) in self.p.layers.iter().enumerate() {
+                if ui.selectable_value(&mut self.chosen, i, &l.name).clicked() {
+                    self.point = 0;
+                    self.ctl.automatic = false;
+                    self.ctl.hotspot = None;
+                    self.bench.link = None;
+                    self.ctl.overwrite = false
+                }
             }
+        });
+        if self.play {
+            ui.small("暫停後即可編輯目前針點。");
+        } else if self.ctl.automatic {
+            if let Some(i) = self.bench.link {
+                ui.label("自動接線，請到走線設定修改。");
+                if ui.button(format!("編輯第 {} 件接線", i + 1)).clicked() {
+                    self.chosen = i;
+                    self.tab = 4;
+                    self.nav.connections = true;
+                    self.clear_cursor();
+                }
+            } else {
+                ui.label("自動回原點，請移到前一針或選取來源物件。");
+            }
+        } else {
+            self.layer(ui);
         }
-        self.layer(ui);
     }
     pub(super) fn drag_needle(&mut self, r: &Response, paint: &Painter, mid: Pos2, k: f32) {
         let Some(l) = self.p.layers.get(self.chosen) else {
@@ -549,6 +647,7 @@ impl Studio {
                 .min_by(|a, b| a.1.total_cmp(&b.1))
             {
                 self.point = i;
+                self.ctl.hotspot = None;
                 if r.drag_started() {
                     self.checkpoint();
                     self.ctl.drag = Some((self.chosen, i));
@@ -681,7 +780,7 @@ impl Studio {
     }
     fn batch_panel(&mut self, ui: &mut Ui) {
         title(ui, "工單設定");
-        if ui.button("匯入 CSV 或 Excel").clicked()
+        if tool(ui, "folder", "匯入 CSV 或 Excel").clicked()
             && let Some(p) = FileDialog::new()
                 .add_filter("名單", &["csv", "xlsx"])
                 .pick_file()
@@ -698,21 +797,23 @@ impl Studio {
         if primary(ui, "逐件預檢") {
             self.run_batch(false)
         }
-        if ui
-            .button("逐件樣張與配線表 ZIP")
-            .on_hover_text("包含全部勾選列與姓名，請保存在私人資料夾。")
-            .clicked()
-        {
-            self.desk.print = true;
-        }
-        if ui.button("另存本機檢查表").clicked()
-            && let Some(p) = FileDialog::new().set_file_name("Report.csv").save_file()
-        {
-            self.notify(
-                batch::report(&self.p.rows, &p.with_extension("csv")),
-                "已儲存，請妥善保管個資",
-            )
-        }
+        ui.collapsing("樣張與報告", |ui| {
+            if ui
+                .button("逐件樣張與配線表 ZIP")
+                .on_hover_text("包含全部勾選列與姓名，請保存在私人資料夾。")
+                .clicked()
+            {
+                self.desk.print = true;
+            }
+            if ui.button("另存本機檢查表").clicked()
+                && let Some(p) = FileDialog::new().set_file_name("Report.csv").save_file()
+            {
+                self.notify(
+                    batch::report(&self.p.rows, &p.with_extension("csv")),
+                    "已儲存，請妥善保管個資",
+                )
+            }
+        });
         if let Some((i, v)) = self.ctl.preview.take()
             && let Some(r) = self.p.rows.get(i)
         {
@@ -745,13 +846,12 @@ impl Studio {
             self.ctl.preview = Some((i, v));
         }
         ui.separator();
-        self.tools(ui);
+        ui.collapsing("共用排版與字型", |ui| self.tools(ui));
         ui.small("共用圖案保留，請勿將範例姓名留在工作台。個別排版可在表格中設定。");
     }
     fn table(&mut self, ui: &mut Ui) {
-        *ui.visuals_mut() = eg::Visuals::light();
         ui.visuals_mut().override_text_color = Some(Color32::from_rgb(22, 48, 67));
-        ui.visuals_mut().selection.bg_fill = Color32::from_rgb(173, 228, 216);
+        ui.visuals_mut().selection.bg_fill = Color32::from_rgb(215, 231, 255);
         ui.visuals_mut().extreme_bg_color = Color32::WHITE;
         let bad = |r: &Row| r.hold || r.issue.starts_with("異常") || r.issue.starts_with("未送出");
         let ok = |r: &Row| !bad(r) && !r.done && !r.issue.is_empty();
@@ -816,6 +916,17 @@ impl Studio {
                     }
                 }
             }
+            if ui
+                .button("只選通過列")
+                .on_hover_text("從全表勾選最近預檢通過且未完成的列，輸出時會重新檢查")
+                .clicked()
+            {
+                for r in &mut self.p.rows {
+                    if !r.done {
+                        r.selected = ok(r);
+                    }
+                }
+            }
             ui.label(format!(
                 "待送 {} 筆（含隱藏列）",
                 self.p.rows.iter().filter(|r| r.selected && !r.done).count()
@@ -856,7 +967,7 @@ impl Studio {
                     ui.push_id(i, |ui| {
                         Frame::new()
                             .fill(if self.ctl.preview.as_ref().is_some_and(|a| a.0 == i) {
-                                Color32::from_rgb(217, 241, 237)
+                                Color32::from_rgb(222, 235, 254)
                             } else {
                                 Color32::WHITE
                             })
@@ -980,6 +1091,12 @@ impl Studio {
                 self.nav.query = "針位".into();
             }
             self.nav.focus = scene == "Z";
+            self.nav.guide = scene == "B";
+            self.nav.files = scene == "J";
+            self.nav.records = scene == "H";
+            if scene == "S" {
+                self.desk.design = 1;
+            }
             self.p = p;
             self.p.sync_colors();
             self.ctl.review = scene == "O" || scene == "X";
@@ -1016,6 +1133,10 @@ impl Studio {
                 self.desk.line.knots = vec![[-340, -185], [-140, -222], [140, -222], [340, -185]];
             }
             self.chosen = self.p.layers.len().saturating_sub(1);
+            if scene == "B" {
+                self.chosen = 1;
+                self.desk.design = 1;
+            }
             if scene == "P" || scene == "V" {
                 self.chosen = 0;
                 self.desk.design = if scene == "P" { 2 } else { 1 };
@@ -1042,9 +1163,18 @@ impl Studio {
                 "C" => 1,
                 "T" => 3,
                 "R" => 4,
-                "E" => 2,
+                "E" | "H" => 2,
                 _ => 0,
             };
+            if self.tab == 2 {
+                self.ctl.last_tab = 2;
+                self.progress = 0.65;
+                if let Ok(v) =
+                    route(&self.p.layers, &self.p.profile).and_then(|v| expand(&v, self.p.trim))
+                {
+                    self.pause_at_cursor(v.len());
+                }
+            }
             if self.tab == 1
                 && let Some(r) = self.p.rows.first()
                 && let Ok((b, _)) = self.p.compose(r, FONT)
@@ -1053,4 +1183,32 @@ impl Studio {
             }
         }
     }
+}
+
+#[test]
+fn playback_and_source_cursor() {
+    let mut app = Studio::new();
+    app.tab = 2;
+    app.p.layers = vec![Layer::new(
+        "測試",
+        vec![
+            Point::new(5, 0, Kind::Jump),
+            Point::new(5, 0, Kind::Sew),
+            Point::new(15, 0, Kind::Sew),
+        ],
+    )];
+    let v = expand(&route(&app.p.layers, &app.p.profile).unwrap(), app.p.trim).unwrap();
+    let i = (0..v.len())
+        .find(|&i| app.p.source_at(i) == Some((0, 2)))
+        .unwrap();
+    app.progress = (i + 1) as f32 / v.len() as f32;
+    app.play = true;
+    app.pause_at_cursor(v.len());
+    assert!(!app.play && !app.ctl.automatic);
+    assert_eq!(app.point, 2);
+    app.progress = 1.;
+    app.pause_at_cursor(v.len());
+    assert!(app.ctl.automatic);
+    app.locate(i, v.len());
+    assert!(!app.ctl.automatic);
 }
