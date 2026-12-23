@@ -270,7 +270,7 @@ impl Studio {
                 .as_deref()
                 .context("此專案使用外部字型，請重新指定")
         } else {
-            Ok(FONT)
+            Ok(TC)
         }
     }
     fn add(&mut self, l: Result<Layer>) {

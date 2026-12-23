@@ -1400,8 +1400,8 @@ impl Studio {
                 "SAM" => {
                     self.nav.files = true;
                     let style = stitch_design::model::Style::default();
-                    let mut first = lettering("山", &style, FONT).unwrap();
-                    let second = lettering("海", &style, FONT).unwrap();
+                    let mut first = lettering("山", &style, TC).unwrap();
+                    let second = lettering("海", &style, TC).unwrap();
                     let last = *first.points.last().unwrap();
                     first.points.push(Point::new(last.x, last.y, Kind::Color));
                     first.points.extend(second.points.into_iter().map(|mut p| {
@@ -1428,7 +1428,7 @@ impl Studio {
             }
             if self.tab == 1
                 && let Some(r) = self.p.rows.first()
-                && let Ok((b, _)) = self.p.compose(r, FONT)
+                && let Ok((b, _)) = self.p.compose(r, TC)
             {
                 self.ctl.preview = Some((0, read(&b).unwrap().points));
             }

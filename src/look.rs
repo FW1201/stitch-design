@@ -98,10 +98,12 @@ pub(super) fn on_thread(c: Color32) -> Color32 {
     }
 }
 
+/// The built-in font, embedded once for the whole interface. `FONT` is copied wherever it is used.
+pub(super) static TC: &[u8] = FONT;
 /// Fonts, text sizes and spacing. Runs once at start-up.
 pub(super) fn setup(ctx: &eg::Context) {
     let mut f = FontDefinitions::default();
-    let mut face = FontData::from_static(FONT);
+    let mut face = FontData::from_static(TC);
     face.tweak.y_offset_factor = -0.04;
     f.font_data.insert("TC".into(), face.into());
     for family in [FontFamily::Proportional, FontFamily::Monospace] {
