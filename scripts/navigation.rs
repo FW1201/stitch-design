@@ -194,6 +194,53 @@ mod ui_smoke {
         }
     }
     #[test]
+    fn full_menu_navigation_matching_and_letters() {
+        use std::fs;
+        use stitch_design::dst::{Kind, Point, encode};
+        use stitch_design::matching::Comparison;
+        let temp = tempfile::tempdir().unwrap();
+        let old = temp.path().join("CARD.PXP");
+        fs::write(&old, b"000020 AutoStitch PXP").unwrap();
+        let a = temp.path().join("FIRST.DST");
+        let b = temp.path().join("SECOND.DST");
+        let mut pts = vec![Point::new(0, 0, Kind::Sew), Point::new(30, 30, Kind::Sew)];
+        fs::write(&a, encode(&pts, "FIRST", 4).unwrap()).unwrap();
+        pts.extend([
+            Point::new(30, 30, Kind::Trim),
+            Point::new(0, 40, Kind::Jump),
+            Point::new(0, 40, Kind::Sew),
+            Point::new(30, 5, Kind::Sew),
+        ]);
+        fs::write(&b, encode(&pts, "SECOND", 4).unwrap()).unwrap();
+        for size in [vec2(1000., 650.), vec2(1240., 800.)] {
+            let mut r = Run::new(size);
+            r.a.p.layers.clear();
+            let c = Comparison::scan(old.clone(), vec![a.clone(), b.clone()]).unwrap();
+            r.a.bench.comparison = Some(picker::Picker::fixture(c));
+            r.click("加入目前作品", false);
+            assert!(r.a.p.layers.is_empty());
+            r.click("已核對此作品", true);
+            r.click("SECOND.DST", false);
+            r.click("加入目前作品", false);
+            assert!(r.a.p.layers.is_empty());
+            r.click("已核對此作品", true);
+            r.click("加入目前作品", false);
+            assert!(r.a.bench.comparison.is_none());
+            assert_eq!(
+                r.a.p.layers[0].original.as_deref(),
+                Some(fs::read(&b).unwrap().as_slice())
+            );
+            r.a.bench.review = Some(assist::Review::sampler(&r.a.p.layers[0]));
+            r.click("換色與剪線", false);
+            assert!(r.frame(vec![]).iter().any(|(s, _)| s.contains("／ 2 段")));
+            r.click("合併下一筆畫", false);
+            assert!(r.frame(vec![]).iter().any(|(s, _)| s.contains("／ 1 段")));
+            r.click("重設分段", false);
+            assert!(r.frame(vec![]).iter().any(|(s, _)| s.contains("／ 2 段")));
+            println!("passed {size:?} · choose, re-confirm, import and regroup");
+        }
+    }
+    #[test]
     fn full_menu_navigation() {
         for size in [vec2(1000., 650.), vec2(1240., 800.)] {
             let mut r = Run::new(size);

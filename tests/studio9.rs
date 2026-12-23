@@ -239,3 +239,89 @@ fn ranking_and_changed_source() {
     fs::write(old, b"changed").unwrap();
     assert!(v.confirm(0).is_err());
 }
+
+#[test]
+fn fill_axes_and_negative_coordinates() {
+    for exchange in [true, false] {
+        for sign in [1, -1] {
+            for n in 4..=25 {
+                let mut pts = rows(n);
+                for p in &mut pts {
+                    p.x *= sign;
+                    if exchange {
+                        std::mem::swap(&mut p.x, &mut p.y);
+                    }
+                    p.x -= 75;
+                    p.y -= 45;
+                }
+                let original = Rows::detect(&pts).unwrap();
+                for pitch in [0.25, 0.4, 0.7, 1.] {
+                    let rebuilt = original.rebuild(pitch, 2.5, true).unwrap();
+                    assert_eq!(rebuilt.first(), pts.first());
+                    assert_eq!(rebuilt.last(), pts.last());
+                    let target = Rows::detect(&rebuilt).unwrap();
+                    assert_eq!(target.count() % 2, n % 2);
+                    let mut routed = vec![Point::new(rebuilt[0].x, rebuilt[0].y, Kind::Jump)];
+                    routed.extend_from_slice(&rebuilt);
+                    let encoded = encode(&routed, "AXIS", 4).unwrap();
+                    assert_eq!(
+                        stats(&read(&encoded).unwrap().points).stitches,
+                        rebuilt.len()
+                    );
+                }
+            }
+        }
+    }
+}
+#[test]
+fn matching_flips_only_the_reference() {
+    let dir = tempfile::tempdir().unwrap();
+    let source = dir.path().join("mock.PFD");
+    let path = dir.path().join("TEST.DST");
+    let raw = vec![
+        Point::new(-50, 50, Kind::Sew),
+        Point::new(50, 50, Kind::Sew),
+        Point::new(-50, 50, Kind::Jump),
+        Point::new(-50, 50, Kind::Sew),
+        Point::new(-50, -50, Kind::Sew),
+    ];
+    let data = encode(&raw, "SHAPE", 4).unwrap();
+    let decoded = read(&data).unwrap();
+    let mask = silhouette(&decoded.points).unwrap();
+    let mut img = b"AS98\x1a".to_vec();
+    for row in mask.as_chunks::<48>().0.iter().rev() {
+        for v in row {
+            img.extend([if *v { 0 } else { 255 }; 3]);
+        }
+    }
+    img.push(1);
+    fs::write(&source, img).unwrap();
+    fs::write(&path, &data).unwrap();
+    let c = Comparison::scan(source, vec![path]).unwrap();
+    assert!(c.choices[0].score.unwrap().1);
+    assert_eq!(c.confirm(0).unwrap().original.unwrap(), data);
+}
+#[test]
+fn curved_patch_limits_and_lock() {
+    let mut layer = Line {
+        knots: vec![[-130, 0], [0, 100], [130, 0], [0, -100]],
+        smooth: true,
+        closed: true,
+        ..Default::default()
+    }
+    .build()
+    .unwrap();
+    let mut p = project(layer.clone());
+    let (q, svg) = Applique::default().make(&p, 0).unwrap();
+    assert!(std::str::from_utf8(&svg).unwrap().contains("<polygon"));
+    assert_eq!(
+        stats(&read(&q.output("OVAL").unwrap()).unwrap().points).changes,
+        2
+    );
+    layer.locked = true;
+    p.layers[0] = layer;
+    assert!(Applique::default().make(&p, 0).is_err());
+    p.layers[0].locked = false;
+    p.layers[0].modified = true;
+    assert!(Applique::default().make(&p, 0).is_err());
+}
