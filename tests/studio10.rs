@@ -253,3 +253,160 @@ fn fit_rotated_group_and_fail_safely() {
     p.layers[1].locked = true;
     assert!(p.fit_sewn(&[0, 1], [24., 16.], 90., 4, true, true).is_err());
 }
+
+#[test]
+fn registered_stages_with_twelve_holes() {
+    use std::io::{Cursor, Read};
+    let mut layers = vec![rect(0, 220, 160)];
+    for y in [-90, 0, 90] {
+        for x in [-150, -50, 50, 150] {
+            let mut hole = rect(x, 25, 25);
+            hole.y = y;
+            layers.push(hole);
+        }
+    }
+    let p = project(layers);
+    let (mut q, svg) = Applique {
+        allowance: 0.4,
+        triple: true,
+        ..Default::default()
+    }
+    .make_set(&p, &(0..13).collect::<Vec<_>>())
+    .unwrap();
+    assert_eq!(q.layers.len(), 39);
+    assert_eq!(
+        String::from_utf8(svg).unwrap().matches("<polygon").count(),
+        13
+    );
+    q.profile.center = true;
+    q.profile.offset = [5, -7];
+    for angle in 0..4 {
+        for mirror in [true, false] {
+            q.profile.angle = angle;
+            q.profile.mirror_x = mirror;
+            let complete = read(&q.output("SET").unwrap()).unwrap().points;
+            let mut zip = zip::ZipArchive::new(Cursor::new(q.stages("PART").unwrap())).unwrap();
+            assert_eq!(zip.len(), 4);
+            let mut actual = vec![];
+            for i in 1..=3 {
+                let mut raw = vec![];
+                zip.by_name(&format!("PART{i}.DST"))
+                    .unwrap()
+                    .read_to_end(&mut raw)
+                    .unwrap();
+                let pts = read(&raw).unwrap().points;
+                assert_eq!(stats(&pts).end, (0, 0));
+                assert_eq!(stats(&pts).changes, 0);
+                actual.extend(pts.into_iter().filter(|p| p.op == Kind::Sew));
+            }
+            assert_eq!(
+                actual,
+                complete
+                    .into_iter()
+                    .filter(|p| p.op == Kind::Sew)
+                    .collect::<Vec<_>>()
+            );
+        }
+    }
+}
+#[test]
+fn all_eight_thumbnail_orientations_are_read_only() {
+    let dir = tempfile::tempdir().unwrap();
+    let old = dir.path().join("REF.PFD");
+    let dst = dir.path().join("ART.DST");
+    let layer = Line {
+        knots: vec![[-60, -60], [-60, 60], [60, 60], [60, 0], [12, 0], [12, 30]],
+        ..Default::default()
+    }
+    .build()
+    .unwrap();
+    let raw = encode(&layer.points, "SHAPE", 4).unwrap();
+    std::fs::write(&dst, &raw).unwrap();
+    let mask = silhouette(&read(&raw).unwrap().points).unwrap();
+    for rot in 0..4 {
+        for flip in [false, true] {
+            let mut reference = b"AS98\x1a".to_vec();
+            for y in 0..48 {
+                for x in 0..48 {
+                    let (mut a, mut b) = (x, y);
+                    for _ in 0..rot {
+                        (a, b) = (47 - b, a);
+                    }
+                    if flip {
+                        b = 47 - b;
+                    }
+                    reference.extend([if mask[a + b * 48] { 0 } else { 255 }; 3]);
+                }
+            }
+            reference.push(0);
+            std::fs::write(&old, &reference).unwrap();
+            let cmp = Comparison::scan(old.clone(), vec![dst.clone()]).unwrap();
+            let c = &cmp.choices[0];
+            assert_eq!((c.quarter_turns, c.score.unwrap().1), (rot, flip));
+            assert_eq!(c.reference_view(cmp.mask.as_ref().unwrap()), mask);
+            assert_eq!(
+                cmp.confirm(0).unwrap().original.as_deref(),
+                Some(raw.as_slice())
+            );
+            assert_eq!(std::fs::read(&old).unwrap(), reference);
+        }
+    }
+}
+#[test]
+#[ignore = "requires local operator samples"]
+fn local_fill_scan() {
+    let mut counts = [0usize; 8];
+    let root = std::env::var_os("STITCH_LOCAL_SAMPLES").unwrap();
+    for item in std::fs::read_dir(root).unwrap() {
+        let path = item.unwrap().path();
+        if path.is_symlink()
+            || !path.is_file()
+            || !path
+                .file_name()
+                .unwrap_or_default()
+                .to_string_lossy()
+                .to_ascii_lowercase()
+                .ends_with(".dst")
+        {
+            continue;
+        }
+        let raw = std::fs::read(&path).unwrap();
+        let pts = read(&raw).unwrap().points;
+        let ranges = fills(&pts);
+        counts[0] += 1;
+        counts[1] += usize::from(!ranges.is_empty());
+        counts[2] += ranges.len();
+        let l = Layer::new("test", pts);
+        let mut cursor = 0;
+        for r in &ranges {
+            assert!(cursor <= r.start);
+            cursor = r.end;
+            assert!(Rows::detect(&l.points[r.clone()]).is_ok());
+            if let Ok(q) = l.refit_fills(std::slice::from_ref(r), 0.4, 2., true) {
+                assert!(q.points.starts_with(&l.points[..=r.start]));
+                assert!(q.points.ends_with(&l.points[r.end - 1..]));
+                counts[3] += 1;
+            }
+        }
+        let columns = stitch_design::repair::candidates(&l.points);
+        counts[4] += usize::from(!columns.is_empty());
+        counts[5] += columns.len();
+        let mut p = project(vec![l]);
+        p.profile.max_stitch = 10.;
+        for angle in [0., 12.] {
+            if let Ok((q, _)) = p.fit_sewn(&[0], [75., 40.], angle, 4, true, true) {
+                let [x, y, u, v] = q.sewn_box(&[0]).unwrap();
+                assert!(u - x <= 750 && v - y <= 400);
+                let plan = q.planned(&q.layers).unwrap();
+                let out = read(&encode(&plan, "FIT", 4).unwrap()).unwrap();
+                assert_eq!(stats(&out.points).end, (0, 0));
+                counts[if angle == 0. { 6 } else { 7 }] += 1;
+            }
+        }
+        assert_eq!(raw, std::fs::read(&path).unwrap());
+    }
+    assert!(counts[0] > 0);
+    println!(
+        "files / fill files / fills / rebuilt / satin files / satins / fit 0 / fit 12: {counts:?}"
+    );
+}

@@ -1,0 +1,41 @@
+<!doctype html><html lang="zh-Hant-TW"><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>名牌與配線練習 · Stitch Design 0.10</title>
+<style>
+*{box-sizing:border-box}body{font:17px/1.7 system-ui,"PingFang TC","Microsoft JhengHei",sans-serif;background:#f1f6f6;color:#143137;margin:0;overflow-wrap:anywhere}
+main{max-width:1160px;padding:28px 4%;margin:auto}header,nav{display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap}
+h1,h2{line-height:1.35;margin:.4em 0}h1{font-size:clamp(26px,4vw,38px)}h2{font-size:clamp(22px,3vw,28px)}
+a,small,header{color:#006454;font-weight:650}nav a{padding:9px 13px;background:#086454;color:white;border-radius:7px;text-decoration:none;flex:auto;text-align:center}
+nav a:hover{background:#123b35}a:focus-visible,summary:focus-visible{outline:3px solid #d47817;outline-offset:3px}
+section{margin:24px 0;padding:22px 3%;background:white;border:1px solid #c9dcd8;border-radius:14px;scroll-margin:10px}
+.two{display:grid;grid-template-columns:4fr 6fr;gap:22px;align-items:center;margin:1em 0}
+ol{margin:0;padding-left:1.55em}li{margin:.3em 0}li::marker{font-weight:700;color:#007060}
+img{display:block;width:100%;height:auto;border-radius:7px}details{background:#eef6f5;border-radius:8px;padding:9px 16px}summary{cursor:pointer;font-weight:600}
+.back{display:inline-block;margin-top:10px;font-size:.9em}footer{border-left:4px solid #ce7a23;padding-left:1em}
+@media(max-width:840px){.two{display:block}img{margin:1em 0}nav a{font-size:15px;flex:1 1 42%;padding:8px 3px}body{font-size:16px}}
+@media print{body{font-size:11pt;background:white}section{break-before:page;border:0;padding:0}.two{display:block}img{margin:auto;width:80%}nav,.back{display:none}}
+</style><main id="top"><header><b>Stitch Design　／　0.10.0</b><a href="功能清單.html#changes">查詢本版五項功能</a></header>
+<h1>名牌製作與配線練習</h1>
+<p>先完整解壓縮，在程式開啟編號對應的 .stitch 範例。按 ⌘K 或 Ctrl K 查功能編號，點圖可放大。</p>
+<nav><a href="#f018">018　尺寸與留白</a><a href="#f037">037　多段填繡</a><a href="#f109">109　舊檔核對</a><a href="#f110">110　針位與分字</a><a href="#f113">113　雙孔貼布</a></nav><section id="f018">
+    <small>功能 018　／　03 → 05</small><h2>把名牌放進指定尺寸</h2>
+    <div class="two"><ol><li>開啟「03 混合填繡」，進入「尺寸」。</li><li>在「重算向量與走線」勾選依來源重算與維持間距。</li><li>設旋轉 12°、中心定位，再展開「放入指定範圍」，輸入 50 × 26 mm、四邊各留 2 mm。</li><li>按「試算放入範圍」。</li><li>範例的可用範圍是 46 × 22 mm，試算為 108.6%，落針範圍為 43.1 × 22 mm。</li><li>確認後可對照「05 旋轉放入」。</li></ol><a href="10-FIT10.png" aria-label="放大旋轉前後"><img alt="旋轉前後" src="10-FIT10.png" width="1240" height="800"></a></div>
+    <details><summary>使用條件與核對方式</summary><p>範圍限制選取物件旋轉後的落針寬高，不會自動移到繡框中心。「取繡框尺寸」只帶入寬高。試算沿用九點定位，以 20–300% 等比例重算並檢查整件作品的框具設定。重新產生的針路若超出指定尺寸，會從原件降低倍率重算，仍放不下就保留原件。舊 DST 不保證還原製版參數。</p></details>
+    <a class="back" href="#top">回到目錄 ↑</a></section><section id="f037">
+    <small>功能 037　／　03 → 04</small><h2>一次調整多段填繡</h2>
+    <div class="two"><ol><li>重開「03 混合填繡」。</li><li>進入「尺寸 → 重建 DST → 多段填繡一起重排」。</li><li>點指令範圍看原段和結果，勾選兩段。</li><li>設定列距 0.4 mm、針長上限 2 mm，勾選「隔列錯開半針」。</li><li>按「試算勾選段落」，核對後再確認。</li><li>整件從 224 針變成 276 針，可與「04 兩段重排」對照。</li></ol><a href="10-MULTI10.png" aria-label="放大逐段預覽"><img alt="逐段預覽" src="10-MULTI10.png" width="1240" height="800"></a></div>
+    <details><summary>使用條件與核對方式</summary><p>程式會在連續落針中搜尋至少四列、每列至少三個落針的規則段，支援斜向列。重排保留首末落針及末列方向，實際列距會受列數和格點影響。段外指令保持不變，任何勾選段失敗就整批退回。縮放時勾選維持間距可使用同一套辨識，無法重算的部分依補針設定處理。交叉、彎曲和鎖針仍須人工核對。</p></details>
+    <a class="back" href="#top">回到目錄 ↑</a></section><section id="f109">
+    <small>功能 109　／　圖形核對</small><h2>用差異疊圖核對舊檔</h2>
+    <div class="two"><ol><li>進入「物件 → 舊檔與字庫轉入 → 舊檔與 DST 圖形核對」。</li><li>從「圖形核對」選取合成的「側放縮圖.PFD」與 DUO.DST、HOLE10.DST。</li><li>選擇 DUO.DST，舊檔縮圖會右轉 90°。</li><li>核對尺寸、方向及針數，再勾選確認並加入。</li><li>更換候選需重勾。</li></ol><a href="10-MATCH10.png" aria-label="放大三欄差異疊圖"><img alt="三欄差異疊圖" src="10-MATCH10.png" width="1240" height="800"></a></div>
+    <details><summary>使用條件與核對方式</summary><p>支援一份來源與 1–60 份 DST，DST 合計上限 24 MB。可讀的 AS98 灰階縮圖依四種直角方向及其上下翻轉比對。白色代表重疊、藍色只在舊檔、橘色只在 DST。排序分數容許一格偏差，前兩名差距小於 3 個百分點時提示複核。100% 也不能證明同一檔案。只轉入所選 DST 的原方向針跡。無圖時依檔名人工核對，未解讀 PXP 或 PFD 的私有物件。</p></details>
+    <a class="back" href="#top">回到目錄 ↑</a></section><section id="f110">
+    <small>功能 110　／　06 ＋ Needles.csv</small><h2>保留相近線色的區別</h2>
+    <div class="two"><ol><li>開啟「06 相近線色」，在「配線 → 品牌線卡與常用線庫 → 依機台現有針位配色」匯入 Needles.csv。</li><li>「逐色最近」會讓兩個近似綠色共用針位。</li><li>選「不同色分針」，比對新線色及 ΔE₀₀。</li><li>線色差異超過門檻會取消勾選，請改配適合的線或保留原線。</li></ol><a href="10-RACK10.png" aria-label="放大針位配色"><img alt="針位配色" src="10-RACK10.png" width="1240" height="800"></a></div>
+    <details><summary>使用條件與核對方式</summary><p>分針按每種原始 RGB 算一次色差，選擇總色差最小的獨立針位組合。相同 RGB 共用建議，材質和粗細另行核對。原色多於裝線針位時提示補線。兩個按鈕均會重新計算並取代目前手動建議。門檻用於篩選，可手動勾選。針位保存在專案，DST 僅保留換色。</p><p>從「物件 → 舊檔與字庫轉入 → 整張字樣轉字庫」選取字形段。若連在一起的兩個字缺少剪線，展開「手動分字」，指定最後一個屬於左段的指令，檢視左右預覽再切開。兩邊至少各有兩個不同位置的落針。只略過分界處的移框或剪線。可合併相鄰筆畫或重設分段。僅使用有權轉製的字樣，未提供私有字型直讀。</p></details>
+    <a class="back" href="#top">回到目錄 ↑</a></section><section id="f113">
+    <small>功能 113　／　01 → 02</small><h2>製作有孔貼布</h2>
+    <div class="two"><ol><li>開啟「01 雙孔名牌」，在物件清單全選三件。</li><li>切至「尺寸 → 輪廓、節點與特殊工法 → 閉合線製作貼布」。</li><li>使用預設參數預覽，先另存 1:1 裁片 SVG，再確認替換。</li><li>結果為 9 個可編輯物件、695 針、2 次換色，可對照「02 雙孔貼布」。</li><li>只有這三個色段時可使用「檢查與輸出 → 分段貼布」。</li></ol><a href="10-HOLE10.png" aria-label="放大貼布三段"><img alt="貼布三段" src="10-HOLE10.png" width="1240" height="800"></a></div>
+    <details><summary>使用條件與核對方式</summary><p>依物件順序先選外框，後續連續選最多 12 個獨立孔，同一色段與群組，全部為未修改、未鎖定且可見的閉合走線。每條原線最多 512 節點，整組取樣合計上限 4,096 點。孔的固定線往外移，裁片外放時孔縮小。輪廓相交、相切、巢狀或包邊偏移碰撞會拒絕。列印 SVG 選 100% 並實測裁片，按順序手動換料。沒有自動停機與附件控制。</p></details>
+    <a class="back" href="#top">回到目錄 ↑</a></section>
+<footer>本包為合成練習，請將 DST 留在電腦比對。上機前請核對繡框、方向、起點、剪線和針序，另行試繡。</footer></main></html>
