@@ -71,6 +71,12 @@ jobs:
           name: studio12-${{ matrix.os }}
           path: work/Studio12/*.DST
           if-no-files-found: error
+      - run: cargo run --release --locked --example studio13
+      - uses: actions/upload-artifact@v4
+        with:
+          name: studio13-${{ matrix.os }}
+          path: work/Studio13/*.DST
+          if-no-files-found: error
       - if: runner.os == 'macOS'
         run: bash scripts/package-mac.sh
       - if: runner.os == 'Windows'
@@ -114,7 +120,13 @@ jobs:
       - uses: actions/download-artifact@v4
         with:
           pattern: studio12-*
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: studio13-*
       - run: |
+          for name in FINE13 CLEAR13 QUAD13; do
+            cmp "studio13-macos-latest/$name.DST" "studio13-windows-latest/$name.DST"
+          done
           for name in ANGLE12 STROKE WIDE12 SPLIT12 FRAME12 PATCH12; do
             cmp "studio12-macos-latest/$name.DST" "studio12-windows-latest/$name.DST"
           done

@@ -388,6 +388,21 @@ impl Project {
         density: bool,
         center: bool,
     ) -> Result<Vec<Fitted>> {
+        self.search_angles(ids, target, angle, pivot, redraw, density, center, None)
+    }
+    /// Restrict orientation to a symmetric window around the operator's angle.
+    #[allow(clippy::too_many_arguments)]
+    pub fn search_angles(
+        &self,
+        ids: &[usize],
+        target: [f64; 2],
+        angle: f64,
+        pivot: usize,
+        redraw: bool,
+        density: bool,
+        center: bool,
+        radius: Option<u8>,
+    ) -> Result<Vec<Fitted>> {
         ensure!(
             target.iter().all(|v| (0.1..=2000.).contains(v)) && angle.abs() <= 360. && pivot < 9,
             "請核對可用範圍、定位和角度"
@@ -398,8 +413,14 @@ impl Project {
                 .all(|&i| !self.layers[i].locked && !self.layers[i].hidden),
             "請解除鎖定並選取可見物件"
         );
-        let turns: Vec<f64> = (-5..=6)
-            .map(|k| (angle + 15. * k as f64 + 180.).rem_euclid(360.) - 180.)
+        let (steps, stride) = if let Some(deg) = radius {
+            ensure!(deg <= 15, "細找角度請設在左右 0–15°");
+            (-(deg as i32)..=deg as i32, 1.)
+        } else {
+            (-5..=6, 15.)
+        };
+        let turns: Vec<f64> = steps
+            .map(|k| (angle + stride * k as f64 + 180.).rem_euclid(360.) - 180.)
             .collect();
         let threads = std::thread::available_parallelism().map_or(2, |n| n.get().min(6));
         let mut found = Vec::new();
@@ -430,7 +451,7 @@ impl Project {
         }
         ensure!(
             !found.is_empty(),
-            "12 個方向皆未找到可用倍率。請核對繡框、夾具禁區、定位與尺寸。"
+            "所選方向未找到可用倍率。請核對繡框、夾具禁區、定位與尺寸。"
         );
         // Equal sizes: least turning first, then the one that rises to the right.
         let turn = |f: &Fitted| (f.angle - angle + 180.).rem_euclid(360.) - 180.;

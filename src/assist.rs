@@ -14,6 +14,8 @@ pub(super) struct Review {
     turns: Vec<Fitted>,
     /// The columns as they were found, to undo a split.
     whole: Vec<Range<usize>>,
+    auto_split: Option<Vec<bool>>,
+    near: Vec<(usize, usize, f64)>,
     /// Which part of its original column each range covers.
     share: Vec<[f32; 2]>,
     by_width: bool,
@@ -65,14 +67,14 @@ impl Review {
             let _ = tx.send(f());
         });
         Self {
-            mode: "比較 12 個角度",
+            mode: "角度與倍率",
             search: Some(rx),
             ..Default::default()
         }
     }
     pub(super) fn angles(result: Result<Vec<Fitted>>) -> Self {
         let mut d = Self {
-            mode: "比較 12 個角度",
+            mode: "角度與倍率",
             ..Default::default()
         };
         match result {
@@ -155,6 +157,20 @@ impl Review {
             ..Self::columns(l)
         }
     }
+    pub(super) fn clearance_demo(p: &Project) -> Self {
+        let l = &p.layers[0];
+        let mut d = Self::width_demo(l);
+        d.extra = 0.2;
+        let parts = d
+            .ranges
+            .iter()
+            .map(|r| (r.clone(), [0., 1.]))
+            .collect::<Vec<_>>();
+        let q = l.refit_parts(&parts, Recipe::Width(d.extra)).unwrap();
+        d.near = repair::close_columns(&q.points, &d.ranges, &d.selected).unwrap();
+        d.prepared = Some(p.checked_patch(0, q).unwrap());
+        d
+    }
     pub(super) fn split_demo(l: &Layer) -> Self {
         let mut d = Self::gradient_demo(l);
         d.split(&l.points);
@@ -184,6 +200,26 @@ impl Review {
     }
     /// Cut the ticked columns where the settings do not work.
     fn split(&mut self, points: &[Point]) {
+        // Always start from the original runs. Never re-enable a manually
+        // excluded subrange when new split boundaries straddle it.
+        let omitted: Vec<_> = self
+            .ranges
+            .iter()
+            .zip(&self.selected)
+            .filter(|(_, on)| !**on)
+            .map(|(r, _)| r.clone())
+            .collect();
+        let selected = self.auto_split.get_or_insert_with(|| self.selected.clone());
+        for (r, on) in self.whole.iter().zip(selected.iter_mut()) {
+            let k = self.ranges.partition_point(|x| x.end <= r.start);
+            if self.ranges.get(k) == Some(r) {
+                *on = self.selected[k];
+            }
+        }
+        self.ranges = self.whole.clone();
+        self.selected = selected.clone();
+        self.share = vec![[0., 1.]; self.ranges.len()];
+        self.near.clear();
         let whole = |i: &Self, k: usize| {
             let [a, b] = i.share[k];
             move |[from, to]: [f32; 2]| [a + (b - a) * from, a + (b - a) * to]
@@ -207,6 +243,19 @@ impl Review {
                 next.1.push(place(share));
                 next.2.push(true);
             }
+        }
+        for (r, on) in next.0.iter().zip(&mut next.2) {
+            let k = omitted.partition_point(|x| x.end <= r.start);
+            if omitted.get(k).is_some_and(|x| x.start < r.end) {
+                *on = false;
+            }
+        }
+        if next.0.is_empty() {
+            self.selected.fill(false);
+            self.auto_split = None;
+            self.stale();
+            self.msg = "這組參數無法拆出可重排的範圍。請調整參數再選取。".into();
+            return;
         }
         (self.ranges, self.share, self.selected) = next;
         self.index = self.index.min(self.ranges.len().saturating_sub(1));
@@ -291,6 +340,7 @@ impl Review {
     }
     /// A setting changed, so the last trial no longer counts.
     fn stale(&mut self) {
+        self.near.clear();
         self.tip.clear();
         self.prepared = None;
         self.msg.clear();
@@ -448,7 +498,7 @@ impl Studio {
         true
     }
     pub(super) fn review_edits(&mut self, ctx: &eg::Context) {
-        if self.merge_fonts(ctx) {
+        if self.order_dialog(ctx) || self.merge_fonts(ctx) {
             return;
         }
         let Some(mut d) = self.bench.review.take() else {
@@ -480,7 +530,7 @@ impl Studio {
         let shut = dialog(ctx, id, d.mode, "取消並返回", 560., |ui| {
             if d.waiting.is_some() || d.search.is_some() {
                 let text = if d.search.is_some() {
-                    "正在比較 12 個角度的落針、移框及禁區…"
+                    "正在比較所選角度的落針、移框及禁區…"
                 } else {
                     "正在比較兩個方向的落針、移框及禁區…"
                 };
@@ -499,7 +549,7 @@ impl Studio {
                 }
                 "整張字樣轉字庫" => self.review_letters(ui, &mut d, &mut answer),
                 "包針分段重排" | "填繡分段重排" => self.review_ranges(ui, &mut d),
-                "比較 12 個角度" if !d.turns.is_empty() => review_turns(ui, &mut d),
+                "角度與倍率" if !d.turns.is_empty() => review_turns(ui, &mut d),
                 _ => {}
             }
             self.review_result(ui, &mut d, &mut answer);
@@ -990,6 +1040,12 @@ impl Studio {
             }
             if changed {
                 d.stale();
+                if d.auto_split.is_some() {
+                    d.split(&l.points);
+                }
+            }
+            if d.auto_split.is_some() {
+                small(ui, "已開啟自動重拆。修改參數後請核對勾選範圍。");
             }
         });
         let pts = &l.points[d.ranges[d.index].clone()];
@@ -1038,7 +1094,8 @@ impl Studio {
                 {
                     d.split(&l.points);
                 }
-                if !fill && d.ranges != d.whole && ui.button("還原分段").clicked() {
+                if !fill && d.auto_split.is_some() && ui.button("還原分段").clicked() {
+                    d.auto_split = None;
                     d.ranges = d.whole.clone();
                     d.share = vec![[0., 1.]; d.ranges.len()];
                     d.selected = vec![true; d.ranges.len()];
@@ -1057,8 +1114,7 @@ impl Studio {
                             d.recipe(i).apply(run).is_ok()
                         })
                         .collect();
-                    d.prepared = None;
-                    d.msg.clear();
+                    d.stale();
                     d.tip = format!(
                         "保留 {} 段原針路。請核對勾選項目。",
                         d.selected.iter().filter(|v| !**v).count()
@@ -1078,7 +1134,7 @@ impl Studio {
                 .map(|((r, share), _)| (r.clone(), *share))
                 .collect();
             let layer = if fill {
-                let ranges: Vec<_> = parts.into_iter().map(|p| p.0).collect();
+                let ranges: Vec<_> = parts.iter().map(|p| p.0.clone()).collect();
                 l.refit_fills(&ranges, d.pitch, d.step, d.stagger)
             } else if d.by_width {
                 l.refit_parts(&parts, Recipe::Width(d.extra))
@@ -1086,10 +1142,25 @@ impl Studio {
                 let end = if d.ramp { d.last_pitch } else { d.pitch };
                 l.refit_parts(&parts, Recipe::Pitch(d.pitch, end))
             };
+            d.near.clear();
             match layer.and_then(|layer| self.p.checked_patch(id, layer)) {
                 Ok(p) => {
-                    d.prepared = Some(p);
                     d.msg.clear();
+                    if d.by_width && d.extra > 0. {
+                        let selected = d
+                            .whole
+                            .iter()
+                            .map(|w| {
+                                let i = parts.partition_point(|(r, _)| r.end <= w.start);
+                                parts.get(i).is_some_and(|(r, _)| r.start < w.end)
+                            })
+                            .collect::<Vec<_>>();
+                        match repair::close_columns(&p.layers[id].points, &d.whole, &selected) {
+                            Ok(v) => d.near = v,
+                            Err(e) => d.msg = format!("未完成間距檢查 · {e}"),
+                        }
+                    }
+                    d.prepared = Some(p);
                 }
                 Err(e) => {
                     d.prepared = None;
@@ -1136,6 +1207,49 @@ impl Studio {
                     .err();
             }
         }
+        if !d.near.is_empty() {
+            card(ui, |ui| {
+                caution(
+                    ui,
+                    format!(
+                        "{} 組包針相碰或距離 ≤ 0.2 mm，請減少加寬量或取消勾選。",
+                        d.near.len()
+                    ),
+                );
+                ScrollArea::vertical()
+                    .id_salt("near")
+                    .max_height(2.5 * LINE)
+                    .show_rows(ui, LINE, d.near.len(), |ui, rows| {
+                        for k in rows {
+                            let (i, j, mm) = d.near[k];
+                            let (a, b) = (&d.whole[i], &d.whole[j]);
+                            let text = format!(
+                                "原段 {} ↔ {}　指令 {}–{} ／ {}–{}",
+                                i + 1,
+                                j + 1,
+                                a.start + 1,
+                                a.end,
+                                b.start + 1,
+                                b.end
+                            );
+                            if item(ui, None, &text, &format!("{mm:.2} mm"), false).clicked() {
+                                let pos = if d.ranges[d.index].start < a.end
+                                    && d.ranges[d.index].end > a.start
+                                {
+                                    b
+                                } else {
+                                    a
+                                };
+                                if let Some(idx) =
+                                    d.ranges.iter().position(|r| pos.contains(&r.start))
+                                {
+                                    d.index = idx;
+                                }
+                            }
+                        }
+                    });
+            });
+        }
         if d.prepared.is_none() && d.msg.is_empty() && d.tip.is_empty() {
             return;
         }
@@ -1168,8 +1282,7 @@ impl Studio {
             pad(ui, |ui| fact(ui, "選取範圍", format!("{w:.1} × {h:.1} mm")));
         }
         let a = &next.layers[id];
-        if matches!(d.mode, "尺寸與針數試算" | "放入指定範圍" | "比較 12 個角度")
-        {
+        if matches!(d.mode, "尺寸與針數試算" | "放入指定範圍" | "角度與倍率") {
             let preview = |p: &Project| {
                 let mut pts = vec![];
                 for &i in &ids {
@@ -1315,7 +1428,15 @@ fn range_row(ui: &mut Ui, d: &mut Review, points: &[Point], i: usize, fill: bool
             repair::rails(&points[r.clone()]).map(|mm| format!("同側 {mm:.2} mm"))
         };
         let name = format!("指令 {}–{}　{} 針", r.start + 1, r.end, r.len());
-        let tail = tail.unwrap_or_default();
+        let tail = if d
+            .near
+            .iter()
+            .any(|&(a, b, _)| d.whole[a].contains(&r.start) || d.whole[b].contains(&r.start))
+        {
+            "間距警示".into()
+        } else {
+            tail.unwrap_or_default()
+        };
         if item(ui, None, &name, &tail, d.index == i).clicked() {
             d.index = i;
         }

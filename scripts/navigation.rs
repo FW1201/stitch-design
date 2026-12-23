@@ -116,6 +116,39 @@ mod ui_smoke {
         }
     }
     #[test]
+    fn full_menu_navigation_thirteen() {
+        use stitch_design::{dst::*, model::*};
+        for size in [vec2(1000., 650.), vec2(1240., 800.)] {
+            let mut r = Run::new(size);
+            let mut v = vec![];
+            for y in [0, 17] {
+                v.push(Point::new(-100, y, Kind::Jump));
+                v.extend((0..51).map(|i| Point::new(-100 + i * 4, y + 12 * (i % 2), Kind::Sew)));
+            }
+            r.a.p.layers = vec![Layer::new("間距", v.clone())];
+            r.a.p.sync_colors();
+            r.a.chosen = 0;
+            r.a.bench.review = Some(assist::Review::clearance_demo(&r.a.p));
+            r.click("原段 1 ↔ 2", true);
+            r.click("重排密度", false);
+            assert!(r.visible("確認套用，可復原", false).is_none());
+            r.click("拆開無法重排段", false);
+            r.click("漸變密度", false);
+            r.click("交換疏密", false);
+            assert!(r.reveal("已開啟自動重拆", true).is_some());
+            r.click("還原分段", false);
+            assert_eq!(r.a.p.layers[0].points, v);
+            r.a.bench.review = None;
+            r.a.bench.order = Some(studio::OrderDialog::new(&r.a.bench));
+            r.a.p.profile.batch_change = true;
+            r.click("第 1 色段後", false);
+            assert_eq!(r.a.bench.order.as_ref().unwrap().opts.stops, vec![(1, 0)]);
+            r.click("清空步驟", false);
+            assert!(r.a.bench.order.as_ref().unwrap().opts.stops.is_empty());
+            println!("passed {size:?} · spacing, automatic split and batch stop controls");
+        }
+    }
+    #[test]
     fn full_menu_navigation_twelve() {
         use stitch_design::{dst::*, matching::*, model::*, production::Spool};
         let frame = |x, y, a: i32, b: i32| {
@@ -273,6 +306,11 @@ mod ui_smoke {
             r.frame(vec![button(from + vec2(72., 72.), false)]);
             r.click("用整張圖", false);
             assert!(r.visible("用整張圖", false).is_none());
+            r.click("四角拉正", false);
+            r.click("預覽拉正", false);
+            r.click("調整四角", false);
+            r.click("重設四角", false);
+            r.click("四角拉正", false);
             r.a.bench.comparison = None;
 
             // Stops come from the applique stages.

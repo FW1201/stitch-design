@@ -509,3 +509,103 @@ impl Layer {
         Ok(result)
     }
 }
+
+/// Distances between the actual sewn segments and rail edges, in 0.1 mm units.
+/// Stop at the first contact per pair. A bounded work budget avoids hanging
+/// the editor on dense overlapping runs.
+pub fn close_columns(
+    points: &[Point],
+    runs: &[Range<usize>],
+    chosen: &[bool],
+) -> Result<Vec<(usize, usize, f64)>> {
+    ensure!(runs.len() == chosen.len(), "選取段數有誤");
+    fn dist(p: Point, a: Point, b: Point) -> f64 {
+        let d = delta(a, b);
+        let v = delta(a, p);
+        let t = (dot(v, d) / dot(d, d).max(1.)).clamp(0., 1.);
+        norm([v[0] - t * d[0], v[1] - t * d[1]])
+    }
+    fn gap(a: Point, b: Point, c: Point, d: Point) -> f64 {
+        let side = |p, q, r| {
+            let [x, y] = delta(p, q);
+            let [u, v] = delta(p, r);
+            x * v - y * u
+        };
+        if side(a, b, c) * side(a, b, d) < 0. && side(c, d, a) * side(c, d, b) < 0. {
+            return 0.;
+        }
+        dist(a, c, d)
+            .min(dist(b, c, d))
+            .min(dist(c, a, b))
+            .min(dist(d, a, b))
+    }
+    let mut boxes = Vec::new();
+    let mut prev = 0;
+    for (i, r) in runs.iter().enumerate() {
+        ensure!(
+            r.start >= prev && r.end <= points.len() && r.len() >= 2,
+            "段落範圍有誤"
+        );
+        prev = r.end;
+        let mut b = [i32::MAX, i32::MIN, i32::MAX, i32::MIN];
+        for p in &points[r.clone()] {
+            ensure!(
+                p.op == Kind::Sew && p.x.unsigned_abs() <= 99999 && p.y.unsigned_abs() <= 99999,
+                "請僅檢查連續落針"
+            );
+            b = [b[0].min(p.x), b[1].max(p.x), b[2].min(p.y), b[3].max(p.y)];
+        }
+        boxes.push((b, i));
+    }
+    boxes.sort_unstable();
+    let mut result = Vec::new();
+    let mut budget = 4_000_000i32;
+    let edges = |i: usize| {
+        let r = runs[i].clone();
+        r.clone().flat_map(move |a| {
+            (a + 1..=(a + 2).min(r.end - 1)).map(move |b| (points[a], points[b]))
+        })
+    };
+    for (n, &(b, i)) in boxes.iter().enumerate() {
+        for &(o, j) in &boxes[n + 1..] {
+            if o[0] > b[1] + 2 {
+                break;
+            }
+            budget -= 1;
+            ensure!(budget >= 0, "相鄰筆畫太多，請分批選取或以逐針模式核對");
+            if !(chosen[i] || chosen[j]) || b[3] + 2 < o[2] || o[3] + 2 < b[2] {
+                continue;
+            }
+            let mut near = 3.;
+            'outer: for (a, z) in edges(i) {
+                if a.x.max(z.x) + 2 < o[0]
+                    || a.x.min(z.x) > o[1] + 2
+                    || a.y.max(z.y) + 2 < o[2]
+                    || a.y.min(z.y) > o[3] + 2
+                {
+                    continue;
+                }
+                for (c, d) in edges(j) {
+                    budget -= 1;
+                    ensure!(budget >= 0, "相鄰筆畫太多，請分批選取或以逐針模式核對");
+                    if a.x.max(z.x) + 2 < c.x.min(d.x)
+                        || a.x.min(z.x) > c.x.max(d.x) + 2
+                        || a.y.max(z.y) + 2 < c.y.min(d.y)
+                        || a.y.min(z.y) > c.y.max(d.y) + 2
+                    {
+                        continue;
+                    }
+                    near = f64::min(near, gap(a, z, c, d));
+                    if near == 0. {
+                        break 'outer;
+                    }
+                }
+            }
+            if near <= 2. {
+                result.push((i.min(j), i.max(j), near / 10.));
+            }
+        }
+    }
+    result.sort_by_key(|v| (v.0, v.1));
+    Ok(result)
+}

@@ -322,6 +322,10 @@ pub struct PhotoOptions {
     pub turn: f32,
     /// Left, top, right and bottom edge of the used area, in 0–1.
     pub crop: [f32; 4],
+    /// Normalised corners TL, TR, BR, BL in the rotated image.
+    pub quad: Option<[[f32; 2]; 4]>,
+    /// Width / height of the reference rectangle, zero estimates from its edges.
+    pub aspect: f32,
 }
 pub const WHOLE: [f32; 4] = [0., 0., 1., 1.];
 impl Default for PhotoOptions {
@@ -331,6 +335,8 @@ impl Default for PhotoOptions {
             threshold: 150,
             turn: 0.,
             crop: WHOLE,
+            quad: None,
+            aspect: 0.,
         }
     }
 }
@@ -380,6 +386,51 @@ impl Photo {
             }
         })
     }
+    /// Inverse map the destination rectangle into a convex source quadrilateral.
+    pub fn rectified(&self, o: &PhotoOptions) -> Result<image::GrayAlphaImage> {
+        ensure!(o.turn.abs() <= 45., "拉正角度超出範圍");
+        let pic = self.view(o.turn);
+        let Some(q) = o.quad else { return Ok(pic) };
+        ensure!(
+            q.iter().flatten().all(|v| (0. ..=1.).contains(v)),
+            "四角超出圖片"
+        );
+        for i in 0..4 {
+            let [a, b, c] = [q[i], q[(i + 1) % 4], q[(i + 2) % 4]];
+            ensure!(
+                (b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0]) > 0.002,
+                "請依左上、右上、右下、左下圍成凸四邊形，四角不可交叉或過近"
+            );
+        }
+        let w = (pic.width() - 1) as f64;
+        let h = (pic.height() - 1) as f64;
+        let [a, b, c, d] = q.map(|[x, y]| [x as f64 * w, y as f64 * h]);
+        let len = |p: [f64; 2], q: [f64; 2]| (p[0] - q[0]).hypot(p[1] - q[1]);
+        let ratio = if o.aspect == 0. {
+            (len(a, b) + len(c, d)) / (len(b, c) + len(d, a))
+        } else {
+            o.aspect as f64
+        };
+        ensure!((0.05..=20.).contains(&ratio), "請指定 0.05–20 之間的寬高比");
+        let (ow, oh) = (
+            (512. * ratio.min(1.)).round() as u32,
+            (512. / ratio.max(1.)).round() as u32,
+        );
+        let sub = |p: [f64; 2], q: [f64; 2]| [p[0] - q[0], p[1] - q[1]];
+        let cross = |p: [f64; 2], q: [f64; 2]| p[0] * q[1] - p[1] * q[0];
+        let (u, v, t) = (sub(b, c), sub(d, c), sub(sub(a, b), sub(d, c)));
+        let (g, k) = (cross(t, v) / cross(u, v), cross(u, t) / cross(u, v));
+        Ok(image::GrayAlphaImage::from_fn(ow, oh, |x, y| {
+            let (s, r) = (x as f64 / (ow - 1) as f64, y as f64 / (oh - 1) as f64);
+            let at = |i: usize, limit: f64| {
+                ((a[i] * (1. - s - r) + s * (1. + g) * b[i] + r * (1. + k) * d[i])
+                    / (1. + g * s + k * r))
+                    .round()
+                    .clamp(0., limit) as u32
+            };
+            *pic.get_pixel(at(0, w), at(1, h))
+        }))
+    }
     fn mask(&self, o: &PhotoOptions) -> Result<Mask> {
         let [left, top, right, bottom] = o.crop;
         ensure!(
@@ -389,7 +440,7 @@ impl Photo {
                 && o.turn.abs() <= 45.,
             "裁切範圍太小或拉正角度超過 45°"
         );
-        let pic = self.view(o.turn);
+        let pic = self.rectified(o)?;
         let (pw, ph) = (pic.width() as f32, pic.height() as f32);
         let mut ink = vec![];
         let mut area = 0;

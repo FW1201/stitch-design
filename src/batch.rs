@@ -127,8 +127,16 @@ impl Project {
         };
         let mut extra = lettering(&text, row.layout.as_ref().unwrap_or(&self.style), font)?;
         extra.color = !self.layers.is_empty() && self.profile.batch_change;
-        if let Some(s) = self.batch_spool.clone() {
-            extra.inks.push(s)
+        if (extra.color || self.layers.is_empty())
+            && let Some(s) = self.batch_spool.clone()
+        {
+            // Outline lettering already has a generated colour. Replace its
+            // first slot so the operator's name thread reaches the work order.
+            if let Some(first) = extra.inks.first_mut() {
+                *first = s;
+            } else {
+                extra.inks.push(s);
+            }
         }
         let note = extra.note.clone();
         let mut layers = self.layers.clone();
@@ -279,8 +287,21 @@ impl Project {
         &self,
         font: &[u8],
         strict: bool,
-        mut tick: impl FnMut(usize) -> Result<()>,
+        tick: impl FnMut(usize) -> Result<()>,
     ) -> Result<(Vec<u8>, usize, usize)> {
+        let pack = self.work_order(font, strict, &OrderOptions::default(), tick)?;
+        Ok((pack.zip, pack.count, pack.skipped))
+    }
+    /// A shared rack is calculated only from rows that pass the same checks
+    /// as the final proofs. Re-render each row to bound peak memory.
+    pub fn work_order(
+        &self,
+        font: &[u8],
+        strict: bool,
+        options_in: &OrderOptions,
+        mut tick: impl FnMut(usize) -> Result<()>,
+    ) -> Result<OrderPack> {
+        use crate::matching::{rack_csv, rethread};
         use std::io::{Cursor, Write};
         let mut z = zip::ZipWriter::new(Cursor::new(vec![]));
         let options = zip::write::SimpleFileOptions::default()
@@ -294,15 +315,88 @@ impl Project {
                 dup.insert(&r.code);
             }
         }
+        // The optional proposal fills unassigned needles on the proof only.
+        // Production exports continue to enforce the original project rules.
+        let mut draft = self.clone();
+        if options_in.stock.is_some() {
+            draft.profile.require_needles = false;
+        }
+        let check = |r: &Row| -> Result<_> {
+            ensure!(!dup.contains(&r.code), "代碼重複");
+            ensure!(!r.code.eq_ignore_ascii_case("INDEX"), "代碼與工單索引同名");
+            let (layers, note) = self.row_layers(r, font)?;
+            let (bytes, _) = draft.bake_row(r, &layers, note)?;
+            let slots = self.schedule(&layers);
+            if !options_in.stops.is_empty() {
+                ensure!(
+                    options_in.stops.windows(2).all(|w| w[0].0 < w[1].0)
+                        && options_in
+                            .stops
+                            .iter()
+                            .all(|&(i, k)| (1..slots.len()).contains(&i)
+                                && k < crate::sheet::TASKS.len()),
+                    "請核對停機位置與動作"
+                );
+            }
+            Ok((bytes, slots))
+        };
+        let mut wanted = vec![];
+        let mut plan = None;
+        if let Some(stock) = &options_in.stock {
+            for (i, row) in self.rows.iter().enumerate().filter(|(_, r)| r.selected) {
+                tick(i + 1)?;
+                match check(row) {
+                    Ok((_, slots)) => {
+                        for s in slots {
+                            if !wanted.contains(&s) {
+                                wanted.push(s);
+                            }
+                        }
+                    }
+                    Err(e) if strict => anyhow::bail!(
+                        "第 {} 列 · {e}，未產生工單",
+                        if row.line > 0 { row.line } else { i + 2 }
+                    ),
+                    Err(_) => {}
+                }
+            }
+            ensure!(!wanted.is_empty(), "沒有合格的勾選列");
+            let proposed = rethread(&wanted, stock, options_in.rules, options_in.limit)?;
+            z.start_file("Setup/Needles.csv", options)?;
+            z.write_all(&rack_csv(&proposed.stock)?)?;
+            let mut swaps = csv::Writer::from_writer(vec![239, 187, 191]);
+            swaps.write_record(["針位", "原線 RGB", "建議 RGB", "動作"])?;
+            for s in &proposed.swaps {
+                swaps.write_record([
+                    s.needle.to_string(),
+                    s.old.as_ref().map(|v| v.hex()).unwrap_or_default(),
+                    s.new.hex(),
+                    if s.old.is_some() {
+                        "替換".into()
+                    } else {
+                        "裝線".into()
+                    },
+                ])?;
+            }
+            z.start_file("Setup/Changes.csv", options)?;
+            z.write_all(&swaps.into_inner()?)?;
+            plan = Some(proposed);
+        }
         let (mut n, mut bad, mut size) = (0, 0, 0usize);
         for (i, r) in self.rows.iter().enumerate().filter(|(_, r)| r.selected) {
             tick(i + 1)?;
             let result = (|| -> Result<_> {
-                ensure!(!dup.contains(&r.code), "代碼重複");
-                let (layers, note) = self.row_layers(r, font)?;
-                let (bytes, _) = self.bake_row(r, &layers, note)?;
+                let (bytes, mut slots) = check(r)?;
                 let v = read(&bytes)?.points;
-                let slots = self.schedule(&layers);
+                if let Some(rack) = &plan {
+                    for s in &mut slots {
+                        let k = wanted
+                            .iter()
+                            .position(|v| v == s)
+                            .context("配線資料已變更")?;
+                        *s = rack.threads[k].clone();
+                    }
+                }
                 let mut profile = self.profile.clone();
                 profile.title = format!("{} · {} {}", profile.title, r.name, r.id);
                 let html = crate::sheet::card(&v, &slots, &r.code, &profile, self.trim, self.hoop)?;
@@ -311,12 +405,30 @@ impl Project {
                     html,
                     crate::sheet::thread_csv(&slots, &info)?,
                     stats(&v).stitches,
+                    if options_in.stops.is_empty() {
+                        None
+                    } else {
+                        Some(crate::sheet::steps(
+                            &v,
+                            &slots,
+                            &r.code,
+                            self.trim,
+                            &profile,
+                            &options_in.stops,
+                        )?)
+                    },
                     info,
                 ))
             })();
             let line = if r.line > 0 { r.line } else { i + 2 };
             match result {
-                Ok((html, csv, st, info)) => {
+                Ok((html, csv, st, steps, info)) => {
+                    if let Some(sheet) = steps {
+                        size += sheet.len();
+                        ensure!(size <= 192_000_000, "步驟表過多，請分批");
+                        z.start_file(format!("{}-steps.html", r.code), options)?;
+                        z.write_all(&sheet)?;
+                    }
                     size += html.len() + csv.len();
                     ensure!(size <= 192_000_000, "樣張過多，請分批");
                     for (suffix, content) in [("html", html), ("csv", csv)] {
@@ -352,6 +464,25 @@ impl Project {
         ensure!(n > 0, "沒有勾選可產生樣張的合格列");
         z.start_file("Index.csv", options)?;
         z.write_all(&index.into_inner()?)?;
-        Ok((z.finish()?.into_inner(), n, bad))
+        Ok(OrderPack {
+            zip: z.finish()?.into_inner(),
+            count: n,
+            skipped: bad,
+            plan,
+        })
     }
+}
+
+#[derive(Clone, Default)]
+pub struct OrderOptions {
+    pub stock: Option<Vec<crate::production::Spool>>,
+    pub rules: crate::matching::RackRules,
+    pub limit: f64,
+    pub stops: Vec<(usize, usize)>,
+}
+pub struct OrderPack {
+    pub zip: Vec<u8>,
+    pub count: usize,
+    pub skipped: usize,
+    pub plan: Option<crate::matching::Rethread>,
 }

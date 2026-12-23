@@ -5,6 +5,7 @@ use stitch_design::{
 };
 use zigzag_core::formats::thread_library;
 pub(super) struct Bench {
+    pub order: Option<studio::OrderDialog>,
     pub merge: Option<(stitch_design::glyph::FontMerge, usize)>,
     pub comparison: Option<picker::Picker>,
     pub pivot: usize,
@@ -67,6 +68,7 @@ impl Default for Bench {
             review: None,
             flip_thumbnail: false,
             stops: vec![],
+            order: None,
             tasks: vec![],
             ops: Digitize::default(),
             image_mode: Default::default(),

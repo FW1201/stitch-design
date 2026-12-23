@@ -8,6 +8,7 @@ pub(super) struct Sizing {
     fit: [f64; 2],
     inset: f64,
     middle: bool,
+    radius: Option<u8>,
     scale: [f64; 2],
     angle: f64,
 }
@@ -248,6 +249,9 @@ impl Studio {
         num(ui, "四邊各留", &mut state.inset, 0., 200., 0.1, " mm");
         switch(ui, &mut state.middle, "比較角度時加試可繡區中央")
             .on_hover_text("原位置放不下或明顯較小時，改用置中位置。");
+        let radius = state.radius.get_or_insert(7);
+        num(ui, "細找左右", radius, 0, 15, 1., "°");
+        small(ui, "以旋轉欄角度為中心，每 1° 比較。設 0° 可固定朝向。");
         note(
             ui,
             format!(
@@ -301,10 +305,13 @@ impl Studio {
                     source.fit_frame(&set, box_mm, angle, pivot, regenerate, density)
                 }));
             }
+            let fine = tool(ui, "find", "逐度細找").clicked();
             if tool(ui, "rotr", "比較 12 個角度")
                 .on_hover_text("以目前角度為準，每 15° 試算一次，由你挑選方向。")
                 .clicked()
+                || fine
             {
+                let radius = if fine { state.radius } else { None };
                 let source = self.p.clone();
                 let set = ids.to_vec();
                 let (angle, middle, pivot, regenerate, density) = (
@@ -315,7 +322,9 @@ impl Studio {
                     self.bench.density,
                 );
                 self.bench.review = Some(assist::Review::compare_angles(move || {
-                    source.fit_angles(&set, box_mm, angle, pivot, regenerate, density, middle)
+                    source.search_angles(
+                        &set, box_mm, angle, pivot, regenerate, density, middle, radius,
+                    )
                 }));
             }
         });

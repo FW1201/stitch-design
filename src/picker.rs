@@ -11,6 +11,8 @@ pub(super) struct Picker {
     /// The picture as drawn, for one set of options.
     shown: Option<(TextureHandle, PhotoOptions)>,
     corner: Option<Pos2>,
+    handle: Option<usize>,
+    preview: bool,
     dirty: bool,
     err: String,
     agreed: bool,
@@ -25,6 +27,8 @@ impl Picker {
             options: Default::default(),
             shown: None,
             corner: None,
+            handle: None,
+            preview: false,
             dirty: false,
             err: String::new(),
             agreed: false,
@@ -64,14 +68,53 @@ impl Picker {
         let mut changed = switch(ui, &mut o.dark, "深色底").changed();
         changed |= num(ui, "閾值", &mut o.threshold, 1, 254, 1., "");
         if self.photo.is_some() {
+            let mut quad = o.quad.is_some();
+            if switch(ui, &mut quad, "四角拉正").changed() {
+                let [x, y, u, v] = o.crop;
+                o.quad = quad.then_some([[x, y], [u, y], [u, v], [x, v]]);
+                o.crop = WHOLE;
+                self.handle = None;
+                self.corner = None;
+                self.preview = false;
+                self.shown = None;
+                refresh = true;
+            }
             changed |= num(ui, "拉正角度", &mut o.turn, -45., 45., 0.5, "°");
+            if quad {
+                note(ui, "拖曳四個橘點對準原稿四角。寬高比填 0 自動估算。");
+                changed |= num(ui, "原稿寬高比", &mut o.aspect, 0., 20., 0.05, "");
+                acts(ui, |ui| {
+                    if ui
+                        .button(if self.preview {
+                            "調整四角"
+                        } else {
+                            "預覽拉正"
+                        })
+                        .clicked()
+                    {
+                        self.preview = !self.preview;
+                        self.shown = None;
+                        refresh = true;
+                    }
+                    if ui.button("重設四角").clicked() {
+                        o.quad = Some([[0., 0.], [1., 0.], [1., 1.], [0., 1.]]);
+                        o.aspect = 0.;
+                        self.preview = false;
+                        self.shown = None;
+                        refresh = true;
+                    }
+                });
+            }
             refresh |= frame_photo(
                 ui,
                 self.photo.as_ref(),
                 o,
                 &mut self.shown,
                 &mut self.corner,
+                &mut self.handle,
+                self.preview,
             );
+            changed |= self.handle.is_some();
         }
         if changed {
             self.dirty = self.photo.is_some();
@@ -86,7 +129,14 @@ impl Picker {
                 match Photo::open(path) {
                     Ok(p) => {
                         self.photo = Some(p);
-                        (self.options.turn, self.options.crop) = (0., WHOLE);
+                        self.options = PhotoOptions {
+                            dark: self.options.dark,
+                            threshold: self.options.threshold,
+                            ..Default::default()
+                        };
+                        self.preview = false;
+                        self.handle = None;
+                        self.corner = None;
                         self.shown = None;
                         refresh = true;
                     }
@@ -135,11 +185,25 @@ fn frame_photo(
     o: &mut PhotoOptions,
     shown: &mut Option<(TextureHandle, PhotoOptions)>,
     corner: &mut Option<Pos2>,
+    handle: &mut Option<usize>,
+    preview: bool,
 ) -> bool {
     let Some(photo) = photo else { return false };
-    let same = |a: &PhotoOptions| (a.dark, a.threshold, a.turn) == (o.dark, o.threshold, o.turn);
+    let same = |a: &PhotoOptions| {
+        (a.dark, a.threshold, a.turn) == (o.dark, o.threshold, o.turn) && (!preview || a == o)
+    };
     if !shown.as_ref().is_some_and(|s| same(&s.1)) {
-        let pic = photo.view(o.turn);
+        let pic = if preview {
+            match photo.rectified(o) {
+                Ok(p) => p,
+                Err(e) => {
+                    alert(ui, e.to_string());
+                    return false;
+                }
+            }
+        } else {
+            photo.view(o.turn)
+        };
         let size = [pic.width() as usize, pic.height() as usize];
         let pixels = pic
             .pixels()
@@ -172,6 +236,41 @@ fn frame_photo(
         let uv = Rect::from_min_max(pos2(0., 0.), pos2(1., 1.));
         p.image(texture.id(), rect, uv, Color32::WHITE);
         let at = |x: f32, y: f32| rect.min + vec2(x, y) * rect.size();
+        if let Some(q) = o.quad.as_mut() {
+            if preview {
+                return;
+            }
+            if r.drag_started()
+                && let Some(start) = ui.input(|i| i.pointer.press_origin())
+            {
+                *handle = q
+                    .iter()
+                    .enumerate()
+                    .map(|(i, &[x, y])| (i, at(x, y).distance(start)))
+                    .filter(|v| v.1 <= 25.)
+                    .min_by(|a, b| a.1.total_cmp(&b.1))
+                    .map(|(i, _)| i);
+            }
+            if let Some(i) = *handle {
+                if let Some(pos) = r.interact_pointer_pos() {
+                    let pt = (rect.clamp(pos) - rect.min) / rect.size();
+                    q[i] = [pt.x, pt.y];
+                }
+                if r.drag_stopped() || !ui.input(|i| i.pointer.primary_down()) {
+                    *handle = None;
+                    marked = true;
+                }
+            }
+            for i in 0..4 {
+                let pos = |i: usize| at(q[i][0], q[i][1]);
+                let a = pos(i);
+                p.line_segment([a, pos((i + 1) % 4)], Stroke::new(1.8_f32, ORANGE));
+                p.circle_filled(a, 6., ORANGE);
+                p.circle_stroke(a, 6., Stroke::new(1_f32, BG));
+            }
+            r.on_hover_cursor(CursorIcon::Grab);
+            return;
+        }
         let mut used = Rect::from_min_max(at(o.crop[0], o.crop[1]), at(o.crop[2], o.crop[3]));
         if r.drag_started() {
             *corner = ui.input(|i| i.pointer.press_origin());
@@ -270,7 +369,7 @@ impl Picker {
             } else if tied {
                 alert(ui, "前兩份差距小於 3 個百分點，請核對檔名、尺寸和方向。");
             } else {
-                note(ui, "僅旋轉或翻轉參考圖。轉入時保留 DST 原方向。");
+                note(ui, "只校正參考圖。轉入時保留 DST 原方向。");
             }
             ScrollArea::vertical()
                 .id_salt("candidates")
