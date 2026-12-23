@@ -53,6 +53,12 @@ jobs:
           name: rebuild-${{ matrix.os }}
           path: work/Studio06/REPAIR06.DST
           if-no-files-found: error
+      - run: cargo run --release --locked --example studio10
+      - uses: actions/upload-artifact@v4
+        with:
+          name: studio10-${{ matrix.os }}
+          path: work/Studio10/*.DST
+          if-no-files-found: error
       - if: runner.os == 'macOS'
         run: bash scripts/package-mac.sh
       - if: runner.os == 'Windows'
@@ -87,7 +93,13 @@ jobs:
       - uses: actions/download-artifact@v4
         with:
           pattern: rebuild-*
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: studio10-*
       - run: |
+          for name in DUO HOLE10 ROWS10; do
+            cmp "studio10-macos-latest/$name.DST" "studio10-windows-latest/$name.DST"
+          done
           sha256sum rebuild-*/REPAIR06.DST
           cmp rebuild-macos-latest/REPAIR06.DST rebuild-windows-latest/REPAIR06.DST
           sha256sum turn-*/TURN05.DST

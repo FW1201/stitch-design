@@ -36,7 +36,19 @@ impl Rows {
         let dir = delta(v[0], v[1]);
         let d = norm(dir);
         ensure!(d >= 6., "請避開起針與鎖針");
-        let axis = dir.map(|v| v / d);
+        // Estimate direction over the first full row. One rounded DST step
+        // can point several degrees away from an otherwise straight diagonal.
+        let initial = dir.map(|v| v / d);
+        let mut last = 1;
+        while last + 1 < v.len() {
+            let u = delta(v[last], v[last + 1]);
+            if dot(initial, u) <= 0.95 * norm(u) {
+                break;
+            }
+            last += 1;
+        }
+        let chord = delta(v[0], v[last]);
+        let axis = chord.map(|x| x / norm(chord));
         let normal = [-axis[1], axis[0]];
         let mut edges = vec![];
         let mut along = 1.;
@@ -48,6 +60,10 @@ impl Rows {
                 let len = norm(a);
                 ensure!((1. ..=122.).contains(&len), "請避開重複點或長針");
                 if dot(a, axis) * along > 0.975 * len {
+                    ensure!(
+                        dot(delta(v[start], v[i]), normal).abs() <= 2.,
+                        "針列偏離直線"
+                    );
                     length = length.max(len);
                     continue;
                 }
@@ -135,7 +151,125 @@ impl Rows {
     }
 }
 
+/// Detect disjoint straight rows within a sew run. Test groups of four,
+/// then grow exponentially so a long fill is not rescanned for every row.
+pub fn fills(points: &[Point]) -> Vec<std::ops::Range<usize>> {
+    let mut result = vec![];
+    let mut base = 0;
+    for run in points.split(|p| p.op != Kind::Sew) {
+        if run.len() >= 12 {
+            let mut rows = Vec::new();
+            let mut i = 0;
+            while i + 2 < run.len() {
+                let a = delta(run[i], run[i + 1]);
+                let len = norm(a);
+                if !(6. ..=122.).contains(&len) {
+                    i += 1;
+                    continue;
+                }
+                let mut end = i + 2;
+                while end < run.len() {
+                    let b = delta(run[end - 1], run[end]);
+                    let n = norm(b);
+                    if !(1. ..=122.).contains(&n) || dot(a, b) <= 0.95 * len * n {
+                        break;
+                    }
+                    end += 1;
+                }
+                if end >= i + 3 {
+                    rows.push(i..end);
+                    i = end;
+                } else {
+                    i += 1;
+                }
+            }
+            let mut j = 0;
+            while j + 4 <= rows.len() {
+                let start = rows[j].start;
+                let valid = |n: usize| {
+                    let end = rows[j + n - 1].end;
+                    end - start <= 50000
+                        && Rows::detect(&run[start..end]).is_ok_and(|x| x.count() == n)
+                };
+                if !valid(4) {
+                    j += 1;
+                    continue;
+                }
+                let mut n = 4;
+                while j + 2 * n <= rows.len() && valid(2 * n) {
+                    n *= 2;
+                }
+                let mut hi = (2 * n).min(rows.len() - j + 1);
+                while n + 1 < hi {
+                    let mid = (hi + n) / 2;
+                    if valid(mid) {
+                        n = mid;
+                    } else {
+                        hi = mid;
+                    }
+                }
+                result.push(base + start..base + rows[j + n - 1].end);
+                j += n;
+            }
+        }
+        base += run.len() + 1;
+    }
+    result
+}
+
 impl Project {
+    /// Size in machine axes after rotation. Each trial is regenerated from
+    /// the original, including any line width and rounding on the DST grid.
+    pub fn fit_sewn(
+        &self,
+        ids: &[usize],
+        target: [f64; 2],
+        angle: f64,
+        pivot: usize,
+        redraw: bool,
+        density: bool,
+    ) -> Result<(Project, f64)> {
+        ensure!(
+            target.iter().all(|v| (0.1..=2000.).contains(v)) && angle.abs() <= 360.,
+            "請指定有效的外框與角度"
+        );
+        self.sewn_box(ids)?;
+        let (s, c) = (libm::sin(angle.to_radians()), libm::cos(angle.to_radians()));
+        let mut low = [f64::INFINITY; 2];
+        let mut high = [f64::NEG_INFINITY; 2];
+        for &i in ids {
+            let l = &self.layers[i];
+            for p in l.points.iter().filter(|p| p.op == Kind::Sew) {
+                let (x, y) = ((p.x + l.x) as f64, (p.y + l.y) as f64);
+                let v = [x * c - y * s, x * s + y * c];
+                for k in 0..2 {
+                    low[k] = low[k].min(v[k]);
+                    high[k] = high[k].max(v[k]);
+                }
+            }
+        }
+        let limit = target.map(|n| (n * 10.).round());
+        let ratio = |w: f64, h: f64| (limit[0] / w.max(0.00001)).min(limit[1] / h.max(0.00001));
+        ensure!(low != high, "請選有尺寸的物件");
+        let mut zoom = ratio(high[0] - low[0], high[1] - low[1]).clamp(0.2, 3.);
+        for _ in 0..6 {
+            let mut q = self.clone();
+            q.pivot_shape(ids, [zoom; 2], angle, redraw, density, pivot)?;
+            let [x, y, u, v] = q.sewn_box(ids)?;
+            let r = ratio((u - x) as f64, (v - y) as f64);
+            if r >= 1. {
+                ensure!(x != u || y != v, "縮放後所有落針重疊");
+                q.profile
+                    .check_path(&expand(&q.planned(&q.layers)?, q.trim)?, q.hoop)?;
+                return Ok((q, zoom));
+            }
+            if zoom <= 0.2 {
+                break;
+            }
+            zoom = (zoom * r * 0.999).max(0.2);
+        }
+        anyhow::bail!("無法在 20–300% 範圍內放入指定尺寸，請檢查角度、針寬與留白")
+    }
     /// Pivot indices run from upper left to lower right in screen order.
     pub fn pivot_shape(
         &mut self,
@@ -283,10 +417,72 @@ fn offset(pts: &[[i32; 2]], mm: f32) -> Result<Ring> {
     v.rotate_left(first);
     Ok(v)
 }
+// Test all segment pairs, including tangency and collinear overlap,
+// before using a point-in-polygon test for containment.
+fn disjoint(a: &Ring, b: &Ring) -> bool {
+    let turn = |p: [i32; 2], q: [i32; 2], r: [i32; 2]| {
+        ((q[0] - p[0]) as i64 * (r[1] - p[1]) as i64 - (q[1] - p[1]) as i64 * (r[0] - p[0]) as i64)
+            .signum()
+    };
+    for i in 0..a.len() {
+        let (p, q) = (a[i], a[(i + 1) % a.len()]);
+        for j in 0..b.len() {
+            let (r, s) = (b[j], b[(j + 1) % b.len()]);
+            if (0..2).all(|k| p[k].min(q[k]) <= r[k].max(s[k]) && r[k].min(s[k]) <= p[k].max(q[k]))
+                && turn(p, q, r) * turn(p, q, s) <= 0
+                && turn(r, s, p) * turn(r, s, q) <= 0
+            {
+                return false;
+            }
+        }
+    }
+    true
+}
+fn inside(ring: &Ring, [x, y]: [i32; 2]) -> bool {
+    let mut odd = false;
+    for i in 0..ring.len() {
+        let (a, b) = (ring[i], ring[(i + 1) % ring.len()]);
+        if (a[1] > y) != (b[1] > y)
+            && ((x - a[0]) as f64) < (y - a[1]) as f64 * (b[0] - a[0]) as f64 / (b[1] - a[1]) as f64
+        {
+            odd = !odd;
+        }
+    }
+    odd
+}
+fn check_holes(rings: &[Ring]) -> Result<()> {
+    ensure!(
+        rings.iter().map(Vec::len).sum::<usize>() <= 4096,
+        "輪廓共用節點上限為 4096"
+    );
+    for i in 1..rings.len() {
+        let hole = &rings[i];
+        ensure!(
+            disjoint(&rings[0], hole) && inside(&rings[0], hole[0]),
+            "第 {i} 孔越界或碰到外框，請核對外框順序與包邊寬度"
+        );
+        for (j, other) in rings.iter().enumerate().take(i).skip(1) {
+            ensure!(
+                disjoint(other, hole) && !inside(other, hole[0]) && !inside(hole, other[0]),
+                "第 {j}、{i} 孔相碰或巢狀，請分開孔位"
+            );
+        }
+    }
+    Ok(())
+}
 impl Applique {
     pub fn make(&self, p: &Project, id: usize) -> Result<(Project, Vec<u8>)> {
-        let l = p.layers.get(id).context("請選取物件")?;
-        ensure!(!l.locked && !l.modified, "請選未鎖定且保有原走線的物件");
+        self.make_set(p, &[id])
+    }
+    /// Keep the sewing order of other objects and use the outer layer's frame.
+    pub fn make_set(&self, p: &Project, ids: &[usize]) -> Result<(Project, Vec<u8>)> {
+        ensure!(
+            (1..=13).contains(&ids.len())
+                && ids.windows(2).all(|q| q[0].checked_add(1) == Some(q[1])),
+            "依物件順序連續選取一個外框與最多 12 個孔"
+        );
+        let id = ids[0];
+        let l = p.layers.get(id).context("請選取外框")?;
         ensure!(
             (1.0..=8.).contains(&self.width)
                 && (0.3..=1.5).contains(&self.step)
@@ -294,52 +490,101 @@ impl Applique {
                 && (0.0..=self.width / 2.).contains(&self.allowance),
             "內縮及裁片外放不可超過包邊半寬"
         );
-        let base = ring(l.line.as_ref().context("請選取閉合走線")?)?;
-        let tack = offset(&base, -self.inset)?;
-        let cut = offset(&base, self.allowance)?;
-        let _inner = offset(&base, -self.width / 2.)?;
+        let mut bases = vec![];
+        for (j, &idx) in ids.iter().enumerate() {
+            let obj = p.layers.get(idx).context("選取物件不存在")?;
+            ensure!(
+                !obj.modified
+                    && !obj.hidden
+                    && !obj.locked
+                    && obj.x.unsigned_abs() <= 10000
+                    && obj.y.unsigned_abs() <= 10000,
+                "請先解除鎖定並選擇可見的原走線"
+            );
+            ensure!(
+                j == 0 || (!obj.color && obj.group == l.group),
+                "請選同一色段與群組的閉合原走線"
+            );
+            let mut path = ring(obj.line.as_ref().context("請選取閉合走線")?)?;
+            for point in &mut path {
+                point[0] += obj.x - l.x;
+                point[1] += obj.y - l.y;
+            }
+            simple(&path)?;
+            bases.push(path);
+        }
+        check_holes(&bases)?;
+        // On a hole the fabric lies outside the ring. Invert both offsets.
+        let shifted = |mm: f32| -> Result<Vec<Ring>> {
+            let rings = bases
+                .iter()
+                .enumerate()
+                .map(|(i, b)| offset(b, if i == 0 { mm } else { -mm }))
+                .collect::<Result<Vec<_>>>()?;
+            check_holes(&rings)?;
+            Ok(rings)
+        };
+        shifted(-self.width / 2.)?;
+        if bases.len() > 1 {
+            shifted(self.width / 2.)?;
+        }
+        let tacks = shifted(-self.inset)?;
+        let cuts = shifted(self.allowance)?;
         let mut output = Vec::new();
-        for (i, knots) in [base.clone(), tack, base].into_iter().enumerate() {
-            let mut s = Line {
-                knots,
-                closed: true,
-                mode: if i == 2 {
-                    3
-                } else if i == 1 && self.triple {
-                    1
-                } else {
-                    0
-                },
-                width: self.width,
-                step: if i == 2 { self.step } else { 2. },
-                corner: 3,
-                ..Default::default()
+        for (i, paths) in [&bases, &tacks, &bases].into_iter().enumerate() {
+            for (j, path) in paths.iter().enumerate() {
+                let knots = path.clone();
+                let mut s = Line {
+                    knots,
+                    closed: true,
+                    mode: if i == 2 {
+                        3
+                    } else if i == 1 && self.triple {
+                        1
+                    } else {
+                        0
+                    },
+                    width: self.width,
+                    step: if i == 2 { self.step } else { 2. },
+                    corner: 3,
+                    ..Default::default()
+                }
+                .build()?;
+                s.keep_properties(l);
+                s.name = ["貼布 · 定位", "貼布 · 固定", "貼布 · 包邊"][i].into();
+                if j > 0 {
+                    s.name.push_str(&format!(" · 孔 {j}"));
+                }
+                if i != 0 || j != 0 {
+                    s.color = i != 0 && j == 0;
+                    s.link = Link::Trim;
+                }
+                output.push(s);
             }
-            .build()?;
-            s.keep_properties(l);
-            s.name = ["貼布 · 定位", "貼布 · 固定", "貼布 · 包邊"][i].into();
-            if i != 0 {
-                s.color = true;
-                s.link = Link::Trim;
-            }
-            output.push(s);
         }
         let mut next = p.clone();
-        next.layers.splice(id..=id, output);
+        next.layers.splice(id..id + ids.len(), output);
         next.sync_colors();
         let paths = expand(&next.planned(&next.layers)?, next.trim)?;
         next.profile.check_path(&paths, next.hoop)?;
+        let cut = &cuts[0];
         let x = cut.iter().map(|v| v[0]).min().unwrap();
         let y = cut.iter().map(|v| v[1]).max().unwrap();
         let w = cut.iter().map(|v| v[0] - x).max().unwrap();
         let h = cut.iter().map(|v| y - v[1]).max().unwrap();
-        let points = cut
-            .iter()
-            .map(|v| format!("{},{}", v[0] - x, y - v[1]))
-            .collect::<Vec<_>>()
-            .join(" ");
+        let mut polygons = String::new();
+        for cut in cuts {
+            let points = cut
+                .iter()
+                .map(|v| format!("{},{}", v[0] - x, y - v[1]))
+                .collect::<Vec<_>>()
+                .join(" ");
+            polygons.push_str(&format!(
+                r#"<polygon points="{points}" fill="none" stroke="black" stroke-width="1"/>"#
+            ));
+        }
         let svg = format!(
-            r#"<svg xmlns="http://www.w3.org/2000/svg" width="{}mm" height="{}mm" viewBox="0 0 {w} {h}"><polygon points="{points}" fill="none" stroke="black" stroke-width="1"/></svg>"#,
+            r#"<svg xmlns="http://www.w3.org/2000/svg" width="{}mm" height="{}mm" viewBox="0 0 {w} {h}">{polygons}</svg>"#,
             w as f64 / 10.,
             h as f64 / 10.
         );

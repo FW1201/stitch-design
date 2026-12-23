@@ -322,3 +322,31 @@ pub fn from_groups(l: &Layer, text: &str, parts: &[std::ops::Range<usize>]) -> R
     ensure!(bytes.len() <= 25_000_000, "字庫過大，請分批轉入");
     Ok(bytes)
 }
+
+/// Boundary is the first instruction on the right, in zero-based storage.
+pub fn split_at(
+    points: &[Point],
+    range: std::ops::Range<usize>,
+    boundary: usize,
+) -> Result<[std::ops::Range<usize>; 2]> {
+    let source = points.get(range.clone()).context("分字範圍已失效")?;
+    ensure!(
+        boundary > range.start
+            && boundary < range.end
+            && source.iter().all(|p| p.op != Kind::Color),
+        "請選字內分界，不可跨換色"
+    );
+    let trim = |r: std::ops::Range<usize>| -> Result<std::ops::Range<usize>> {
+        let mut ink = r.filter(|&i| points[i].op == Kind::Sew);
+        let first = ink.next().context("分界兩側都要有落針")?;
+        let last = ink.next_back().context("每個字至少需兩個落針")?;
+        ensure!(
+            points[first..=last]
+                .iter()
+                .any(|p| p.op == Kind::Sew && *p != points[first]),
+            "分界兩側都需要不同位置的落針"
+        );
+        Ok(first..last + 1)
+    };
+    Ok([trim(range.start..boundary)?, trim(boundary..range.end)?])
+}

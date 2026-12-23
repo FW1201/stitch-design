@@ -159,6 +159,65 @@ mod ui_smoke {
         }
     }
     #[test]
+    fn full_menu_navigation_ten() {
+        use stitch_design::{fabric::Applique, matching::*, production::Line};
+        for size in [vec2(1000., 650.), vec2(1240., 800.)] {
+            let mut r = Run::new(size);
+            let rect = |k: i32| {
+                Line {
+                    knots: vec![[-k, -k], [k, -k], [k, k], [-k, k]],
+                    closed: true,
+                    ..Default::default()
+                }
+                .build()
+                .unwrap()
+            };
+            r.a.p.layers = vec![rect(120), rect(45)];
+            r.a.p.sync_colors();
+            r.a.chosen = 1;
+            r.a.desk.multi = (0..2).collect();
+            r.a.bench.review = Some(assist::Review::applique(
+                Applique::default().make_set(&r.a.p, &[0, 1]),
+            ));
+            r.click("確認套用，可復原", false);
+            assert_eq!(r.a.selected().len(), 6);
+            assert_eq!(r.a.chosen, 0);
+            let stock = rack(THREAD_SAMPLE.as_bytes()).unwrap();
+            let mut colors = vec![stock[0].clone(), stock[0].clone(), stock[1].clone()];
+            colors[1].rgb[1] += 1;
+            for v in &mut colors {
+                v.needle = 0;
+            }
+            r.a.p.put_schedule(&colors).unwrap();
+            r.a.bench.review = Some(assist::Review::rack(
+                rack_match(&r.a.p, &stock).unwrap(),
+                stock,
+            ));
+            r.click("不同色分針", false);
+            r.click("全選", false);
+            r.click("套用勾選色段", false);
+            let slots = r.a.p.schedule(&r.a.p.layers);
+            assert_ne!(slots[0].needle, slots[1].needle);
+            let pts: Vec<_> = (0..7)
+                .flat_map(|y| {
+                    (0..=6).map(move |x| {
+                        Point::new((if y % 2 == 0 { x } else { 6 - x }) * 20, y * 5, Kind::Sew)
+                    })
+                })
+                .collect();
+            r.a.p.layers = vec![Layer::new("rows", pts)];
+            r.a.desk.multi.clear();
+            r.a.bench.review = Some(assist::Review::fills(&r.a.p.layers[0]));
+            r.click("試算勾選段落", false);
+            r.click("確認套用，可復原", false);
+            assert!(r.a.p.layers[0].points.len() > 49);
+            r.a.bench.review = Some(assist::Review::sampler(&r.a.p.layers[0]));
+            r.click("手動分字", false);
+            r.click("確認分成兩字", false);
+            assert!(r.frame(vec![]).iter().any(|(s, _)| s.contains("／ 2 段")));
+        }
+    }
+    #[test]
     fn full_menu_navigation_advanced() {
         use stitch_design::{fabric::Applique, matching::*, production::Line};
         for size in [vec2(1000., 650.), vec2(1240., 800.)] {

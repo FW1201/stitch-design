@@ -237,6 +237,12 @@ impl Studio {
         if tool(ui, "layers", "多段包針一起重排").clicked() {
             self.bench.review = Some(assist::Review::columns(l));
         }
+        if tool(ui, "layers", "多段填繡一起重排")
+            .on_hover_text("自動找出混合走線內的規則往返區段，逐段核對後套用")
+            .clicked()
+        {
+            self.bench.review = Some(assist::Review::fills(l));
+        }
         let runs = l.runs_for_edit();
         if runs.is_empty() {
             ui.label("找不到相連的兩針。請改用逐針剪輯。");

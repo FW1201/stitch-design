@@ -182,31 +182,35 @@ pub(crate) fn keep_pitch(before: &[Point], scaled: &[Point]) -> Result<(Vec<Poin
     let mut out = Vec::with_capacity(before.len());
     let mut count = 0;
     let mut start = 0;
-    // Only whole alternating multi-stitch rows are eligible for automatic fill recovery.
+    // Reserve fill regions before searching for satin. Never classify an
+    // unsupported scaled fill as a set of unrelated short satin columns.
     let mut spans: Vec<(Range<usize>, Option<Vec<Point>>)> = Vec::new();
     let mut added = 0;
     let mut base = 0;
-    for run in before.split(|p| p.op != Kind::Sew) {
-        if run.len() >= 8 {
-            let end = base + run.len();
-            if let Ok(rows) = crate::fabric::Rows::detect(run)
-                && let Ok(b) = crate::fabric::Rows::detect(&scaled[base..end])
-                && (rows.pitch - b.pitch).abs() > 0.01
-                && let Ok(next) = b.rebuild(rows.pitch, rows.step.clamp(0.6, 10.), true)
-                && rows.count() != crate::fabric::Rows::detect(&next)?.count()
-            {
-                added += next.len();
-                ensure!(added <= MAX, "密度重算後指令超限");
-                spans.push((base..end, Some(next)));
-            } else {
-                spans.extend(
-                    candidates(run)
-                        .into_iter()
-                        .map(|r| (r.start + base..r.end + base, None)),
-                );
-            }
+    for r in crate::fabric::fills(before)
+        .into_iter()
+        .chain(std::iter::once(before.len()..before.len()))
+    {
+        spans.extend(
+            candidates(&before[base..r.start])
+                .into_iter()
+                .map(|s| (s.start + base..s.end + base, None)),
+        );
+        base = r.end;
+        if r.is_empty() {
+            break;
         }
-        base += run.len() + 1;
+        let rows = crate::fabric::Rows::detect(&before[r.clone()])?;
+        if let Ok(b) = crate::fabric::Rows::detect(&scaled[r.clone()])
+            && ((rows.pitch - b.pitch).abs() > 0.01 || b.step > rows.step + 0.1)
+            && let Ok(next) = b.rebuild(rows.pitch.clamp(0.2, 2.), rows.step.clamp(0.6, 10.), true)
+            && (rows.count() != crate::fabric::Rows::detect(&next)?.count()
+                || next.len() != r.len())
+        {
+            added += next.len();
+            ensure!(added <= MAX, "密度重算後指令超限");
+            spans.push((r, Some(next)));
+        }
     }
     // Splice in input order, including satin spans before any later fill.
     for (span, fill) in spans {
@@ -235,16 +239,30 @@ pub(crate) fn keep_pitch(before: &[Point], scaled: &[Point]) -> Result<(Vec<Poin
 impl Layer {
     /// One immutable source and one splice pass. Reject invalid batches before committing.
     pub fn refit_columns(&self, ranges: &[Range<usize>], mm: f32) -> Result<Self> {
-        ensure!(
-            !self.locked && !ranges.is_empty(),
-            "請選取未鎖定物件的包針段"
-        );
+        self.refit(ranges, mm, None)
+    }
+    pub fn refit_fills(
+        &self,
+        ranges: &[Range<usize>],
+        pitch: f32,
+        step: f32,
+        stagger: bool,
+    ) -> Result<Self> {
+        self.refit(ranges, pitch, Some((step, stagger)))
+    }
+    fn refit(&self, ranges: &[Range<usize>], mm: f32, fill: Option<(f32, bool)>) -> Result<Self> {
+        ensure!(!self.locked && !ranges.is_empty(), "請選取未鎖定物件的針段");
         let mut output = Vec::new();
         let mut cursor = 0;
         for (i, r) in ranges.iter().enumerate() {
             let input = self.points.get(r.clone()).context("範圍超出來源")?;
             ensure!(cursor <= r.start, "針段重疊或次序有誤");
-            let next = respace(input, mm).map_err(|e| anyhow::anyhow!("第 {} 段 · {e}", i + 1))?;
+            let next = if let Some((step, stagger)) = fill {
+                crate::fabric::Rows::detect(input).and_then(|rows| rows.rebuild(mm, step, stagger))
+            } else {
+                respace(input, mm)
+            }
+            .map_err(|e| anyhow::anyhow!("第 {} 段 · {e}", i + 1))?;
             ensure!(
                 input.first() == next.first() && input.last() == next.last(),
                 "起訖不符"
@@ -263,7 +281,12 @@ impl Layer {
         result.points = output;
         result.modified = true;
         result.reusable = false;
-        result.note = format!("共重排 {} 段 · 同側目標 {mm:.2} mm", ranges.len());
+        let label = if fill.is_some() {
+            "填繡列距"
+        } else {
+            "包針同側"
+        };
+        result.note = format!("共重排 {} 段 · {label}目標 {mm:.2} mm", ranges.len());
         Ok(result)
     }
     pub fn restore_dst(&self) -> Result<Self> {

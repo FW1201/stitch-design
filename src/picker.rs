@@ -30,21 +30,27 @@ impl Picker {
         }
     }
 }
-fn swatch(ui: &mut Ui, mask: &[bool], flip: bool) {
+fn swatch(ui: &mut Ui, mask: &[bool], overlay: Option<&[bool]>) {
     let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), 152.), Sense::hover());
     let p = ui.painter_at(rect);
     p.rect_filled(rect, 5., BG);
     let base = rect.center() - Vec2::splat(72.);
     for (i, &v) in mask.iter().enumerate() {
-        if v {
-            let row = if flip { 47 - i / 48 } else { i / 48 };
+        let col = match (v, overlay.map(|m| m[i])) {
+            (true, Some(true)) => Color32::WHITE,
+            (false, Some(true)) => ORANGE,
+            (true, _) => CYAN,
+            _ => continue,
+        };
+        {
+            let row = i / 48;
             p.rect_filled(
                 Rect::from_min_size(
                     base + vec2((i % 48) as f32, row as f32) * 3.,
                     Vec2::splat(3.),
                 ),
                 0.,
-                CYAN,
+                col,
             );
         }
     }
@@ -100,7 +106,19 @@ impl Studio {
                     )
                     .on_hover_text(&data.source);
                     if data.mask.is_some() {
-                        ui.small("僅依縮圖形狀重疊率排序。方向提示不改變針路，請核對實際尺寸。");
+                        let tied = data.choices.get(1).is_some_and(|v| {
+                            v.score
+                                .zip(data.choices[0].score)
+                                .is_some_and(|(a, b)| b.0 - a.0 < 3.)
+                        });
+                        if tied {
+                            ui.colored_label(
+                                warn(ui),
+                                "前兩份差距小於 3 個百分點，請核對檔名、尺寸和方向。",
+                            );
+                        } else {
+                            ui.small("僅旋轉或翻轉舊檔縮圖。轉入時保留 DST 原方向。");
+                        }
                     } else {
                         ui.small("沒有可讀縮圖，按檔名列出。請對照原作，程式不會自行配對。");
                     }
@@ -109,8 +127,8 @@ impl Studio {
                         .max_height(112.)
                         .show(ui, |ui| {
                             for (i, v) in data.choices.iter().enumerate() {
-                                let label = v.score.map_or(String::new(), |(n, flip)| {
-                                    format!("{n:.0}% {}　", if flip { "上下翻轉" } else { "正向" })
+                                let label = v.score.map_or(String::new(), |(n, _)| {
+                                    format!("{n:.0}% {}　", v.direction())
                                 });
                                 if ui
                                     .add_sized(
@@ -121,7 +139,7 @@ impl Studio {
                                         )
                                         .truncate(),
                                     )
-                                    .on_hover_text(&v.file)
+                                    .on_hover_text(v.location().display().to_string())
                                     .clicked()
                                 {
                                     d.index = i;
@@ -136,14 +154,18 @@ impl Studio {
                         pick.count, pick.changes
                     ));
                     if let Some(old) = &data.mask {
-                        ui.columns(2, |col| {
-                            col[0].label("舊檔縮圖 · 比對方向");
-                            swatch(&mut col[0], old, pick.score.is_some_and(|s| s.1));
-                            col[1].label("DST 落針輪廓");
-                            swatch(&mut col[1], &pick.mask, false);
+                        let aligned = pick.reference_view(old);
+                        ui.columns(3, |col| {
+                            col[0].label("舊檔 · 對齊後");
+                            swatch(&mut col[0], &aligned, None);
+                            col[1].label("DST · 原方向");
+                            swatch(&mut col[1], &pick.mask, None);
+                            col[2].label("差異疊圖");
+                            swatch(&mut col[2], &aligned, Some(&pick.mask));
                         });
+                        ui.small("白色為重疊，藍色僅舊檔，橘色僅 DST。排序允許 1 格誤差。");
                     } else {
-                        swatch(ui, &pick.mask, false);
+                        swatch(ui, &pick.mask, None);
                     }
                     ui.checkbox(&mut d.agreed, "已核對此作品與方向，僅轉入選定的 DST 針跡");
                     confirm = ui

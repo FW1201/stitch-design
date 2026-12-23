@@ -254,7 +254,13 @@ impl Studio {
             if l.line.is_some() && !l.modified {
                 if l.line.as_ref().is_some_and(|s| s.closed) {
                     ui.collapsing("閉合線製作貼布", |ui| {
-                        ui.small("替換目前一條原走線。定位、固定、包邊分成三個可編輯物件。");
+                        let ids = self.selected();
+                        if ids.len() > 1 {
+                            ui.strong(format!("外框 1 件 · 孔位 {} 件", ids.len() - 1));
+                            ui.small("依物件順序，首件為外框，其餘為孔。請連續選取同色閉合線。");
+                        } else {
+                            ui.small("單一外框，或連選外框和內孔。分段產生定位、固定與包邊。");
+                        }
                         let a = &mut self.bench.applique;
                         for (label, v, min, max) in [
                             ("包邊寬", &mut a.width, 1., 8.),
@@ -270,7 +276,7 @@ impl Studio {
                         ui.checkbox(&mut a.triple, "三針固定");
                         if tool(ui, "layers", "預覽貼布與裁片").clicked() {
                             self.bench.review =
-                                Some(assist::Review::applique(a.make(&self.p, self.chosen)));
+                                Some(assist::Review::applique(a.make_set(&self.p, &ids)));
                         }
                     });
                 } else if tool(ui, "layers", "試算選取走線的泡棉封口")

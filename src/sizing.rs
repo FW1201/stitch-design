@@ -5,6 +5,8 @@ use super::*;
 pub(super) struct Sizing {
     key: Option<(Vec<usize>, [i32; 4])>,
     pub free: bool,
+    fit: [f64; 2],
+    inset: f64,
     scale: [f64; 2],
     angle: f64,
 }
@@ -185,6 +187,54 @@ impl Studio {
                 });
                 ui.small("拖曳其他角調整大小，旋轉也以此點為中心。");
             });
+        ui.collapsing("放入指定範圍", |ui| {
+            if state.fit == [0.; 2] {
+                state.fit = self.p.hoop.map(f64::from);
+            }
+            ui.horizontal(|ui| {
+                for (k, label) in ["寬", "高"].iter().enumerate() {
+                    ui.label(*label);
+                    val(ui, &mut state.fit[k], 0.1, 2000., 0.1, " mm");
+                }
+            });
+            ui.horizontal(|ui| {
+                ui.label("四邊各留");
+                val(ui, &mut state.inset, 0., 200., 0.1, " mm");
+                if ui.button("取繡框尺寸").clicked() {
+                    state.fit = self.p.hoop.map(f64::from);
+                }
+            });
+            ui.small(format!(
+                "依 {:.1}° 和{}定位等比例試算，取代上方縮放值。",
+                state.angle, labels[self.bench.pivot]
+            ));
+            if tool(ui, "find", "試算放入範圍").clicked() {
+                let box_mm = state.fit.map(|n| n - 2. * state.inset);
+                let result = self
+                    .p
+                    .fit_sewn(
+                        &ids,
+                        box_mm,
+                        state.angle,
+                        self.bench.pivot,
+                        self.bench.regenerate,
+                        self.bench.density,
+                    )
+                    .map(|(q, z)| {
+                        (
+                            q,
+                            format!(
+                                "可用 {:.1} × {:.1} mm · 等比 {:.1}% · {:.1}°",
+                                box_mm[0],
+                                box_mm[1],
+                                100. * z,
+                                state.angle
+                            ),
+                        )
+                    });
+                self.bench.review = Some(assist::Review::fit(result));
+            }
+        });
         if (state.scale != [1.; 2] || state.angle != 0.)
             && tool(ui, "find", "試算尺寸與針數").clicked()
         {
@@ -233,9 +283,7 @@ impl Studio {
                 })
             {
                 ui.checkbox(&mut self.bench.density, "維持包針與規則填繡間距")
-                    .on_hover_text(
-                        "完整往返填繡列、混合段內規則包針可依原間距重排，其他按補針上限處理。",
-                    );
+                    .on_hover_text("辨識混合段內的規則填繡與包針。變形後無法辨識的區域僅補針。");
                 if self.bench.density {
                     ui.small("含混合段。鎖針、折返與不規則區域請逐針核對。");
                 }

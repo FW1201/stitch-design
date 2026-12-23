@@ -104,7 +104,14 @@ fn overlap(a: &Mask, b: &Mask) -> (f32, bool) {
     let (s, t) = (score(false), score(true));
     (s.max(t), t > s)
 }
+// The orientation is applied to the thumbnail only. Never rotate machine coordinates.
+fn rotate(mask: &Mask) -> Mask {
+    (0..W * W)
+        .map(|i| mask[(W - 1 - i % W) * W + i / W])
+        .collect()
+}
 pub struct Candidate {
+    pub quarter_turns: usize,
     pub file: String,
     pub mask: Mask,
     pub score: Option<(f32, bool)>,
@@ -133,13 +140,47 @@ fn label(path: &Path) -> String {
         .to_string_lossy()
         .into_owned()
 }
+impl Candidate {
+    pub fn reference_view(&self, reference: &Mask) -> Mask {
+        let mut m = reference.clone();
+        for _ in 0..self.quarter_turns {
+            m = rotate(&m);
+        }
+        if self.score.is_some_and(|(_, flip)| flip) {
+            m = m
+                .as_chunks::<W>()
+                .0
+                .iter()
+                .rev()
+                .flatten()
+                .copied()
+                .collect();
+        }
+        m
+    }
+    pub fn location(&self) -> &Path {
+        &self.path
+    }
+    pub fn direction(&self) -> String {
+        let flip = self.score.is_some_and(|s| s.1);
+        match (self.quarter_turns, flip) {
+            (0, false) => "正向".into(),
+            (0, true) => "上下翻轉".into(),
+            (n, f) => format!("右轉 {}°{}", n * 90, if f { " 再上下翻轉" } else { "" }),
+        }
+    }
+}
 impl Comparison {
     pub fn scan(old: PathBuf, files: Vec<PathBuf>) -> Result<Self> {
         ensure!((1..=60).contains(&files.len()), "請選擇 1–60 份 DST");
         let raw = bytes(&old, 25_000_000)?;
         artwork::legacy_label(&raw)?;
         let embedded = atelier::optional_embedded(&raw)?;
-        let mask = reference(&raw);
+        let mask = reference(&raw).filter(|m| m.iter().any(|&b| b));
+        let views: Vec<_> = mask
+            .iter()
+            .flat_map(|m| std::iter::successors(Some(m.clone()), |m| Some(rotate(m))).take(4))
+            .collect();
         let mut choices = Vec::new();
         let mut skipped = 0;
         let mut total = 0;
@@ -165,9 +206,18 @@ impl Comparison {
                 skipped += 1;
                 continue;
             };
-            let score = mask.as_ref().map(|r| overlap(r, &candidate));
+            let mut score: Option<(f32, bool)> = None;
+            let mut quarter_turns = 0;
+            for (n, m) in views.iter().enumerate() {
+                let pair = overlap(m, &candidate);
+                if score.is_none_or(|old| pair.0 > old.0) {
+                    score = Some(pair);
+                    quarter_turns = n;
+                }
+            }
             let s = stats(&dst.points);
             choices.push(Candidate {
+                quarter_turns,
                 file: label(&path),
                 mask: candidate,
                 score,
@@ -308,4 +358,79 @@ pub fn check_rack(slots: &[Spool], stock: &[Spool]) -> Result<()> {
         );
     }
     Ok(())
+}
+
+/// Solve one assignment for each distinct source RGB. A repeated colour
+/// always reuses the same physical needle. DP uses at most 2^15 masks.
+pub fn distinct_rack(slots: &[Spool], stock: &[Spool]) -> Result<(Vec<Spool>, Vec<f64>)> {
+    ensure!(
+        (1..=1000).contains(&slots.len()) && (1..=15).contains(&stock.len()),
+        "請先提供色段與 1–15 針位"
+    );
+    let mut used = [false; 16];
+    for t in stock {
+        ensure!(
+            (1..=15).contains(&t.needle) && !used[t.needle as usize],
+            "針位重複或無效"
+        );
+        used[t.needle as usize] = true;
+    }
+    let mut keys = vec![];
+    let mut group = Vec::new();
+    for s in slots {
+        let index = keys
+            .iter()
+            .position(|&rgb| rgb == s.rgb)
+            .unwrap_or_else(|| {
+                keys.push(s.rgb);
+                keys.len() - 1
+            });
+        group.push(index);
+    }
+    ensure!(
+        keys.len() <= stock.len(),
+        "共 {} 種原色，只有 {} 個針位。請增加裝線，或改用逐色最近。",
+        keys.len(),
+        stock.len()
+    );
+    let cost: Vec<Vec<_>> = keys
+        .iter()
+        .map(|&rgb| {
+            stock
+                .iter()
+                .map(|s| delta_e2000(rgb_to_lab(rgb), rgb_to_lab(s.rgb)))
+                .collect()
+        })
+        .collect();
+    let size = 1usize << stock.len();
+    let mut dp = vec![f64::INFINITY; size];
+    let mut parent = vec![0; size];
+    dp[0] = 0.;
+    let mut best = 0;
+    for mask in 0..size {
+        let i = mask.count_ones() as usize;
+        if i == keys.len() {
+            if best == 0 || dp[mask] < dp[best] {
+                best = mask;
+            }
+        } else if i < keys.len() {
+            for (j, &price) in cost[i].iter().enumerate() {
+                let next = mask | (1 << j);
+                let d = dp[mask] + price;
+                if next != mask && d < dp[next] {
+                    dp[next] = d;
+                    parent[next] = j;
+                }
+            }
+        }
+    }
+    let mut assign = vec![0; keys.len()];
+    for slot in assign.iter_mut().rev() {
+        *slot = parent[best];
+        best ^= 1 << *slot;
+    }
+    Ok(group
+        .into_iter()
+        .map(|i| (stock[assign[i]].clone(), cost[i][assign[i]]))
+        .unzip())
 }

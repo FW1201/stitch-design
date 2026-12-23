@@ -1070,7 +1070,13 @@ impl Studio {
             return;
         };
         if let Ok(p) = Project::load(std::path::Path::new(
-            if matches!(scene.as_str(), "FILL9" | "MATCH9" | "PIVOT9") {
+            if matches!(scene.as_str(), "MULTI10" | "MATCH10" | "FIT10") {
+                "work/Studio10/03 混合填繡.stitch"
+            } else if scene == "HOLE10" {
+                "work/Studio10/01 雙孔名牌.stitch"
+            } else if scene == "RACK10" {
+                "work/Studio10/06 相近線色.stitch"
+            } else if matches!(scene.as_str(), "FILL9" | "MATCH9" | "PIVOT9") {
                 "work/Studio09/01 往返填繡.stitch"
             } else if scene == "PATCH9" {
                 "work/Studio09/03 閉合名牌.stitch"
@@ -1169,19 +1175,52 @@ impl Studio {
 
             self.tab = match scene.as_str() {
                 "C" => 1,
-                "T" | "BRAND" | "RACK9" => 3,
+                "T" | "BRAND" | "RACK9" | "RACK10" => 3,
                 "R" => 4,
                 "E" | "H" => 2,
                 _ => 0,
             };
             match scene.as_str() {
+                "HOLE10" => {
+                    self.desk.design = 1;
+                    self.desk.multi = (0..3).collect();
+                    self.bench.review = Some(assist::Review::applique(
+                        self.bench.applique.make_set(&self.p, &[0, 1, 2]),
+                    ));
+                }
+                "MULTI10" => {
+                    self.desk.design = 3;
+                    self.bench.review = Some(assist::Review::fills(&self.p.layers[0]));
+                }
+                "FIT10" => {
+                    self.desk.design = 1;
+                    self.bench.review = Some(assist::Review::fit(
+                        self.p
+                            .fit_sewn(&[0], [46., 22.], 12., 4, true, true)
+                            .map(|(p, z)| {
+                                (
+                                    p,
+                                    format!("可用 46.0 × 22.0 mm · 等比 {:.1}% · 12.0°", 100. * z),
+                                )
+                            }),
+                    ));
+                }
+                "MATCH10" => {
+                    self.nav.files = true;
+                    let root = std::path::Path::new("work/Studio10");
+                    let files = ["DUO.DST", "HOLE10.DST"].map(|f| root.join(f)).to_vec();
+                    self.bench.comparison = Some(picker::Picker::fixture(
+                        stitch_design::matching::Comparison::scan(root.join("側放縮圖.PFD"), files)
+                            .unwrap(),
+                    ));
+                }
                 "PATCH9" => {
                     self.desk.design = 1;
                     self.bench.review = Some(assist::Review::applique(
                         self.bench.applique.make(&self.p, 0),
                     ));
                 }
-                "RACK9" => {
+                "RACK9" | "RACK10" => {
                     use stitch_design::matching::*;
                     let stock = rack(THREAD_SAMPLE.as_bytes()).unwrap();
                     self.bench.review = Some(assist::Review::rack(
