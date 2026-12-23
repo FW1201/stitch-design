@@ -897,7 +897,12 @@ impl Studio {
                     card(ui, |ui| alert(ui, "選取範圍已改變，請重新預覽。"));
                     return;
                 }
-                card(ui, |ui| answer.template = cut_card(ui, next, ids[0], n));
+                card(ui, |ui| {
+                    if !d.info.is_empty() {
+                        note(ui, &d.info);
+                    }
+                    answer.template = cut_card(ui, next, ids[0], n);
+                });
             } else if !ranges {
                 card(ui, |ui| self.trial_card(ui, d, next));
                 trouble = next

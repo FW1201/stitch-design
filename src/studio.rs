@@ -918,7 +918,10 @@ impl Studio {
         ui.horizontal(|ui| {
             ui.heading("批次工單");
             ui.add_space(8.);
-            let search = line(ui, &mut self.ctl.query, "搜尋姓名、學號、代碼", 210.);
+            let send = format!("待送 {ready} 筆（含隱藏列）");
+            let room = ui.available_width() - small_width(ui, &send) - 140.;
+            let wide = room.clamp(120., 210.);
+            let search = line(ui, &mut self.ctl.query, "搜尋姓名、學號、代碼", wide);
             search.on_hover_text("搜尋");
             let room = self.p.rows.len() < 10_000;
             if ui
@@ -936,7 +939,7 @@ impl Studio {
                 self.ctl.query.clear();
             }
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                small(ui, format!("待送 {ready} 筆（含隱藏列）"));
+                small(ui, send);
             });
         });
         let indices: Vec<_> = self

@@ -1311,6 +1311,8 @@ impl Studio {
             ""
         };
         let tight = ui.available_width() < 440.;
+        // Without room for all playback controls in one line, the track gets its own.
+        let stacked = tight && self.tab == 2;
         floating(ui, |ui| {
             ui.spacing_mut().item_spacing.x = if tight { 5. } else { 10. };
             if !name.is_empty() {
@@ -1346,7 +1348,7 @@ impl Studio {
         let (r, res) = ui.allocate_exact_size(
             vec2(
                 ui.available_width(),
-                (ui.available_height() - 58.).max(150.),
+                (ui.available_height() - if stacked { 94. } else { 58. }).max(150.),
             ),
             Sense::click_and_drag(),
         );
@@ -1641,47 +1643,58 @@ impl Studio {
                 start = i + 1;
             }
         }
+        let mut moved = false;
+        let count = format!("{n} / {}", v.len());
         player(ui, |ui| {
-            if tool(
-                ui,
-                if self.play { "pause" } else { "play" },
-                if self.play { "暫停" } else { "播放" },
-            )
-            .clicked()
-            {
-                if self.play {
-                    self.pause_at_cursor(v.len());
-                } else {
-                    self.clear_cursor();
-                    self.play = true;
-                }
-                if self.play && self.progress >= 1. {
-                    self.progress = 0.
-                }
-            }
-            if self.tab == 2 {
-                let speed = DragValue::new(&mut self.desk.speed)
-                    .range(1..=3000)
-                    .suffix(" 針/秒");
-                field(ui, speed, 92.);
-                check(ui, &mut self.desk.pause, "換色停");
-            }
-            let width = (ui.available_width() - 118.).max(50.);
-            if track(ui, &mut self.progress, &bands, width).changed() {
-                self.play = false;
-                if self.tab == 2 && !self.ctl.review && !v.is_empty() {
-                    let pos = (self.progress * v.len() as f32).round() as usize;
-                    if pos > 0 {
-                        self.locate(pos - 1, v.len());
+            ui.horizontal(|ui| {
+                if tool(
+                    ui,
+                    if self.play { "pause" } else { "play" },
+                    if self.play { "暫停" } else { "播放" },
+                )
+                .clicked()
+                {
+                    if self.play {
+                        self.pause_at_cursor(v.len());
                     } else {
                         self.clear_cursor();
+                        self.play = true;
+                    }
+                    if self.play && self.progress >= 1. {
+                        self.progress = 0.
                     }
                 }
-            }
-            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                ui.label(format!("{n} / {}", v.len()));
+                if self.tab == 2 {
+                    let speed = DragValue::new(&mut self.desk.speed)
+                        .range(1..=3000)
+                        .suffix(" 針/秒");
+                    field(ui, speed, 92.);
+                    check(ui, &mut self.desk.pause, "換色停");
+                }
+                if !stacked {
+                    let width = (ui.available_width() - 118.).max(50.);
+                    moved = track(ui, &mut self.progress, &bands, width).changed();
+                }
+                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                    ui.label(count);
+                });
             });
+            if stacked {
+                let width = ui.available_width();
+                moved = track(ui, &mut self.progress, &bands, width).changed();
+            }
         });
+        if moved {
+            self.play = false;
+            if self.tab == 2 && !self.ctl.review && !v.is_empty() {
+                let pos = (self.progress * v.len() as f32).round() as usize;
+                if pos > 0 {
+                    self.locate(pos - 1, v.len());
+                } else {
+                    self.clear_cursor();
+                }
+            }
+        }
         if self.play {
             let rate = if self.tab == 2 {
                 self.desk.speed as f32 / v.len().max(1) as f32

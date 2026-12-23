@@ -780,6 +780,12 @@ pub(super) fn note(ui: &mut Ui, text: impl Into<String>) {
         })
         .show(ui, |ui| ui.add(Label::new(text).wrap()));
 }
+/// How wide `small` text is, to leave room for it.
+pub(super) fn small_width(ui: &Ui, text: &str) -> f32 {
+    words(ui, text, HINT, Color32::BLACK, f32::INFINITY, false)
+        .size()
+        .x
+}
 /// A quiet line inside `pad` or a dialog.
 pub(super) fn small(ui: &mut Ui, text: impl Into<String>) -> Response {
     let text = RichText::new(text).size(HINT).color(look(ui).sub);
@@ -892,7 +898,10 @@ pub(super) fn player(ui: &mut Ui, add: impl FnOnce(&mut Ui)) {
         .fill(look(ui).card)
         .corner_radius(CARD)
         .inner_margin(Margin::symmetric(10, 6))
-        .show(ui, |ui| ui.horizontal(add));
+        .show(ui, |ui| {
+            ui.spacing_mut().item_spacing.y = 2.;
+            add(ui)
+        });
 }
 /// A position in the stitch order, drawn over the thread colours.
 /// `bands` holds the first stitch, the end and the colour of each section.

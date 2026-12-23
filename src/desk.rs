@@ -347,7 +347,7 @@ impl Studio {
         {
             let mut unique = vec![];
             let mut nums = vec![];
-            for mut s in t.to_vec() {
+            for mut s in t.iter().cloned() {
                 s.needle = 0;
                 let n = unique.iter().position(|a| a == &s).unwrap_or_else(|| {
                     unique.push(s);
