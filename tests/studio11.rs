@@ -212,7 +212,8 @@ fn font_merge_preserves_selected_metrics() {
 #[test]
 #[ignore = "requires local operator samples"]
 fn local_gradient_scan() {
-    let mut counts = [0usize; 4];
+    let mut counts = [0usize; 9];
+    let mut rows = Vec::new();
     let events = |pts: &[Point]| {
         pts.iter()
             .filter(|p| p.op != Kind::Sew)
@@ -233,7 +234,8 @@ fn local_gradient_scan() {
             continue;
         }
         let raw = std::fs::read(&path).unwrap();
-        let l = Layer::new("trial", read(&raw).unwrap().points);
+        let l = Layer::import(&path, 50., 1, false).unwrap();
+        assert_eq!(l.original.as_deref(), Some(raw.as_slice()));
         let ranges = candidates(&l.points);
         counts[0] += 1;
         counts[1] += ranges.len();
@@ -248,11 +250,59 @@ fn local_gradient_scan() {
             assert_eq!(l.points.first(), q.points.first());
             assert_eq!(l.points.last(), q.points.last());
             counts[3] += 1;
+            let orig = stats(&l.points);
+            let p = project(vec![l]);
+            let status = |out: anyhow::Result<Vec<u8>>| {
+                out.map_or_else(|e| e.to_string(), |_| "通過".to_owned())
+            };
+            let original_check = status(p.output("ORIG"));
+            counts[4] += usize::from(original_check == "通過");
+            let changed = project(vec![q.clone()]);
+            let edit_check = status(changed.output("EDIT"));
+            let mut notes = "未找到倍率".to_owned();
+            let mut stitches = None;
+            if let Ok(rebuilt) = p.checked_patch(0, q) {
+                let bytes = rebuilt.output("EDIT").unwrap();
+                let pts = read(&bytes).unwrap().points;
+                let s = stats(&pts);
+                assert_eq!(s.end, (0, 0));
+                assert_eq!((s.changes, s.fours), (orig.changes, orig.fours));
+                assert_eq!(
+                    pts,
+                    expand(&rebuilt.planned(&rebuilt.layers).unwrap(), rebuilt.trim).unwrap()
+                );
+                counts[5] += 1;
+            }
+            if let Ok((sized, result)) = changed.fit_frame(&[0], [90., 50.], 0., 4, true, false) {
+                notes = result;
+                let bytes = sized.output("FIT").unwrap();
+                let s = stats(&read(&bytes).unwrap().points);
+                assert_eq!(s.end, (0, 0));
+                assert_eq!((s.changes, s.fours), (orig.changes, orig.fours));
+                counts[6] += 1;
+                counts[7] += s.fours;
+                counts[8] += s.changes;
+                stitches = Some(s.stitches);
+            }
+            rows.push(serde_json::json!({
+                "crc": crc32fast::hash(&raw),
+                "runs":candidates(&p.layers[0].points).len(),
+                "eligible":eligible.len(),"original":orig.stitches,
+                "before":original_check,"after":edit_check,"fit":notes,
+                "fitted":stitches,"edited":stats(&changed.layers[0].points).stitches
+            }));
         }
         assert_eq!(raw, std::fs::read(path).unwrap());
     }
     assert!(counts[0] > 0);
-    println!("gradient files / candidates / eligible / rebuilt files: {counts:?}");
+    if std::env::var_os("STITCH_PRIVATE_REPORT").is_some() {
+        std::fs::create_dir_all(".local").unwrap();
+        let f = std::fs::File::create_new(".local/gradient11.json").unwrap();
+        serde_json::to_writer(f, &rows).unwrap();
+    }
+    println!(
+        "gradient files / candidates / eligible / rebuilt files / default original / default edited / fitted / trims / changes: {counts:?}"
+    );
 }
 
 #[test]
@@ -272,4 +322,82 @@ fn fixed_duplicate_needles_can_share_a_free_segment() {
     slots[2].rgb = stock[1].rgb;
     slots[2].needle = stock[0].needle;
     assert!(rules.suggest(&slots, &stock, true).is_err());
+}
+
+#[test]
+fn reference_jpeg_alpha_and_invalid_files() {
+    let dir = tempfile::tempdir().unwrap();
+    let file = |name: &str| dir.path().join(name);
+    let raw = encode_band(&band(81), "MATCH");
+    std::fs::write(file("test.pxp"), b"000020 AutoStitch PXP").unwrap();
+    std::fs::write(file("a.dst"), &raw).unwrap();
+    let mut cmp = Comparison::scan(file("test.pxp"), vec![file("a.dst")]).unwrap();
+    let image = image::GrayImage::from_fn(160, 80, |x, y| {
+        image::Luma([if x > 12 && x < 150 && y > 30 && y < 44 {
+            0
+        } else {
+            255
+        }])
+    });
+    image.save(file("ref.jpg")).unwrap();
+    cmp.use_photo(file("ref.jpg"), false, 128).unwrap();
+    assert!(cmp.confirm(0).is_ok());
+    let mask = cmp.mask.clone();
+    for (name, w, h) in [
+        ("tiny.png", 3, 30),
+        ("blank.png", 160, 80),
+        ("wide.png", 4097, 12),
+    ] {
+        image::RgbaImage::new(w, h).save(file(name)).unwrap();
+        assert!(cmp.use_photo(file(name), false, 128).is_err());
+        assert_eq!(cmp.mask, mask);
+    }
+    assert_eq!(cmp.photo_name().unwrap(), "ref.jpg");
+    std::fs::write(file("a.dst"), encode_band(&band(79), "MATCH")).unwrap();
+    assert!(cmp.confirm(0).is_err());
+}
+
+#[test]
+fn nested_contours_stop_at_thirteen_and_keep_all_levels() {
+    let p = project(
+        (0..14)
+            .map(|i| rect(0, 260 - i * 18, 260 - i * 18))
+            .collect(),
+    );
+    let ids = (0..14).collect::<Vec<_>>();
+    let spec = Applique {
+        width: 1.,
+        inset: 0.2,
+        allowance: 0.2,
+        ..Default::default()
+    };
+    let (next, data) = spec.make_contours(&p, &ids[..13], true).unwrap();
+    let svg = String::from_utf8(data).unwrap();
+    assert_eq!(svg.matches("id=\"piece-").count(), 7);
+    assert_eq!(svg.matches("id=\"hole-").count(), 6);
+    assert!(svg.contains("data-depth=\"12\""));
+    assert_eq!(next.layers.len(), 40);
+    assert_eq!(
+        next.layers.last().unwrap().points,
+        p.layers.last().unwrap().points
+    );
+    assert!(spec.make_contours(&p, &ids, true).is_err());
+}
+
+#[test]
+fn disjoint_alphabets_and_repeated_merge() {
+    let make = |c: &str| {
+        let mut l = rect(0, 34, 40);
+        l.name = c.into();
+        glyph::library(&[l]).unwrap()
+    };
+    let a = make("山");
+    let b = make("海");
+    let m = glyph::FontMerge::inspect(&a, &b).unwrap();
+    assert!(m.conflicts.is_empty());
+    let together = m.export().unwrap();
+    let repeat = glyph::FontMerge::inspect(&together, &b).unwrap();
+    assert_eq!(repeat.conflicts, vec![('海', false)]);
+    assert_eq!(repeat.export().unwrap(), together);
+    assert!(glyph::layout("山海", &Style::default(), &together).is_ok());
 }

@@ -1,0 +1,45 @@
+<!doctype html><html lang="zh-Hant-TW"><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>進階打版與配線練習 · Stitch Design 0.11</title>
+<style>
+*{box-sizing:border-box}body{font:17px/1.7 system-ui,"PingFang TC","Microsoft JhengHei",sans-serif;background:#f1f6f6;color:#143137;margin:0;overflow-wrap:anywhere}
+main{max-width:1160px;padding:28px 4%;margin:auto}header,nav{display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap}
+h1,h2{line-height:1.35;margin:.4em 0}h1{font-size:clamp(26px,4vw,38px)}h2{font-size:clamp(22px,3vw,28px)}
+a,small,header{color:#006454;font-weight:650}nav a{padding:9px 13px;background:#086454;color:white;border-radius:7px;text-decoration:none;flex:auto;text-align:center}
+nav a:hover{background:#123b35}a:focus-visible,summary:focus-visible{outline:3px solid #d47817;outline-offset:3px}
+section{margin:24px 0;padding:22px 3%;background:white;border:1px solid #c9dcd8;border-radius:14px;scroll-margin:10px}
+.two{display:grid;grid-template-columns:4fr 6fr;gap:22px;align-items:center;margin:1em 0}
+ol{margin:0;padding-left:1.55em}li{margin:.3em 0}li::marker{font-weight:700;color:#007060}
+img{display:block;width:100%;height:auto;border-radius:7px}details{background:#eef6f5;border-radius:8px;padding:9px 16px}summary{cursor:pointer;font-weight:600}
+.back{display:inline-block;margin-top:10px;font-size:.9em}footer{border-left:4px solid #ce7a23;padding-left:1em}
+@media(max-width:840px){.two{display:block}img{margin:1em 0}nav a{font-size:15px;flex:1 1 42%;padding:8px 3px}body{font-size:16px}}
+@media print{body{font-size:11pt;background:white}section{break-before:page;border:0;padding:0}.two{display:block}img{margin:auto;width:80%}nav,.back{display:none}}
+</style><main id="top"><header><b>Stitch Design　／　0.11.0</b><a href="功能清單.html#changes">查詢本版五項功能</a></header>
+<h1>進階打版與配線練習</h1>
+<p>先完整解壓縮，在程式開啟編號對應的 .stitch 範例。按 ⌘K 或 Ctrl K 查功能編號，點圖可放大。</p>
+<nav><a href="#f018">018　繡框轉向</a><a href="#f037">037　漸變包針</a><a href="#f109">109　圖形核對</a><a href="#f110">110　同色異線</a><a href="#f113">113　巢狀裁片</a><a href="#f110·字庫">110·字庫　合併字庫</a></nav><section id="f018">
+    <small>功能 018　／　01 → 02</small><h2>比較兩種方向，讓標籤放得下</h2>
+    <div class="two"><ol><li>開啟「01 直式標籤」，選中標籤後進入「尺寸」。</li><li>使用中心定位、旋轉 0°，在「重算向量與走線」開啟依來源重算和維持間距。</li><li>展開「放入指定範圍」，輸入寬 60 mm、高 30 mm，四邊各留 0 mm。</li><li>按「比較原角與左轉 90°」，核對圖形朝向和針數再確認。</li><li>可與「02 框內轉向」對照。</li></ol><a href="11-FRAME11.png" aria-label="放大比較兩種方向的倍率與針路"><img alt="比較兩種方向的倍率與針路" src="11-FRAME11.png" width="1240" height="800"></a></div>
+    <details><summary>使用條件與核對方式</summary><p>這個範例的橢圓繡框為 60 × 40 mm。試算得到 0° 約 111.4%、90° 約 184.7%，選用後者後的落針範圍為 49.8 × 22.2 mm。兩張預覽各自縮放，實際大小請看數字。</p><p>四邊留白會從指定寬高扣除。選取物件沿用固定位置，整件作品按輸出方向檢查繡框、移框與夾具禁區。倍率在 20–300% 之間先每 20 個百分點取樣，再細分可用區間。狹窄的可行範圍可能被略過。只比較這兩個方向，不會自動移動作品或尋找所有角度。需要維持文字朝向時可改按「試算放入範圍」。</p></details>
+    <a class="back" href="#top">回到目錄 ↑</a></section><section id="f037">
+    <small>功能 037　／　03 → 04</small><h2>讓包針由密到疏</h2>
+    <div class="two"><ol><li>開啟「03 雙段包針」，進入「尺寸 → 重建 DST → 多段包針一起重排」。</li><li>將「同側目標」設為 0.4 mm，勾選「漸變密度」，末端設為 1.2 mm。</li><li>點指令範圍比較左右兩側的針路，按「交換疏密」可反轉漸變，再按一次還原。</li><li>按「只勾選可重排段」，核對勾選範圍後按「試算勾選段落」。</li><li>確認套用後對照「04 包針漸變」。</li></ol><a href="11-RAMP11.png" aria-label="放大同一段包針的原始與漸變針路"><img alt="同一段包針的原始與漸變針路" src="11-RAMP11.png" width="1240" height="800"></a></div>
+    <details><summary>使用條件與核對方式</summary><p>同側針距越小，落針越密。每段依車縫方向獨立漸變，起訖均可設定 0.2–5 mm。此例兩段合計仍為 162 針，改變的是落針分布。兩側端點和段外指令保留，實際間距會受針數、曲率及 0.1 mm 格點影響。</p><p>「只勾選可重排段」只檢查個別段落，整件仍須通過試算。調整參數會取消先前試算，需重新檢查。辨識結果可能包含轉角、鎖針或交錯針路，請保留無法判斷的原段。</p></details>
+    <a class="back" href="#top">回到目錄 ↑</a></section><section id="f109">
+    <small>功能 109　／　圖形核對</small><h2>沒有縮圖時，用外部圖片找回 DST</h2>
+    <div class="two"><ol><li>進入「物件 → 舊檔與字庫轉入 → 舊檔與 DST 圖形核對」。</li><li>從「圖形核對」選「示範檔頭.PXP」，再選 BANDS.DST 和 INSERT.DST。</li><li>展開「外部參考圖」，取消「深色底」，設閾值 150，選取「原稿輪廓.png」。</li><li>確認 BANDS.DST 排第一，檢視差異疊圖。</li><li>核對後勾選確認，按「加入目前作品」。</li></ol><a href="11-PHOTO11.png" aria-label="放大參考圖與兩份候選 DST 比對"><img alt="參考圖與兩份候選 DST 比對" src="11-PHOTO11.png" width="1240" height="800"></a></div>
+    <details><summary>使用條件與核對方式</summary><p>白色代表重疊，藍色只在參考圖，橘色只在 DST。圖片請先裁去工具列與雜物。PNG 或 JPEG 上限 8 MB，每邊 4–4096 像素，合計最多 800 萬像素。深色底請用淺色線條。調整閾值後按「重算」，或按「還原舊檔」回到內嵌縮圖。</p><p>選取 1–60 份候選。比對會嘗試八個方向，分數只用來排序，無法證明同一份原稿。轉入前會再檢查舊檔、選定的 DST 及使用中的外圖。只加入原方向的 DST 針跡。練習 PXP 只有合成檔頭，未解析專有物件。</p></details>
+    <a class="back" href="#top">回到目錄 ↑</a></section><section id="f110">
+    <small>功能 110　／　07 ＋ Needles.csv</small><h2>分開同色但不同材質的繡線</h2>
+    <div class="two"><ol><li>開啟「07 同色異線」，從「配線 → 品牌線卡與常用線庫 → 依機台現有針位配色」匯入 Needles.csv。</li><li>按「逐色最近」，第二色段會顯示「異線」，滑鼠停留可查看規格差異。</li><li>展開「配線條件」，勾選「同材質」及「同粗細」，按「不同色分針」。</li><li>核對第一段聚酯 40 使用針 1、第二段人造絲 30 使用針 2，再套用勾選色段。</li></ol><a href="11-RACK11.png" aria-label="放大未限制材質時的異線提示"><img alt="未限制材質時的異線提示" src="11-RACK11.png" width="1240" height="800"></a></div>
+    <details><summary>使用條件與核對方式</summary><p>若作品已指定針位，勾選「固定原針位」可保留。原線空白規格不限制配對，針位 0 可自由分配。請統一 CSV 與作品中的規格寫法。手動選單只顯示符合條件的針位。重新計算會取代先前手動選擇，色差超過門檻的色段需重新核對。</p><p>逐色最近允許共用針位。不同色分針依 RGB 和啟用的規格分組，為各組選擇總色差較小的獨立針位。線色相同且已指定不同針位時，可固定兩支針。若無可行組合，請修正針位表或改用逐色最近。DST 不會替機台裝線或設定針號。</p></details>
+    <a class="back" href="#top">回到目錄 ↑</a></section><section id="f113">
+    <small>功能 113　／　05 → 06</small><h2>在貼布內孔中保留另一片布</h2>
+    <div class="two"><ol><li>開啟「05 巢狀輪廓」，從外框開始連選四條閉合線。</li><li>進入「尺寸 → 輪廓、節點與特殊工法 → 閉合線製作貼布」。</li><li>勾選「允許巢狀裁片」，按「預覽貼布與裁片」。</li><li>核對兩片布、兩個孔及定位、固定、包邊三組預覽。</li><li>先按「另存裁片 SVG」儲存新檔，再確認套用，對照「06 孔中裁片」。</li></ol><a href="11-NEST11.png" aria-label="放大兩片布與兩個孔的三段預覽"><img alt="兩片布與兩個孔的三段預覽" src="11-NEST11.png" width="1240" height="800"></a></div>
+    <details><summary>使用條件與核對方式</summary><p>外框須排第一，另可連選最多 12 條同色、同群組內輪廓。由外向內交替判定裁片與內孔，內輪廓順序和順逆時針均不影響分類。相交、相切或外放內縮後改變包覆關係時，請修正輪廓或縮小偏移。未勾選時沿用單一裁片與獨立孔的規則。</p><p>範例共 12 個可編輯物件，1,416 針與兩次換色。SVG 由內向外排列，列印請選 100% 並核對尺寸。內片仍需獨立裁切及放置。尚未提供自動停機、泡棉或亮片附件控制。</p></details>
+    <a class="back" href="#top">回到目錄 ↑</a></section><section id="f110·字庫">
+    <small>功能 110　／　主字庫 ＋ 補充字庫</small><h2>挑選重複字形，合併兩份字庫</h2>
+    <div class="two"><ol><li>進入「物件 → 舊檔與字庫轉入 → 合併兩份開放字庫」。</li><li>依序選取「主字庫.stitchfont」和「補充字庫.stitchfont」。</li><li>點選重複字 V，比較左邊的尖底與右邊的平底。</li><li>點選要保留的版本，再按「另存合併字庫」。</li><li>到文字頁載入新字庫，輸入 VIL 核對字形。</li></ol><a href="11-FONT11.png" aria-label="放大並排挑選主字庫和補充字庫的字形"><img alt="並排挑選主字庫和補充字庫的字形" src="11-FONT11.png" width="1240" height="800"></a></div>
+    <details><summary>使用條件與核對方式</summary><p>預設保留主字庫的重複字，補充字庫獨有的字會自動加入。字寬、基線與針路一起保留。來源支援 STF1、STF2，輸出 STF2，每份含合併結果上限 25 MB。請使用有權使用的開放字庫。此功能不讀取 ProFont 私有字型。</p></details>
+    <a class="back" href="#top">回到目錄 ↑</a></section>
+<footer>本包為合成練習，請將 DST 留在電腦比對。上機前請核對繡框、方向、起點、剪線和針序，另行試繡。</footer></main></html>
