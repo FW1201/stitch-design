@@ -134,14 +134,21 @@ impl Studio {
         if let Some((path, pages)) = self.ctl.picker.take() {
             let mut open = true;
             let mut pick = None;
-            eg::Window::new("選擇名單工作表")
-                .open(&mut open)
+            window(ctx, "選擇名單工作表")
+                .default_width(340.)
                 .show(ctx, |ui| {
-                    for (i, name) in pages.iter().enumerate() {
-                        if ui.button(name).clicked() {
-                            pick = Some(i)
-                        }
-                    }
+                    open = !heading_bar(ui, "選擇名單工作表", "取消");
+                    inset(ui, |ui| {
+                        ScrollArea::vertical().max_height(420.).show(ui, |ui| {
+                            card(ui, |ui| {
+                                for (i, name) in pages.iter().enumerate() {
+                                    if item(ui, None, name, "", false).clicked() {
+                                        pick = Some(i)
+                                    }
+                                }
+                            });
+                        });
+                    });
                 });
             if let Some(i) = pick {
                 self.import_page(&path, i)
@@ -152,121 +159,29 @@ impl Studio {
         if let Some((path, mut layer)) = self.ctl.trace.take() {
             let mut open = true;
             let mut add = false;
-            eg::Window::new("描圖確認")
-                .default_size(vec2(640., 560.))
-                .open(&mut open)
+            window(ctx, "描圖確認")
+                .default_size(vec2(820., 540.))
+                .min_size(vec2(620., 400.))
                 .show(ctx, |ui| {
-                    if self.bench.thumbnail.is_none()
-                        && let Ok(img) = zigzag_core::trace::Image::decode(
-                            layer.raster.as_deref().unwrap_or_default(),
-                        )
+                    open = !heading_bar(ui, "描圖確認", "取消描圖");
+                    // The picture on the left and its settings on the right, as in the main window.
+                    let full = ui.available_rect_before_wrap();
+                    let (view, side) = full.split_left_right_at_x(full.right() - 292.);
+                    backdrop(ui, view, false);
+                    let mut right = ui.new_child(UiBuilder::new().id_salt("side").max_rect(side));
+                    add = self.trace_side(&mut right, &mut layer);
+                    if self.bench.preview_error.is_empty()
+                        && self.bench.tracing.is_none()
+                        && let Ok(v) = expand(&layer.points, self.p.trim)
                     {
-                        let (w, h) = img.size();
-                        let color = ColorImage::from_rgba_unmultiplied(
-                            [w as usize, h as usize],
-                            img.rgba(),
-                        );
-                        self.bench.thumbnail =
-                            Some(ctx.load_texture("原圖", color, TextureOptions::LINEAR));
-                    }
-                    ui.horizontal(|ui| {
-                        if let Some(t) = &self.bench.thumbnail {
-                            let target = t.size_vec2() * (86. / t.size_vec2().max_elem());
-                            let r = ui.image((t.id(), target)).rect;
-                            let [l, t, rgt, b] =
-                                self.bench.image_mode.trim.map(|i| i as f32 / 100.);
-                            if l + rgt < 1. && t + b < 1. {
-                                ui.painter().rect_stroke(
-                                    Rect::from_min_max(
-                                        r.lerp_inside(vec2(l, t)),
-                                        r.lerp_inside(vec2(1. - rgt, 1. - b)),
-                                    ),
-                                    0.,
-                                    Stroke::new(1.5_f32, CYAN),
-                                    StrokeKind::Inside,
-                                );
-                            }
-                        }
-                        ui.vertical(|ui| {
-                            self.photo_tools(ui);
-                        });
-                    });
-                    let opt = self.image_options();
-                    let key = (self.bench.image_mode.clone(), opt);
-                    let stale = self.bench.preview_options.as_ref() != Some(&key);
-                    ui.horizontal_wrapped(|ui| {
-                        if let Some(rx) = &self.bench.tracing {
-                            match rx.try_recv() {
-                                Ok(Ok(l)) => {
-                                    layer = l;
-                                    self.bench.preview_error.clear();
-                                    self.bench.tracing = None;
-                                }
-                                Ok(Err(msg)) => {
-                                    self.bench.preview_error = msg;
-                                    self.bench.tracing = None;
-                                }
-                                Err(std::sync::mpsc::TryRecvError::Empty) => {
-                                    ui.spinner();
-                                    ui.label("正在重算…");
-                                    ctx.request_repaint_after(std::time::Duration::from_millis(
-                                        100,
-                                    ));
-                                }
-                                Err(_) => {
-                                    self.bench.preview_error = "描圖中斷，請降低細節再試".into();
-                                    self.bench.tracing = None;
-                                }
-                            }
-                        }
-                        if self.bench.tracing.is_none()
-                            && (ui.button("重新描圖").clicked()
-                                || self.bench.preview_options.is_none())
-                        {
-                            let (tx, rx) = std::sync::mpsc::channel();
-                            let name = layer.name.clone();
-                            let bytes = layer.raster.clone().unwrap_or_default();
-                            let (mode, opts) = key.clone();
-                            let wake = ctx.clone();
-                            self.bench.tracing = Some(rx);
-                            self.bench.preview_error.clear();
-                            self.bench.preview_options = Some(key.clone());
-                            std::thread::spawn(move || {
-                                let result = mode
-                                    .convert(&name, &bytes, &opts)
-                                    .map_err(|e| e.to_string());
-                                let _ = tx.send(result);
-                                wake.request_repaint();
-                            });
-                            ctx.request_repaint();
-                        }
-                        let ready = self.bench.tracing.is_none()
-                            && self.bench.preview_options.as_ref() == Some(&key)
-                            && self.bench.preview_error.is_empty()
-                            && !layer.points.is_empty();
-                        add = ui.add_enabled(ready, Button::new("加入目前預覽")).clicked();
-                        if !ready && stale {
-                            ui.colored_label(warn(ui), "參數已改，請重新描圖");
-                        }
-                        if !self.bench.preview_error.is_empty() {
-                            ui.colored_label(warn(ui), &self.bench.preview_error);
-                        }
-                    });
-                    if !self.bench.preview_error.is_empty() || self.bench.tracing.is_some() {
-                        return;
-                    }
-                    let s = stats(&layer.points);
-                    ui.label(format!(
-                        "{} 色段　{} 針　{}",
-                        s.changes + 1,
-                        s.stitches,
-                        layer.note
-                    ));
-                    if let Ok(v) = expand(&layer.points, self.p.trim) {
+                        let inner = view.shrink(12.);
+                        let mut left =
+                            ui.new_child(UiBuilder::new().id_salt("view").max_rect(inner));
                         self.row_view = Some((0, vec![]));
-                        self.canvas_with_ink(ui, &v, Some(&layer.inks));
+                        self.canvas_with_ink(&mut left, &v, Some(&layer.inks));
                         self.row_view = None;
                     }
+                    ui.allocate_rect(full, Sense::hover());
                 });
             if add {
                 self.add(Ok(layer))
@@ -278,6 +193,111 @@ impl Studio {
                 self.bench.thumbnail = None;
             }
         }
+    }
+    /// Settings of the picture being traced. Returns true to add the preview to the design.
+    fn trace_side(&mut self, ui: &mut Ui, layer: &mut Layer) -> bool {
+        let ctx = ui.ctx().clone();
+        if self.bench.thumbnail.is_none()
+            && let Ok(img) =
+                zigzag_core::trace::Image::decode(layer.raster.as_deref().unwrap_or_default())
+        {
+            let (w, h) = img.size();
+            let color = ColorImage::from_rgba_unmultiplied([w as usize, h as usize], img.rgba());
+            self.bench.thumbnail = Some(ctx.load_texture("原圖", color, TextureOptions::LINEAR));
+        }
+        let mut add = false;
+        side(ui, "trace", |ui| {
+            card(ui, |ui| {
+                if let Some(t) = &self.bench.thumbnail {
+                    let target = t.size_vec2() * (96. / t.size_vec2().max_elem());
+                    let trim = self.bench.image_mode.trim.map(|i| i as f32 / 100.);
+                    pad(ui, |ui| {
+                        let r = ui.image((t.id(), target)).rect;
+                        let [l, t, rgt, b] = trim;
+                        if l + rgt < 1. && t + b < 1. {
+                            ui.painter().rect_stroke(
+                                Rect::from_min_max(
+                                    r.lerp_inside(vec2(l, t)),
+                                    r.lerp_inside(vec2(1. - rgt, 1. - b)),
+                                ),
+                                0.,
+                                Stroke::new(1.5_f32, CYAN),
+                                StrokeKind::Inside,
+                            );
+                        }
+                    });
+                }
+                self.photo_tools(ui);
+            });
+            let opt = self.image_options();
+            let key = (self.bench.image_mode.clone(), opt);
+            let stale = self.bench.preview_options.as_ref() != Some(&key);
+            dock(ui, |ui| {
+                if let Some(rx) = &self.bench.tracing {
+                    match rx.try_recv() {
+                        Ok(Ok(l)) => {
+                            *layer = l;
+                            self.bench.preview_error.clear();
+                            self.bench.tracing = None;
+                        }
+                        Ok(Err(msg)) => {
+                            self.bench.preview_error = msg;
+                            self.bench.tracing = None;
+                        }
+                        Err(std::sync::mpsc::TryRecvError::Empty) => {
+                            ui.horizontal(|ui| {
+                                ui.spinner();
+                                ui.label("正在重算…");
+                            });
+                            ctx.request_repaint_after(std::time::Duration::from_millis(100));
+                        }
+                        Err(_) => {
+                            self.bench.preview_error = "描圖中斷，請降低細節再試".into();
+                            self.bench.tracing = None;
+                        }
+                    }
+                }
+                let idle = self.bench.tracing.is_none();
+                if idle && self.bench.preview_error.is_empty() {
+                    let s = stats(&layer.points);
+                    let text = format!("{} 色段　{} 針　{}", s.changes + 1, s.stitches, layer.note);
+                    small(ui, text);
+                }
+                let ready = idle
+                    && !stale
+                    && self.bench.preview_error.is_empty()
+                    && !layer.points.is_empty();
+                if !ready && stale {
+                    caution(ui, "參數已改，請重新描圖");
+                }
+                if !self.bench.preview_error.is_empty() {
+                    caution(ui, &self.bench.preview_error);
+                }
+                ui.add_enabled_ui(ready, |ui| {
+                    add = primary_or(ui, "加入目前預覽", "請先等候描圖完成，或按重新描圖");
+                });
+                let again = idle && tool(ui, "reset", "重新描圖").clicked();
+                if idle && (again || self.bench.preview_options.is_none()) {
+                    let (tx, rx) = std::sync::mpsc::channel();
+                    let name = layer.name.clone();
+                    let bytes = layer.raster.clone().unwrap_or_default();
+                    let (mode, opts) = key.clone();
+                    let wake = ctx.clone();
+                    self.bench.tracing = Some(rx);
+                    self.bench.preview_error.clear();
+                    self.bench.preview_options = Some(key.clone());
+                    std::thread::spawn(move || {
+                        let result = mode
+                            .convert(&name, &bytes, &opts)
+                            .map_err(|e| e.to_string());
+                        let _ = tx.send(result);
+                        wake.request_repaint();
+                    });
+                    ctx.request_repaint();
+                }
+            });
+        });
+        add
     }
     pub(super) fn nodes(&mut self, ui: &mut Ui) {
         let Some(l) = self.p.layers.get(self.chosen) else {
@@ -725,9 +745,10 @@ impl Studio {
         CentralPanel::default().frame(back).show(ctx, |ui| {
             let side = ((ui.available_width() - 460.) / 2.).max(0.);
             ui.add_space(125.);
-            Frame::new()
-                .inner_margin(Margin::symmetric(side as i8, 0))
-                .show(ui, |ui| {
+            ui.horizontal_top(|ui| {
+                ui.add_space(side);
+                ui.vertical(|ui| {
+                    ui.set_width(460.);
                     group(ui, "批次工單", |ui| {
                         pad(ui, |ui| {
                             ui.label(format!(
@@ -745,6 +766,7 @@ impl Studio {
                         });
                     });
                 });
+            });
         });
         ctx.request_repaint_after(std::time::Duration::from_millis(80));
         true

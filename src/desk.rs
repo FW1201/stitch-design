@@ -231,7 +231,7 @@ impl Studio {
                         }
                     }
                     if self.p.layers.is_empty() {
-                        ui.small("加入物件後顯示線序");
+                        small(ui, "加入物件後顯示線序");
                     }
                 });
             });
@@ -1483,7 +1483,7 @@ impl Studio {
                         self.desk.recovery = None;
                         ui.close();
                     }
-                    ui.small("新建或開啟其他花樣後自動停用。用「開啟」還原備份。");
+                    small(ui, "新建或開啟其他花樣後自動停用。用「開啟」還原備份。");
                 });
             },
         );

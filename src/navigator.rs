@@ -100,78 +100,69 @@ impl Studio {
         }
         let mut open = true;
         let mut picked = None;
-        eg::Window::new("找功能")
-            .open(&mut open)
-            .collapsible(false)
-            .default_width(560.)
+        window(ctx, "找功能")
+            .default_size(vec2(560., (ctx.content_rect().height() - 90.).min(660.)))
             .anchor(Align2::CENTER_CENTER, Vec2::ZERO)
             .show(ctx, |ui| {
-                let response = ui.add(
-                    TextEdit::singleline(&mut self.nav.query)
-                        .hint_text("輸入名稱、編號、操作位置或狀態")
-                        .desired_width(f32::INFINITY),
-                );
-                if std::mem::take(&mut self.nav.request) {
-                    response.request_focus()
-                }
-                let q = self.nav.query.trim().to_lowercase();
-                let hits: Vec<_> = ENTRIES
-                    .iter()
-                    .filter(|e| {
-                        format!(
-                            "{:03} {} {} {} {} {} {}",
-                            e.id, e.flow, e.area, e.title, e.route, e.state, e.detail
-                        )
-                        .to_lowercase()
-                        .contains(&q)
-                    })
-                    .collect();
-                ui.label(format!(
-                    "{} 項 · 點選前往相關工作區，停留可看使用條件",
-                    hits.len()
-                ));
-                let mut scroll = ScrollArea::vertical()
-                    .max_height((ctx.content_rect().height() * 0.55).min(450.));
-                if response.changed() {
-                    scroll = scroll.vertical_scroll_offset(0.)
-                }
-                scroll.show(ui, |ui| {
-                    let mut draw = |ui: &mut Ui, e: &'static Entry| {
-                        ui.push_id(e.id, |ui| {
-                            if ui
-                                .selectable_label(
-                                    false,
-                                    format!("{:03}   {}    ·    {}", e.id, e.title, e.state),
-                                )
-                                .on_hover_text(e.detail)
-                                .clicked()
-                            {
-                                picked = Some(e)
+                open = !heading_bar(ui, "找功能", "關閉 · Esc");
+                inset(ui, |ui| {
+                    let tip = "輸入名稱、編號、操作位置或狀態";
+                    let response = search(ui, &mut self.nav.query, tip);
+                    if std::mem::take(&mut self.nav.request) {
+                        response.request_focus()
+                    }
+                    let q = self.nav.query.trim().to_lowercase();
+                    let hits: Vec<_> = ENTRIES
+                        .iter()
+                        .filter(|e| {
+                            format!(
+                                "{:03} {} {} {} {} {} {}",
+                                e.id, e.flow, e.area, e.title, e.route, e.state, e.detail
+                            )
+                            .to_lowercase()
+                            .contains(&q)
+                        })
+                        .collect();
+                    small(
+                        ui,
+                        format!("{} 項 · 點選前往相關工作區，停留可看使用條件", hits.len()),
+                    );
+                    let mut scroll = ScrollArea::vertical();
+                    if response.changed() {
+                        scroll = scroll.vertical_scroll_offset(0.)
+                    }
+                    scroll.show(ui, |ui| {
+                        card(ui, |ui| {
+                            let mut draw = |ui: &mut Ui, e: &'static Entry| {
+                                let name = format!("{:03}   {}", e.id, e.title);
+                                if hit(ui, &name, e.state, e.route)
+                                    .on_hover_text(e.detail)
+                                    .clicked()
+                                {
+                                    picked = Some(e)
+                                }
+                            };
+                            if !q.is_empty() {
+                                if hits.is_empty() {
+                                    note(ui, "沒有符合的功能，請換關鍵字或清空搜尋。");
+                                }
+                                for e in hits {
+                                    draw(ui, e)
+                                }
+                                return;
                             }
-                            ui.small(e.route);
-                            ui.separator();
-                        });
-                    };
-                    if q.is_empty() {
-                        for section in hits.chunk_by(|a, b| a.group == b.group) {
-                            let first = section[0];
-                            ui.collapsing(
-                                format!("{}　/　{}　({})", first.flow, first.area, section.len()),
-                                |ui| {
+                            for section in hits.chunk_by(|a, b| a.group == b.group) {
+                                let first = section[0];
+                                let name = format!("{}　/　{}", first.flow, first.area);
+                                let count = section.len().to_string();
+                                fold(ui, first.id, &name, &count, false, |ui| {
                                     for e in section {
                                         draw(ui, e)
                                     }
-                                },
-                            );
-                        }
-                    } else {
-                        if hits.is_empty() {
-                            ui.label("沒有符合的功能，請換關鍵字或清空搜尋。");
-                        }
-                        for e in hits {
-                            draw(ui, e)
-                        }
-                    }
+                                });
+                            }
+                        });
+                    });
                 });
             });
         self.nav.open = open && !ctx.input(|i| i.key_pressed(Key::Escape));

@@ -1768,21 +1768,28 @@ impl eframe::App for Studio {
             self.ctl.close = true;
         }
         if self.ctl.close && self.ctl.job.is_none() {
-            eg::Window::new("關閉目前專案")
-                .collapsible(false)
+            window(ctx, "關閉目前專案")
+                .resizable(false)
+                .default_width(340.)
                 .show(ctx, |ui| {
-                    ui.label("請先另存要保留的變更。");
-                    if ui.button("另存並繼續編輯").clicked() {
-                        self.save(false);
-                        self.ctl.close = false;
-                    }
-                    if ui.button("繼續編輯").clicked() {
-                        self.ctl.close = false
-                    }
-                    if ui.button("直接關閉").clicked() {
-                        self.ctl.allow_close = true;
-                        ctx.send_viewport_cmd(ViewportCommand::Close);
-                    }
+                    heading_bar(ui, "關閉目前專案", "");
+                    inset(ui, |ui| {
+                        ui.label("請先另存要保留的變更。");
+                        ui.add_space(4.);
+                        if primary(ui, "另存並繼續編輯") {
+                            self.save(false);
+                            self.ctl.close = false;
+                        }
+                        ui.horizontal(|ui| {
+                            if ui.button("繼續編輯").clicked() {
+                                self.ctl.close = false
+                            }
+                            if ui.button("直接關閉").clicked() {
+                                self.ctl.allow_close = true;
+                                ctx.send_viewport_cmd(ViewportCommand::Close);
+                            }
+                        });
+                    });
                 });
         }
         if self.frames == 0 {
@@ -1832,17 +1839,19 @@ impl eframe::App for Studio {
         self.compare_ui(ctx);
         if let Some(report) = &self.bench.coverage {
             let mut open = true;
-            eg::Window::new("字型檢查結果")
-                .open(&mut open)
-                .default_width(380.)
+            window(ctx, "字型檢查結果")
+                .default_width(420.)
                 .show(ctx, |ui| {
-                    ScrollArea::vertical().max_height(350.).show(ui, |ui| {
-                        ui.label(report);
+                    open = !heading_bar(ui, "字型檢查結果", "關閉");
+                    inset(ui, |ui| {
+                        ScrollArea::vertical().max_height(350.).show(ui, |ui| {
+                            card(ui, |ui| pad(ui, |ui| ui.label(report)));
+                        });
+                        small(ui, "依按下檢查時的資料統計。實際針距與排版請另做預檢。");
+                        if ui.button("複製結果").clicked() {
+                            ctx.copy_text(report.clone());
+                        }
                     });
-                    ui.small("依按下檢查時的資料統計。實際針距與排版請另做預檢。");
-                    if ui.button("複製結果").clicked() {
-                        ctx.copy_text(report.clone());
-                    }
                 });
             if !open {
                 self.bench.coverage = None
@@ -1890,12 +1899,18 @@ impl eframe::App for Studio {
                 .map(|r| r.line)
                 .filter(|n| *n > 0)
                 .unwrap_or(i + 2);
-            eg::Window::new(format!("第 {line} 列 · 試排預覽"))
-                .open(&mut open)
-                .default_size(vec2(720., 480.))
+            let title = format!("第 {line} 列 · 試排預覽");
+            window(ctx, title.as_str())
+                .default_size(vec2(720., 530.))
                 .show(ctx, |ui| {
+                    open = !heading_bar(ui, &title, "關閉預覽");
+                    let full = ui.available_rect_before_wrap();
+                    backdrop(ui, full, true);
+                    let inner = full.shrink(12.);
+                    let mut view = ui.new_child(UiBuilder::new().id_salt("view").max_rect(inner));
                     self.row_view = Some((i, vec![]));
-                    self.canvas(ui, &data);
+                    self.canvas(&mut view, &data);
+                    ui.allocate_rect(full, Sense::hover());
                 });
             self.row_view = open.then_some((i, data));
         }

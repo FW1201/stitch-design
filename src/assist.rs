@@ -139,20 +139,27 @@ impl Review {
         }
     }
     fn select(&mut self, ui: &mut Ui) {
-        ui.horizontal(|ui| {
+        acts(ui, |ui| {
             for (label, v) in [("全選", true), ("清除", false)] {
                 if ui.button(label).clicked() {
                     self.selected.fill(v);
-                    self.prepared = None;
-                    self.msg.clear();
+                    self.stale();
                 }
             }
-            ui.label(format!(
-                "已選 {} / {}",
-                self.selected.iter().filter(|v| **v).count(),
-                self.selected.len()
-            ));
+            small(
+                ui,
+                format!(
+                    "已選 {} / {}",
+                    self.selected.iter().filter(|v| **v).count(),
+                    self.selected.len()
+                ),
+            );
         });
+    }
+    /// A setting changed, so the last trial no longer counts.
+    fn stale(&mut self) {
+        self.prepared = None;
+        self.msg.clear();
     }
 }
 fn sketch(ui: &mut Ui, pts: &[Point], height: f32) {
@@ -188,27 +195,69 @@ fn sketch(ui: &mut Ui, pts: &[Point], height: f32) {
         p.circle_filled(at(last), 3., ORANGE);
     }
 }
+/// Two pictures next to each other, each with a caption.
+fn versus(ui: &mut Ui, height: f32, sides: [(String, &[Point]); 2]) {
+    pad(ui, |ui| {
+        ui.columns(2, |col| {
+            for (ui, (name, pts)) in col.iter_mut().zip(sides) {
+                small(ui, name);
+                sketch(ui, pts, height);
+            }
+        });
+    });
+}
+/// A thread as a colour chip and its code, always equally wide.
+fn thread_cell(ui: &mut Ui, s: &Spool, width: f32) {
+    let l = look(ui);
+    let (r, res) = ui.allocate_exact_size(vec2(width, 24.), Sense::hover());
+    let [red, green, blue] = s.rgb;
+    let spot = Rect::from_center_size(r.left_center() + vec2(10., 0.), Vec2::splat(20.));
+    let col = Color32::from_rgb(red, green, blue);
+    let edge = Stroke::new(1_f32, l.off);
+    ui.painter().rect(spot, 5, col, edge, StrokeKind::Inside);
+    let mut child = ui.new_child(
+        UiBuilder::new()
+            .max_rect(r.with_min_x(r.left() + 27.))
+            .layout(Layout::left_to_right(Align::Center)),
+    );
+    child.add(Label::new(format!("{} {}", s.code, s.name)).truncate());
+    res.on_hover_text(format!(
+        "{} {} {}　{} {}",
+        s.brand, s.code, s.name, s.material, s.weight
+    ));
+}
+/// What a review dialog asks for once it is drawn.
+#[derive(Default)]
+struct Answer {
+    close: bool,
+    apply: Option<Project>,
+    save: Option<Vec<u8>>,
+    template: bool,
+}
 impl Studio {
-    pub(super) fn review_edits(&mut self, ctx: &eg::Context) {
-        if let Some((mut m, mut i)) = self.bench.merge.take() {
-            let mut export = false;
-            let mut close = false;
-            let modal = eg::Modal::new(Id::new("combine-fonts")).show(ctx, |ui| {
-                ui.set_width(520.);
-                ui.horizontal(|ui| {
-                    ui.heading("合併兩份開放字庫");
-                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                        close = symbol(ui, "x", "取消合併").clicked();
-                    });
-                });
-                ui.label(format!(
-                    "新增 {} 字 · 重複 {} 字 · 採用補充字形 {} 字",
-                    m.additions,
-                    m.conflicts.len(),
-                    m.conflicts.iter().filter(|v| v.1).count()
-                ));
-                if !m.conflicts.is_empty() {
-                    ui.small("點選重複字比對。預設沿用主字庫，字寬與基線隨字形保留。");
+    /// Combines two stitch fonts. Returns false while no such dialog is open.
+    fn merge_fonts(&mut self, ctx: &eg::Context) -> bool {
+        let Some((mut m, mut i)) = self.bench.merge.take() else {
+            return false;
+        };
+        let mut export = false;
+        let title = "合併兩份開放字庫";
+        let close = dialog(ctx, "combine-fonts", title, "取消合併", 540., |ui| {
+            card(ui, |ui| {
+                note(
+                    ui,
+                    format!(
+                        "新增 {} 字 · 重複 {} 字 · 採用補充字形 {} 字",
+                        m.additions,
+                        m.conflicts.len(),
+                        m.conflicts.iter().filter(|v| v.1).count()
+                    ),
+                );
+                if m.conflicts.is_empty() {
+                    return;
+                }
+                note(ui, "點選重複字比對。預設沿用主字庫，字寬與基線隨字形保留。");
+                pad(ui, |ui| {
                     ScrollArea::vertical()
                         .id_salt("duplicates")
                         .max_height(94.)
@@ -227,34 +276,44 @@ impl Studio {
                                 });
                             }
                         });
-                    let (ch, mut choice) = m.conflicts[i];
-                    if let Some(paths) = m.comparison(ch) {
-                        ui.columns(2, |cols| {
-                            for (k, col) in cols.iter_mut().enumerate() {
-                                col.selectable_value(
-                                    &mut choice,
-                                    k == 1,
-                                    format!(
-                                        "{}「{ch}」 · {} 針",
-                                        ["主字庫", "補充字庫"][k],
-                                        stats(paths[k]).stitches
-                                    ),
-                                );
-                                sketch(col, paths[k], 138.);
-                            }
-                        });
-                        m.conflicts[i].1 = choice;
+                });
+                let (ch, mut choice) = m.conflicts[i];
+                if let Some(paths) = m.comparison(ch) {
+                    let names = [0, 1].map(|k| {
+                        format!(
+                            "{}「{ch}」 · {} 針",
+                            ["主字庫", "補充字庫"][k],
+                            stats(paths[k]).stitches
+                        )
+                    });
+                    let names = [names[0].as_str(), names[1].as_str()];
+                    if let Some(k) = segs(ui, Some(usize::from(choice)), &names) {
+                        choice = k == 1;
                     }
+                    ui.columns(2, |cols| {
+                        for (k, col) in cols.iter_mut().enumerate() {
+                            sketch(col, paths[k], 138.);
+                        }
+                    });
+                    ui.add_space(8.);
+                    m.conflicts[i].1 = choice;
                 }
-                ui.small("請只合併有權使用的字庫。兩份來源都會保留。");
+            });
+            dock(ui, |ui| {
+                small(ui, "請只合併有權使用的字庫。兩份來源都會保留。");
                 export = primary(ui, "另存合併字庫");
             });
-            if export {
-                self.local_file("Merged.stitchfont", m.export());
-            }
-            if !close && !modal.should_close() {
-                self.bench.merge = Some((m, i));
-            }
+        });
+        if export {
+            self.local_file("Merged.stitchfont", m.export());
+        }
+        if !close {
+            self.bench.merge = Some((m, i));
+        }
+        true
+    }
+    pub(super) fn review_edits(&mut self, ctx: &eg::Context) {
+        if self.merge_fonts(ctx) {
             return;
         }
         let Some(mut d) = self.bench.review.take() else {
@@ -269,617 +328,39 @@ impl Studio {
                 Err(_) => d = Review::fit(Err(anyhow::anyhow!("試算中斷，請重新選取物件"))),
             }
         }
-        let mut close = false;
-        let mut apply = None;
-        let mut save = None;
-        let mut template = false;
-        let id = self.chosen;
-        let Some(l) = self.p.layers.get(id) else {
+        if self.p.layers.get(self.chosen).is_none() {
             return;
-        };
-        let result = eg::Modal::new(Id::new(("edit-review", d.mode))).show(ctx, |ui| {
-            ui.set_width(538.);
-            ui.set_max_height((ctx.content_rect().height() - 52.).clamp(380., 700.));
-            ui.horizontal(|ui| {
-                ui.heading(d.mode);
-                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                    if symbol(ui, "x", "取消並返回").clicked() {
-                        close = true;
-                    }
+        }
+        let mut answer = Answer::default();
+        let id = ("edit-review", d.mode);
+        let shut = dialog(ctx, id, d.mode, "取消並返回", 560., |ui| {
+            if d.waiting.is_some() {
+                card(ui, |ui| {
+                    acts(ui, |ui| {
+                        ui.spinner();
+                        ui.label("正在比較兩個方向的落針、移框及禁區…");
+                    });
+                    acts(ui, |ui| answer.close = ui.button("取消預覽").clicked());
                 });
-            });
-            ui.separator();
-            ScrollArea::vertical()
-                .max_height((ctx.content_rect().height() - 132.).clamp(310., 620.))
-                .show(ui, |ui| {
-                    if d.waiting.is_some(){
-                        ui.spinner();ui.label("正在比較兩個方向的落針、移框及禁區…");
-                        if ui.button("取消預覽").clicked(){close=true;}
-                        return;
-                    }
-                    match d.mode {
-                        "整件比對品牌線卡" | "機台針位配色" => {
-                            let old = self.p.schedule(&self.p.layers);
-                            if old.len() != d.threads.len() {
-                                close = true;
-                                return;
-                            }
-                            if d.stock.is_empty() {
-                                ui.label(format!(
-                                    "{} · 保留原針位，取消勾選可保留原線。",
-                                    d.threads[0].brand
-                                ));
-                            } else {
-                                ui.collapsing("配線條件",|ui|{
-                                    ui.horizontal_wrapped(|ui|{
-                                        ui.checkbox(&mut d.rules.material,"同材質");
-                                        ui.checkbox(&mut d.rules.weight,"同粗細");
-                                        ui.checkbox(&mut d.rules.fixed,"固定原針位");
-                                    });
-                                    ui.small("原線空白規格不限，針位 0 可自由分配。修改後按下方按鈕重算。");
-                                });
-                                ui.horizontal_wrapped(|ui|{
-                                    let single=ui.button("逐色最近").on_hover_text("每段各選最近色，允許共用針位").clicked();
-                                    let unique=ui.button("不同色分針").on_hover_text("每組線色規格分配獨立針位，總色差最小。重新計算將取代手動分配。").clicked();
-                                    if single || unique{
-                                        let plan=d.rules.suggest(&old,&d.stock,unique);
-                                        match plan{
-                                            Ok((v,cost))=>{
-                                                d.threads=v;d.delta=cost;
-                                                d.selected=d.delta.iter().map(|&x|x<=d.limit as f64).collect();
-                                                d.msg.clear();
-                                            },Err(e)=>d.msg=e.to_string()
-                                        }
-                                    }
-                                    let mut seen=[None;16];
-                                    let clash=old.iter().zip(&d.threads).zip(&d.selected).any(|((a,b),&yes)|{
-                                        let n=if yes{b.needle}else{a.needle} as usize;
-                                        n!=0 && seen.get_mut(n).is_some_and(|x|x.replace(a.rgb).is_some_and(|rgb|rgb!=a.rgb))
-                                    });
-                                    if clash{ui.colored_label(warn(ui),"不同原色共用針位");}else{ui.small("點針位可手動改配");}
-                                });
-                                ui.horizontal(|ui| {
-                                    ui.label("色差上限");
-                                    val(ui, &mut d.limit, 0., 100., 0.5, "");
-                                    if ui.button("勾選符合色段").clicked() {
-                                        d.selected =
-                                            d.delta.iter().map(|&v| v <= d.limit as f64).collect();
-                                        d.msg.clear();
-                                    }
-                                });
-                            }
-                            d.select(ui);
-                            ui.small("色段　原線 → 新線　　ΔE₀₀ 越小越接近，請核對實體線卡。");
-                            ScrollArea::vertical()
-                                .id_salt("inks")
-                                .max_height(260.)
-                                .show(ui, |ui| {
-                                    for (i, (a, b)) in old.iter().zip(&mut d.threads).enumerate() {
-                                        ui.horizontal(|ui| {
-                                            ui.checkbox(
-                                                &mut d.selected[i],
-                                                format!("{:02}", i + 1),
-                                            );
-                                            for s in [a, &*b] {
-                                                let [r, g, b] = s.rgb;
-                                                let (rect, _) = ui.allocate_exact_size(
-                                                    vec2(22., 22.),
-                                                    Sense::hover(),
-                                                );
-                                                ui.painter().rect(
-                                                    rect,
-                                                    4.,
-                                                    Color32::from_rgb(r, g, b),
-                                                    Stroke::new(1_f32, MUTED),
-                                                    StrokeKind::Inside,
-                                                );
-                                                ui.add_sized(
-                                                    [
-                                                        if d.stock.is_empty() { 125. } else { 95. },
-                                                        22.,
-                                                    ],
-                                                    Label::new(format!("{} {}", s.code, s.name))
-                                                        .truncate(),
-                                                )
-                                                .on_hover_text(format!(
-                                                    "{} {} {}　{} {}",
-                                                    s.brand, s.code, s.name, s.material, s.weight
-                                                ));
-                                            }
-                                            if !d.stock.is_empty() {
-                                                ComboBox::from_id_salt(("use-slot", i))
-                                                    .width(78.)
-                                                    .selected_text(format!(
-                                                        "{} → {}",
-                                                        if a.needle == 0 {
-                                                            "待".to_owned()
-                                                        } else {
-                                                            a.needle.to_string()
-                                                        },
-                                                        b.needle
-                                                    ))
-                                                    .show_ui(ui, |ui| {
-                                                        for thread in d.stock.iter().filter(|t|d.rules.compatible(a,t)) {
-                                                            if ui
-                                                                .selectable_label(
-                                                                    thread.needle == b.needle,
-                                                                    format!(
-                                                                        "針 {}　{} {} · {} {}",
-                                                                        thread.needle,
-                                                                        thread.code,
-                                                                        thread.name,thread.material,thread.weight
-                                                                    ),
-                                                                )
-                                                                .clicked()
-                                                            {
-                                                                *b = thread.clone();
-                                                                use zigzag_core::formats::{
-                                                                    delta_e2000, rgb_to_lab,
-                                                                };
-                                                                d.delta[i] = delta_e2000(
-                                                                    rgb_to_lab(a.rgb),
-                                                                    rgb_to_lab(b.rgb),
-                                                                );
-                                                                d.selected[i] = true;
-                                                                d.msg.clear();
-                                                            }
-                                                        }
-                                                    });
-                                            }
-                                            if !d.stock.is_empty() {
-                                                let mismatch = (!a.material.is_empty() && a.material != b.material)
-                                                    || (!a.weight.is_empty() && a.weight != b.weight);
-                                                if mismatch {
-                                                    ui.colored_label(warn(ui),"異線").on_hover_text(format!(
-                                                        "原線 {} {} → {} {}\n請展開配線條件，勾選同材質或同粗細後重算。",
-                                                        a.material,a.weight,b.material,b.weight));
-                                                }
-                                            }
-                                            let delta = format!("Δ {:.1}", d.delta[i]);
-                                            if !d.stock.is_empty() && d.delta[i] > d.limit as f64 {
-                                                ui.colored_label(warn(ui), delta);
-                                            } else {
-                                                ui.label(delta);
-                                            }
-                                            if d.stock.is_empty() {
-                                                ui.label(if a.needle == 0 {
-                                                    "待配".to_owned()
-                                                } else {
-                                                    format!("針 {}", a.needle)
-                                                });
-                                            }
-                                        });
-                                    }
-                                });
-                            let invalid=old.iter().zip(&d.threads).zip(&d.selected).position(|((a,b),&selected)|selected&&!d.rules.compatible(a,b));
-                            if let Some(i)=invalid{ui.colored_label(warn(ui),format!("第 {} 色段不符配線條件，請重算或改配。",i+1));}
-                            if invalid.is_none() && d.selected.iter().any(|v| *v) && primary(ui, "套用勾選色段") {
-                                let mut next = self.p.clone();
-                                let slots: Vec<_> = old
-                                    .into_iter()
-                                    .enumerate()
-                                    .map(|(i, c)| {
-                                        if d.selected[i] {
-                                            d.threads[i].clone()
-                                        } else {
-                                            c
-                                        }
-                                    })
-                                    .collect();
-                                let apply_result = if d.stock.is_empty() {
-                                    Ok(())
-                                } else {
-                                    stitch_design::matching::check_rack(&slots, &d.stock)
-                                };
-                                match apply_result.and_then(|_| next.put_schedule(&slots)) {
-                                    Ok(()) => apply = Some(next),
-                                    Err(e) => d.msg = e.to_string(),
-                                }
-                            }
-                        }
-                        "整張字樣轉字庫" => {
-                            ui.label("請只使用已授權的字樣。依車縫順序逐段配字。");
-                            ui.horizontal(|ui| {
-                                let mut split = d.split;
-                                ui.selectable_value(&mut split, 0, "依換色");
-                                if ui.selectable_label(split > 0, "換色與剪線").clicked() {
-                                    split = self.p.trim;
-                                }
-                                if split > 0 {
-                                    ui.label("連續零跳");
-                                    val(ui, &mut split, 1, 9, 0.2, " 次");
-                                }
-                                if d.split != split {
-                                    d.split = split;
-                                    d.ranges = glyph::sections(&l.points, split);
-                                    d.index = 0;
-                                    d.msg.clear();
-                                }
-                            });
-                            if d.ranges.is_empty() || d.ranges.len() > 1000 {
-                                ui.label("需有 1–1000 個字形段。");
-                                return;
-                            }
-                            if ui
-                                .add(
-                                    TextEdit::singleline(&mut d.chars)
-                                        .hint_text("例如　山海工坊")
-                                        .desired_width(f32::INFINITY)
-                                        .char_limit(1000),
-                                )
-                                .changed()
-                            {
-                                d.msg.clear();
-                            }
-                            let chars: Vec<_> = d.chars.chars().collect();
-                            let mut seen = std::collections::BTreeSet::new();
-                            let hint = if let Some((idx, ch)) = chars
-                                .iter()
-                                .enumerate()
-                                .find(|(_, c)| c.is_whitespace() || !seen.insert(**c))
-                            {
-                                if ch.is_whitespace() {
-                                    format!("第 {} 字為空白", idx + 1)
-                                } else {
-                                    format!("第 {} 字「{ch}」重複", idx + 1)
-                                }
-                            } else if chars.len() < d.ranges.len() {
-                                format!("還需輸入 {} 字", d.ranges.len() - chars.len())
-                            } else if chars.len() > d.ranges.len() {
-                                format!("多了 {} 字，請核對分段", chars.len() - d.ranges.len())
-                            } else {
-                                String::new()
-                            };
-                            ui.label(format!(
-                                "{} 字 ／ {} 段　{}",
-                                chars.len(),
-                                d.ranges.len(),
-                                if hint.is_empty() {
-                                    "逐段檢查筆畫是否完整"
-                                } else {
-                                    &hint
-                                }
-                            ));
-                            ScrollArea::vertical()
-                                .id_salt("chars")
-                                .max_height(92.)
-                                .show(ui, |ui| {
-                                    ui.horizontal_wrapped(|ui| {
-                                        for i in 0..d.ranges.len() {
-                                            ui.selectable_value(
-                                                &mut d.index,
-                                                i,
-                                                format!(
-                                                    "{}  {}",
-                                                    i + 1,
-                                                    chars.get(i).unwrap_or(&'？')
-                                                ),
-                                            );
-                                        }
-                                    });
-                                });
-                            {
-                                ui.horizontal(|ui| {
-                                    let can_join = d.index + 1 < d.ranges.len()
-                                        && !l.points
-                                            [d.ranges[d.index].end..d.ranges[d.index + 1].start]
-                                            .iter()
-                                            .any(|p| p.op == Kind::Color);
-                                    if ui
-                                        .add_enabled(can_join, Button::new("合併下一筆畫"))
-                                        .on_hover_text(
-                                            "同一字有多筆畫時合併，保留字內剪線。不可跨換色。",
-                                        )
-                                        .clicked()
-                                    {
-                                        let next = d.ranges.remove(d.index + 1);
-                                        d.ranges[d.index].end = next.end;
-                                        d.msg.clear();
-                                    }
-                                    if ui.button("重設分段").clicked() {
-                                        d.ranges = glyph::sections(&l.points, d.split);
-                                        d.index = 0;
-                                        d.msg.clear();
-                                    }
-                                });
-                            }
-                            if d.ranges.len()<1000 && d.ranges[d.index].len()>=4 {
-                                ui.collapsing("手動分字",|ui|{
-                                    let r=d.ranges[d.index].clone();
-                                    let min=r.start+2;
-                                    let max=r.end-2;
-                                    if !(min..=max).contains(&d.boundary){d.boundary=r.start+r.len()/2;}
-                                    ui.horizontal(|ui|{
-                                        ui.label("在指令");
-                                        val(ui,&mut d.boundary,min,max,0.2,"");
-                                        ui.label("之後切開");
-                                    });
-                                    match glyph::split_at(&l.points,r,d.boundary){
-                                        Ok(parts)=>{
-                                            ui.columns(2,|col|{
-                                                for (i,r) in parts.iter().enumerate(){sketch(&mut col[i],&l.points[r.clone()],72.);}
-                                            });
-                                            if ui.button("確認分成兩字").clicked(){
-                                                d.ranges.splice(d.index..=d.index,parts);
-                                                d.msg.clear();
-                                            }
-                                        }
-                                        Err(e)=>{ui.small(e.to_string());}
-                                    }
-                                });
-                            }
-                            let range = &d.ranges[d.index];
-                            ui.small(format!(
-                                "第 {} 段 · 指令 {}–{}　白點起針、橘點收針",
-                                d.index + 1,
-                                range.start + 1,
-                                range.end
-                            ));
-                            sketch(ui, &l.points[range.clone()], 118.);
-                            if range.len() > 20000 {
-                                ui.small("長段預覽只畫前兩萬筆。");
-                            }
-                            if ui
-                                .add_enabled_ui(hint.is_empty(), |ui| {
-                                    primary(ui, "建立 .stitchfont 字庫")
-                                })
-                                .inner
-                            {
-                                match glyph::from_groups(l, &d.chars, &d.ranges) {
-                                    Ok(data) => save = Some(data),
-                                    Err(e) => d.msg = e.to_string(),
-                                }
-                            }
-                        }
-                        "包針分段重排" | "填繡分段重排" => {
-                            use stitch_design::fabric::Rows;
-                            let fill = d.mode == "填繡分段重排";
-                            if d.ranges.is_empty() {
-                                ui.label("未找到符合的規則針段，請回到原段編輯。");
-                                return;
-                            }
-                            d.select(ui);
-                            ui.small(
-                                "勾選要重排的段落，點選範圍可比較針路。兩端固定，移框與換色保留。",
-                            );
-                            ScrollArea::vertical()
-                                .id_salt("columns")
-                                .max_height(142.)
-                                .show_rows(ui, 32., d.ranges.len(), |ui, rows| {
-                                    for i in rows {
-                                        let r = &d.ranges[i];
-                                        ui.horizontal(|ui| {
-                                            if ui
-                                                .checkbox(
-                                                    &mut d.selected[i],
-                                                    format!("{:02}", i + 1),
-                                                )
-                                                .changed()
-                                            {
-                                                d.prepared = None;
-                                                d.msg.clear();
-                                            }
-                                            ui.selectable_value(
-                                                &mut d.index,
-                                                i,
-                                                format!(
-                                                    "指令 {}–{}　{} 針",
-                                                    r.start + 1,
-                                                    r.end,
-                                                    r.len()
-                                                ),
-                                            );
-                                            if fill {
-                                                if let Ok(rows) = Rows::detect(&l.points[r.clone()])
-                                                {
-                                                    ui.label(format!(
-                                                        "{} 列 · {:.2} mm",
-                                                        rows.count(),
-                                                        rows.pitch
-                                                    ));
-                                                }
-                                            } else if let Ok(mm) =
-                                                repair::rails(&l.points[r.clone()])
-                                            {
-                                                ui.label(format!("同側 {mm:.2} mm"));
-                                            }
-                                        });
-                                    }
-                                });
-                            ui.horizontal(|ui| {
-                                ui.label(if fill { "列距" } else { "同側目標" });
-                                if val(
-                                    ui,
-                                    &mut d.pitch,
-                                    0.2,
-                                    if fill { 2. } else { 5. },
-                                    0.05,
-                                    " mm",
-                                ) {
-                                    d.prepared = None;
-                                    d.msg.clear();
-                                }
-                                if fill {
-                                    ui.label("針長上限");
-                                    if val(ui, &mut d.step, 0.6, 10., 0.1, " mm") {
-                                        d.prepared = None;
-                                        d.msg.clear();
-                                    }
-                                }
-                                if fill && ui.checkbox(&mut d.stagger, "隔列錯開半針").changed()
-                                {
-                                    d.prepared = None;
-                                    d.msg.clear();
-                                }
-                            });
-                            if !fill {
-                                ui.horizontal_wrapped(|ui|{
-                                    let mut changed=ui.checkbox(&mut d.ramp,"漸變密度").on_hover_text("沿車縫方向由同側目標漸變至末端，保留起訖。").changed();
-                                    if d.ramp{
-                                        ui.label("末端");
-                                        changed|=val(ui,&mut d.last_pitch,0.2,5.,0.05," mm");
-                                        if ui.button("交換疏密").clicked(){
-                                            std::mem::swap(&mut d.pitch,&mut d.last_pitch);
-                                            changed=true;
-                                        }
-                                    }
-                                    if changed{d.prepared=None;d.msg.clear();}
-                                });
-                            }
-                            let end_pitch=if d.ramp{d.last_pitch}else{d.pitch};
-                            let pts = &l.points[d.ranges[d.index].clone()];
-                            ui.columns(2, |c| {
-                                c[0].label(format!("原段 · {} 針", pts.len()));
-                                sketch(&mut c[0], pts, 98.);
-                                let preview = if fill {
-                                    Rows::detect(pts)
-                                        .and_then(|r| r.rebuild(d.pitch, d.step, d.stagger))
-                                } else {
-                                    repair::graduated(pts, d.pitch,end_pitch)
-                                };
-                                match preview {
-                                    Ok(next) => {
-                                        c[1].label(format!(
-                                            "試算 · {} 針　平均 {:.2} mm",
-                                            next.len(),
-                                            if fill {
-                                                Rows::detect(&next)
-                                                    .map(|r| r.pitch as f64)
-                                                    .unwrap_or_default()
-                                            } else {
-                                                repair::rails(&next).unwrap_or_default()
-                                            }
-                                        ));
-                                        sketch(&mut c[1], &next, 98.);
-                                    }
-                                    Err(e) => {
-                                        c[1].colored_label(warn(&c[1]), e.to_string());
-                                    }
-                                }
-                            });
-                            let trial = ui.horizontal_wrapped(|ui| {
-                            if !fill && ui.button("只勾選可重排段").on_hover_text("逐段檢查幾何條件，保留無法重排的原針路。整件仍需通過試算。").clicked(){
-                                d.selected=d.ranges.iter().map(|r|repair::graduated(&l.points[r.clone()],d.pitch,end_pitch).is_ok()).collect();
-                                d.prepared=None;
-                                d.msg=format!("保留 {} 段原針路。請核對勾選項目。",d.selected.iter().filter(|v|!**v).count());
-                            }
-                            ui.button("試算勾選段落").clicked()
-                            }).inner;
-                            if trial {
-                                let selected: Vec<_> = d
-                                    .ranges
-                                    .iter()
-                                    .zip(&d.selected)
-                                    .filter(|(_, v)| **v)
-                                    .map(|(r, _)| r.clone())
-                                    .collect();
-                                let layer = if fill {
-                                    l.refit_fills(&selected, d.pitch, d.step, d.stagger)
-                                } else {
-                                    l.refit_gradient(&selected, d.pitch,end_pitch)
-                                };
-                                match layer.and_then(|layer| self.p.checked_patch(id, layer)) {
-                                    Ok(p) => {
-                                        d.prepared = Some(p);
-                                        d.msg.clear();
-                                    }
-                                    Err(e) => {
-                                        d.prepared = None;
-                                        d.msg = format!("{e:#}");
-                                    }
-                                }
-                            }
-                        }
-                        _ => {}
-                    }
-                    if let Some(next) = &d.prepared {
-                        let count = |p: &Project| {
-                            p.layers
-                                .iter()
-                                .map(|l| stats(&l.points).stitches)
-                                .sum::<usize>()
-                        };
-                        ui.strong(format!("作品落針　{} → {} 針", count(&self.p), count(next)));
-                        if !d.info.is_empty() {
-                            ui.label(&d.info);
-                        }
-                        if d.cut.is_some() {
-                            let ids=self.selected();
-                            let n=ids.len();
-                            if n==0||next.layers.len()!=self.p.layers.len()+2*n || ids[0]+3*n>next.layers.len(){
-                                ui.label("選取範圍已改變，請重新預覽。");return;
-                            }
-                            let holes=next.layers[ids[0]..ids[0]+n].iter().filter(|v|v.name.contains(" · 孔 ")).count();
-                            ui.label(format!("裁片 {} 件 · 內孔 {holes} 件 · 共 {} 個可編輯物件",n-holes,3*n));
-                            if n-holes>1{ui.small("內片需獨立裁切與定位，請依定位線逐片放置。");}
-                            ui.columns(3, |c| {
-                                for (i,col) in c.iter_mut().enumerate(){
-                                    let start=ids[0]+i*n;
-                                    let stage=&next.layers[start..start+n];
-                                    let pts:Vec<_>=stage.iter().flat_map(|l|l.points.iter().copied()).collect();
-                                    col.label(format!("{}  {}針",stage[0].name,stats(&pts).stitches));
-                                    sketch(col,&pts,100.);
-                                }
-                            });
-                            ui.small(
-                                "分別預覽各段。裁片以原尺寸輸出，列印選 100%。貼布三檔限單組作品。",
-                            );
-                            template = ui.button("另存裁片 SVG").clicked();
-                        } else if !matches!(d.mode, "包針分段重排" | "填繡分段重排") {
-                            if let Ok([x, y, u, v]) = next.sewn_box(&self.selected()) {
-                                ui.label(format!(
-                                    "選取範圍　{:.1} × {:.1} mm",
-                                    (u - x) as f32 / 10.,
-                                    (v - y) as f32 / 10.
-                                ));
-                            }
-                            let a = &next.layers[id];
-                            if matches!(d.mode,"尺寸與針數試算"|"放入指定範圍"){
-                                let ids=self.selected();
-                                let preview=|p:&Project|{
-                                    let mut pts=vec![];
-                                    for &i in &ids{
-                                        let layer=&p.layers[i];
-                                        if let Some(first)=layer.points.first(){pts.push(Point::new(first.x+layer.x,first.y+layer.y,Kind::Jump));}
-                                        pts.extend(layer.points.iter().map(|v|Point::new(v.x+layer.x,v.y+layer.y,v.op)));
-                                    }
-                                    pts
-                                };
-                                ui.columns(2,|col|{
-                                    col[0].label("原選取範圍");
-                                    sketch(&mut col[0],&preview(&self.p),146.);
-                                    col[1].label("調整後");
-                                    sketch(&mut col[1],&preview(next),146.);
-                                });
-                                if !a.note.is_empty(){ui.small(&a.note);}
-                            }else if d.mode == "填繡列重排" {
-                                ui.columns(2, |c| {
-                                    c[0].label("原針路");
-                                    sketch(&mut c[0], &l.points, 146.);
-                                    c[1].label("重排後");
-                                    sketch(&mut c[1], &a.points, 146.);
-                                });
-                            } else {
-                                sketch(ui, &a.points, 146.);
-                            }
-                            ui.small("預覽依各圖縮放，白點起針、橘點收針。長段只畫前兩萬筆。");
-                            if let Err(e) = next
-                                .planned(&next.layers)
-                                .and_then(|v| expand(&v, next.trim))
-                                .and_then(|v| next.profile.check_path(&v, next.hoop))
-                            {
-                                ui.colored_label(warn(ui), format!("請調整位置後再輸出 · {e}"));
-                            }
-                        }
-                        if primary(ui, "確認套用，可復原") {
-                            apply = d.prepared.take();
-                        }
-                    }
-                    if !d.msg.is_empty() {
-                        ui.colored_label(warn(ui), &d.msg);
-                    }
-                });
+                return;
+            }
+            match d.mode {
+                "整件比對品牌線卡" | "機台針位配色" => {
+                    self.review_colors(ui, &mut d, &mut answer)
+                }
+                "整張字樣轉字庫" => self.review_letters(ui, &mut d, &mut answer),
+                "包針分段重排" | "填繡分段重排" => self.review_ranges(ui, &mut d),
+                _ => {}
+            }
+            self.review_result(ui, &mut d, &mut answer);
         });
+        let Answer {
+            close,
+            apply,
+            save,
+            template,
+        } = answer;
+        let close = close || shut;
         if let Some(p) = apply {
             self.checkpoint();
             if d.cut.is_some() {
@@ -901,8 +382,655 @@ impl Studio {
             self.bench.review = Some(d);
         } else if let Some(bytes) = save {
             self.local_file("Sampler.stitchfont", Ok(bytes));
-        } else if !close && !result.should_close() {
+        } else if !close {
             self.bench.review = Some(d);
         }
     }
+    /// Thread by thread: the colour in the design, the suggestion and how far apart they are.
+    fn review_colors(&self, ui: &mut Ui, d: &mut Review, answer: &mut Answer) {
+        let old = self.p.schedule(&self.p.layers);
+        if old.len() != d.threads.len() {
+            answer.close = true;
+            return;
+        }
+        let rack = !d.stock.is_empty();
+        card(ui, |ui| {
+            if !rack {
+                let brand = &d.threads[0].brand;
+                note(ui, format!("{brand} · 保留原針位，取消勾選可保留原線。"));
+                return;
+            }
+            fold(ui, "rules", "配線條件", "", false, |ui| {
+                acts(ui, |ui| {
+                    ui.spacing_mut().item_spacing.x = 18.;
+                    check(ui, &mut d.rules.material, "同材質");
+                    check(ui, &mut d.rules.weight, "同粗細");
+                    check(ui, &mut d.rules.fixed, "固定原針位");
+                });
+                note(
+                    ui,
+                    "原線空白規格不限，針位 0 可自由分配。修改後按下方按鈕重算。",
+                );
+            });
+            acts(ui, |ui| {
+                let single = ui
+                    .button("逐色最近")
+                    .on_hover_text("每段各選最近色，允許共用針位")
+                    .clicked();
+                let unique = ui
+                    .button("不同色分針")
+                    .on_hover_text("每組線色規格分配獨立針位，總色差最小。重新計算將取代手動分配。")
+                    .clicked();
+                if single || unique {
+                    let plan = d.rules.suggest(&old, &d.stock, unique);
+                    match plan {
+                        Ok((v, cost)) => {
+                            d.threads = v;
+                            d.delta = cost;
+                            d.selected = d.delta.iter().map(|&x| x <= d.limit as f64).collect();
+                            d.msg.clear();
+                        }
+                        Err(e) => d.msg = e.to_string(),
+                    }
+                }
+                let mut seen = [None; 16];
+                let clash = old
+                    .iter()
+                    .zip(&d.threads)
+                    .zip(&d.selected)
+                    .any(|((a, b), &yes)| {
+                        let n = if yes { b.needle } else { a.needle } as usize;
+                        n != 0
+                            && seen
+                                .get_mut(n)
+                                .is_some_and(|x| x.replace(a.rgb).is_some_and(|rgb| rgb != a.rgb))
+                    });
+                if clash {
+                    caution(ui, "不同原色共用針位");
+                } else {
+                    small(ui, "點針位可手動改配");
+                }
+            });
+            row(ui, "色差上限", |ui| {
+                if ui.button("勾選符合色段").clicked() {
+                    d.selected = d.delta.iter().map(|&v| v <= d.limit as f64).collect();
+                    d.msg.clear();
+                }
+                val(ui, &mut d.limit, 0., 100., 0.5, "");
+            });
+        });
+        card(ui, |ui| {
+            d.select(ui);
+            note(ui, "色段　原線 → 新線　　ΔE₀₀ 越小越接近，請核對實體線卡。");
+            ScrollArea::vertical()
+                .id_salt("inks")
+                .max_height(7.5 * LINE)
+                .show_rows(ui, LINE, old.len(), |ui, rows| {
+                    for i in rows {
+                        self.color_row(ui, d, &old[i], i);
+                    }
+                });
+            ui.add_space(4.);
+        });
+        let invalid = old
+            .iter()
+            .zip(&d.threads)
+            .zip(&d.selected)
+            .position(|((a, b), &selected)| selected && !d.rules.compatible(a, b));
+        dock(ui, |ui| {
+            if let Some(i) = invalid {
+                caution(ui, format!("第 {} 色段不符配線條件，請重算或改配。", i + 1));
+            }
+            let ready = invalid.is_none() && d.selected.iter().any(|v| *v);
+            ui.add_enabled_ui(ready, |ui| {
+                if primary_or(ui, "套用勾選色段", "請先勾選符合條件的色段") {
+                    let mut next = self.p.clone();
+                    let slots: Vec<_> = old
+                        .into_iter()
+                        .enumerate()
+                        .map(|(i, c)| {
+                            if d.selected[i] {
+                                d.threads[i].clone()
+                            } else {
+                                c
+                            }
+                        })
+                        .collect();
+                    let apply_result = if d.stock.is_empty() {
+                        Ok(())
+                    } else {
+                        stitch_design::matching::check_rack(&slots, &d.stock)
+                    };
+                    match apply_result.and_then(|_| next.put_schedule(&slots)) {
+                        Ok(()) => answer.apply = Some(next),
+                        Err(e) => d.msg = e.to_string(),
+                    }
+                }
+            });
+        });
+    }
+    fn color_row(&self, ui: &mut Ui, d: &mut Review, a: &Spool, i: usize) {
+        let rack = !d.stock.is_empty();
+        let b = &mut d.threads[i];
+        let size = vec2(ui.available_width(), LINE);
+        ui.allocate_ui_with_layout(size, Layout::left_to_right(Align::Center), |ui| {
+            ui.set_min_size(size);
+            ui.spacing_mut().item_spacing.x = 8.;
+            check(ui, &mut d.selected[i], &format!("{:02}", i + 1));
+            let wide = ((ui.available_width() - if rack { 208. } else { 132. }) / 2.).max(80.);
+            thread_cell(ui, a, wide);
+            thread_cell(ui, b, wide);
+            if rack {
+                choices(("use-slot", i), 78.)
+                    .selected_text(format!(
+                        "{} → {}",
+                        if a.needle == 0 {
+                            "待".to_owned()
+                        } else {
+                            a.needle.to_string()
+                        },
+                        b.needle
+                    ))
+                    .show_ui(ui, |ui| {
+                        for thread in d.stock.iter().filter(|t| d.rules.compatible(a, t)) {
+                            if ui
+                                .selectable_label(
+                                    thread.needle == b.needle,
+                                    format!(
+                                        "針 {}　{} {} · {} {}",
+                                        thread.needle,
+                                        thread.code,
+                                        thread.name,
+                                        thread.material,
+                                        thread.weight
+                                    ),
+                                )
+                                .clicked()
+                            {
+                                *b = thread.clone();
+                                use zigzag_core::formats::{delta_e2000, rgb_to_lab};
+                                d.delta[i] = delta_e2000(rgb_to_lab(a.rgb), rgb_to_lab(b.rgb));
+                                d.selected[i] = true;
+                                d.msg.clear();
+                            }
+                        }
+                    });
+            }
+            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                if !rack {
+                    small(
+                        ui,
+                        if a.needle == 0 {
+                            "待配".to_owned()
+                        } else {
+                            format!("針 {}", a.needle)
+                        },
+                    );
+                }
+                let far = rack && d.delta[i] > d.limit as f64;
+                let col = if far { warn(ui) } else { ink(ui) };
+                ui.colored_label(col, format!("Δ {:.1}", d.delta[i]));
+                let mismatch = (!a.material.is_empty() && a.material != b.material)
+                    || (!a.weight.is_empty() && a.weight != b.weight);
+                if rack && mismatch {
+                    ui.colored_label(warn(ui), "異線").on_hover_text(format!(
+                        "原線 {} {} → {} {}\n請展開配線條件，勾選同材質或同粗細後重算。",
+                        a.material, a.weight, b.material, b.weight
+                    ));
+                }
+            });
+        });
+    }
+    /// Cuts a stitched alphabet into letters.
+    fn review_letters(&self, ui: &mut Ui, d: &mut Review, answer: &mut Answer) {
+        let l = &self.p.layers[self.chosen];
+        let mut missing = String::new();
+        card(ui, |ui| {
+            note(ui, "請只使用已授權的字樣。依車縫順序逐段配字。");
+            let mut split = d.split;
+            match segs(ui, Some(usize::from(split > 0)), &["依換色", "換色與剪線"]) {
+                Some(0) => split = 0,
+                Some(_) => split = self.p.trim,
+                None => {}
+            }
+            if split > 0 {
+                num(ui, "連續零跳", &mut split, 1, 9, 0.2, " 次");
+            }
+            if d.split != split {
+                d.split = split;
+                d.ranges = glyph::sections(&l.points, split);
+                d.index = 0;
+                d.msg.clear();
+            }
+            if d.ranges.is_empty() || d.ranges.len() > 1000 {
+                alert(ui, "需有 1–1000 個字形段。");
+                return;
+            }
+            missing = self.letter_fields(ui, d);
+        });
+        if d.ranges.is_empty() || d.ranges.len() > 1000 {
+            return;
+        }
+        let range = &d.ranges[d.index];
+        card(ui, |ui| {
+            pad(ui, |ui| {
+                small(
+                    ui,
+                    format!(
+                        "第 {} 段 · 指令 {}–{}　白點起針、橘點收針",
+                        d.index + 1,
+                        range.start + 1,
+                        range.end
+                    ),
+                );
+                sketch(ui, &l.points[range.clone()], 118.);
+                if range.len() > 20000 {
+                    small(ui, "長段預覽只畫前兩萬筆。");
+                }
+            });
+        });
+        dock(ui, |ui| {
+            ui.add_enabled_ui(missing.is_empty(), |ui| {
+                if primary_or(ui, "建立 .stitchfont 字庫", &missing) {
+                    match glyph::from_groups(l, &d.chars, &d.ranges) {
+                        Ok(data) => answer.save = Some(data),
+                        Err(e) => d.msg = e.to_string(),
+                    }
+                }
+            });
+        });
+    }
+    /// The letters and how the stitches are cut. Returns what is still missing.
+    fn letter_fields(&self, ui: &mut Ui, d: &mut Review) -> String {
+        let l = &self.p.layers[self.chosen];
+        let edit = pad(ui, |ui| {
+            let wide = ui.available_width();
+            limited(ui, &mut d.chars, "例如　山海工坊", wide, 1000)
+        });
+        if edit.changed() {
+            d.msg.clear();
+        }
+        let chars: Vec<_> = d.chars.chars().collect();
+        let mut seen = std::collections::BTreeSet::new();
+        let hint = if let Some((idx, ch)) = chars
+            .iter()
+            .enumerate()
+            .find(|(_, c)| c.is_whitespace() || !seen.insert(**c))
+        {
+            if ch.is_whitespace() {
+                format!("第 {} 字為空白", idx + 1)
+            } else {
+                format!("第 {} 字「{ch}」重複", idx + 1)
+            }
+        } else if chars.len() < d.ranges.len() {
+            format!("還需輸入 {} 字", d.ranges.len() - chars.len())
+        } else if chars.len() > d.ranges.len() {
+            format!("多了 {} 字，請核對分段", chars.len() - d.ranges.len())
+        } else {
+            String::new()
+        };
+        note(
+            ui,
+            format!(
+                "{} 字 ／ {} 段　{}",
+                chars.len(),
+                d.ranges.len(),
+                if hint.is_empty() {
+                    "逐段檢查筆畫是否完整"
+                } else {
+                    &hint
+                }
+            ),
+        );
+        pad(ui, |ui| {
+            ScrollArea::vertical()
+                .id_salt("chars")
+                .max_height(92.)
+                .show(ui, |ui| {
+                    ui.horizontal_wrapped(|ui| {
+                        for i in 0..d.ranges.len() {
+                            let name = format!("{}  {}", i + 1, chars.get(i).unwrap_or(&'？'));
+                            ui.selectable_value(&mut d.index, i, name);
+                        }
+                    });
+                });
+        });
+        acts(ui, |ui| {
+            let can_join = d.index + 1 < d.ranges.len()
+                && !l.points[d.ranges[d.index].end..d.ranges[d.index + 1].start]
+                    .iter()
+                    .any(|p| p.op == Kind::Color);
+            if ui
+                .add_enabled(can_join, Button::new("合併下一筆畫"))
+                .on_hover_text("同一字有多筆畫時合併，保留字內剪線。不可跨換色。")
+                .clicked()
+            {
+                let next = d.ranges.remove(d.index + 1);
+                d.ranges[d.index].end = next.end;
+                d.msg.clear();
+            }
+            if ui.button("重設分段").clicked() {
+                d.ranges = glyph::sections(&l.points, d.split);
+                d.index = 0;
+                d.msg.clear();
+            }
+        });
+        if d.ranges.len() < 1000 && d.ranges[d.index].len() >= 4 {
+            fold(ui, "cut", "手動分字", "", false, |ui| {
+                let r = d.ranges[d.index].clone();
+                let min = r.start + 2;
+                let max = r.end - 2;
+                if !(min..=max).contains(&d.boundary) {
+                    d.boundary = r.start + r.len() / 2;
+                }
+                acts(ui, |ui| {
+                    ui.label("在指令");
+                    val(ui, &mut d.boundary, min, max, 0.2, "");
+                    ui.label("之後切開");
+                });
+                match glyph::split_at(&l.points, r, d.boundary) {
+                    Ok(parts) => {
+                        ui.columns(2, |col| {
+                            for (i, r) in parts.iter().enumerate() {
+                                sketch(&mut col[i], &l.points[r.clone()], 72.);
+                            }
+                        });
+                        if acts(ui, |ui| ui.button("確認分成兩字").clicked()) {
+                            d.ranges.splice(d.index..=d.index, parts);
+                            d.msg.clear();
+                        }
+                    }
+                    Err(e) => note(ui, e.to_string()),
+                }
+            });
+        }
+        hint
+    }
+    /// Satin columns or fills found in a stitch file, spaced anew together.
+    fn review_ranges(&self, ui: &mut Ui, d: &mut Review) {
+        use stitch_design::fabric::Rows;
+        let id = self.chosen;
+        let l = &self.p.layers[id];
+        let fill = d.mode == "填繡分段重排";
+        if d.ranges.is_empty() {
+            card(ui, |ui| note(ui, "未找到符合的規則針段，請回到原段編輯。"));
+            return;
+        }
+        card(ui, |ui| {
+            d.select(ui);
+            note(
+                ui,
+                "勾選要重排的段落，點選範圍可比較針路。兩端固定，移框與換色保留。",
+            );
+            ScrollArea::vertical()
+                .id_salt("columns")
+                .max_height(4.4 * LINE)
+                .show_rows(ui, LINE, d.ranges.len(), |ui, rows| {
+                    for i in rows {
+                        range_row(ui, d, &l.points, i, fill);
+                    }
+                });
+            ui.add_space(4.);
+        });
+        card(ui, |ui| {
+            let mut changed = if fill {
+                num(ui, "列距", &mut d.pitch, 0.2, 2., 0.05, " mm")
+                    | num(ui, "針長上限", &mut d.step, 0.6, 10., 0.1, " mm")
+                    | switch(ui, &mut d.stagger, "隔列錯開半針").changed()
+            } else {
+                num(ui, "同側目標", &mut d.pitch, 0.2, 5., 0.05, " mm")
+                    | switch(ui, &mut d.ramp, "漸變密度")
+                        .on_hover_text("沿車縫方向由同側目標漸變至末端，保留起訖。")
+                        .changed()
+            };
+            if !fill && d.ramp {
+                row(ui, "末端", |ui| {
+                    changed |= entry(ui, &mut d.last_pitch, 0.2, 5., 0.05, " mm");
+                    if ui.button("交換疏密").clicked() {
+                        std::mem::swap(&mut d.pitch, &mut d.last_pitch);
+                        changed = true;
+                    }
+                });
+            }
+            if changed {
+                d.stale();
+            }
+        });
+        let end_pitch = if d.ramp { d.last_pitch } else { d.pitch };
+        let pts = &l.points[d.ranges[d.index].clone()];
+        let preview = if fill {
+            Rows::detect(pts).and_then(|r| r.rebuild(d.pitch, d.step, d.stagger))
+        } else {
+            repair::graduated(pts, d.pitch, end_pitch)
+        };
+        card(ui, |ui| {
+            let mut after = String::new();
+            let mut next = vec![];
+            match preview {
+                Ok(v) => {
+                    let mean = if fill {
+                        Rows::detect(&v).map(|r| r.pitch as f64).unwrap_or_default()
+                    } else {
+                        repair::rails(&v).unwrap_or_default()
+                    };
+                    after = format!("試算 · {} 針　平均 {mean:.2} mm", v.len());
+                    next = v;
+                }
+                Err(e) => alert(ui, e.to_string()),
+            }
+            versus(
+                ui,
+                98.,
+                [
+                    (format!("原段 · {} 針", pts.len()), pts),
+                    (after, next.as_slice()),
+                ],
+            );
+        });
+        let trial = dock(ui, |ui| {
+            ui.horizontal_wrapped(|ui| {
+                if !fill
+                    && ui
+                        .button("只勾選可重排段")
+                        .on_hover_text("逐段檢查幾何條件，保留無法重排的原針路。整件仍需通過試算。")
+                        .clicked()
+                {
+                    let fits = |r: &Range<usize>| {
+                        repair::graduated(&l.points[r.clone()], d.pitch, end_pitch).is_ok()
+                    };
+                    d.selected = d.ranges.iter().map(fits).collect();
+                    d.prepared = None;
+                    d.msg = format!(
+                        "保留 {} 段原針路。請核對勾選項目。",
+                        d.selected.iter().filter(|v| !**v).count()
+                    );
+                }
+                tool(ui, "find", "試算勾選段落").clicked()
+            })
+            .inner
+        });
+        if trial {
+            let selected: Vec<_> = d
+                .ranges
+                .iter()
+                .zip(&d.selected)
+                .filter(|(_, v)| **v)
+                .map(|(r, _)| r.clone())
+                .collect();
+            let layer = if fill {
+                l.refit_fills(&selected, d.pitch, d.step, d.stagger)
+            } else {
+                l.refit_gradient(&selected, d.pitch, end_pitch)
+            };
+            match layer.and_then(|layer| self.p.checked_patch(id, layer)) {
+                Ok(p) => {
+                    d.prepared = Some(p);
+                    d.msg.clear();
+                }
+                Err(e) => {
+                    d.prepared = None;
+                    d.msg = format!("{e:#}");
+                }
+            }
+        }
+    }
+    /// The outcome of a trial and the button that applies it.
+    fn review_result(&self, ui: &mut Ui, d: &mut Review, answer: &mut Answer) {
+        let ranges = matches!(d.mode, "包針分段重排" | "填繡分段重排");
+        let mut total = String::new();
+        let mut trouble = None;
+        if let Some(next) = &d.prepared {
+            let count = |p: &Project| {
+                p.layers
+                    .iter()
+                    .map(|l| stats(&l.points).stitches)
+                    .sum::<usize>()
+            };
+            total = format!("作品落針　{} → {} 針", count(&self.p), count(next));
+            if d.cut.is_some() {
+                let ids = self.selected();
+                let n = ids.len();
+                if n == 0
+                    || next.layers.len() != self.p.layers.len() + 2 * n
+                    || ids[0] + 3 * n > next.layers.len()
+                {
+                    card(ui, |ui| alert(ui, "選取範圍已改變，請重新預覽。"));
+                    return;
+                }
+                card(ui, |ui| answer.template = cut_card(ui, next, ids[0], n));
+            } else if !ranges {
+                card(ui, |ui| self.trial_card(ui, d, next));
+                trouble = next
+                    .planned(&next.layers)
+                    .and_then(|v| expand(&v, next.trim))
+                    .and_then(|v| next.profile.check_path(&v, next.hoop))
+                    .err();
+            }
+        }
+        if d.prepared.is_none() && d.msg.is_empty() {
+            return;
+        }
+        dock(ui, |ui| {
+            if let Some(e) = trouble {
+                caution(ui, format!("請調整位置後再輸出 · {e}"));
+            }
+            if !d.msg.is_empty() {
+                caution(ui, &d.msg);
+            }
+            if d.prepared.is_some() {
+                ui.label(total);
+                if primary(ui, "確認套用，可復原") {
+                    answer.apply = d.prepared.take();
+                }
+            }
+        });
+    }
+    /// Before and after for a change of size, position or fill.
+    fn trial_card(&self, ui: &mut Ui, d: &Review, next: &Project) {
+        let id = self.chosen;
+        let ids = self.selected();
+        if !d.info.is_empty() {
+            note(ui, &d.info);
+        }
+        if let Ok([x, y, u, v]) = next.sewn_box(&ids) {
+            let (w, h) = ((u - x) as f32 / 10., (v - y) as f32 / 10.);
+            pad(ui, |ui| fact(ui, "選取範圍", format!("{w:.1} × {h:.1} mm")));
+        }
+        let a = &next.layers[id];
+        if matches!(d.mode, "尺寸與針數試算" | "放入指定範圍") {
+            let preview = |p: &Project| {
+                let mut pts = vec![];
+                for &i in &ids {
+                    let layer = &p.layers[i];
+                    if let Some(first) = layer.points.first() {
+                        let (x, y) = (first.x + layer.x, first.y + layer.y);
+                        pts.push(Point::new(x, y, Kind::Jump));
+                    }
+                    let moved = |v: &Point| Point::new(v.x + layer.x, v.y + layer.y, v.op);
+                    pts.extend(layer.points.iter().map(moved));
+                }
+                pts
+            };
+            let (old, new) = (preview(&self.p), preview(next));
+            let names = ["原選取範圍".into(), "調整後".into()];
+            let [before, after] = names;
+            versus(ui, 146., [(before, &old), (after, &new)]);
+            if !a.note.is_empty() {
+                note(ui, &a.note);
+            }
+        } else if d.mode == "填繡列重排" {
+            let old = &self.p.layers[id].points;
+            versus(
+                ui,
+                146.,
+                [("原針路".into(), old), ("重排後".into(), &a.points)],
+            );
+        } else {
+            pad(ui, |ui| sketch(ui, &a.points, 146.));
+        }
+        note(ui, "預覽依各圖縮放，白點起針、橘點收針。長段只畫前兩萬筆。");
+    }
+}
+/// One stretch of stitches in the list of columns or fills.
+fn range_row(ui: &mut Ui, d: &mut Review, points: &[Point], i: usize, fill: bool) {
+    let r = d.ranges[i].clone();
+    let size = vec2(ui.available_width(), LINE);
+    ui.allocate_ui_with_layout(size, Layout::left_to_right(Align::Center), |ui| {
+        ui.set_min_size(size);
+        let mark = check(ui, &mut d.selected[i], &format!("{:02}", i + 1));
+        if mark.changed() {
+            d.stale();
+        }
+        let tail = if fill {
+            stitch_design::fabric::Rows::detect(&points[r.clone()])
+                .map(|rows| format!("{} 列 · {:.2} mm", rows.count(), rows.pitch))
+        } else {
+            repair::rails(&points[r.clone()]).map(|mm| format!("同側 {mm:.2} mm"))
+        };
+        let name = format!("指令 {}–{}　{} 針", r.start + 1, r.end, r.len());
+        let tail = tail.unwrap_or_default();
+        if item(ui, None, &name, &tail, d.index == i).clicked() {
+            d.index = i;
+        }
+    });
+}
+/// The three stages of an applique. Returns true to save the cutting template.
+fn cut_card(ui: &mut Ui, next: &Project, first: usize, n: usize) -> bool {
+    let holes = next.layers[first..first + n]
+        .iter()
+        .filter(|v| v.name.contains(" · 孔 "))
+        .count();
+    note(
+        ui,
+        format!(
+            "裁片 {} 件 · 內孔 {holes} 件 · 共 {} 個可編輯物件",
+            n - holes,
+            3 * n
+        ),
+    );
+    if n - holes > 1 {
+        note(ui, "內片需獨立裁切與定位，請依定位線逐片放置。");
+    }
+    pad(ui, |ui| {
+        ui.columns(3, |c| {
+            for (i, col) in c.iter_mut().enumerate() {
+                let start = first + i * n;
+                let stage = &next.layers[start..start + n];
+                let pts: Vec<_> = stage
+                    .iter()
+                    .flat_map(|l| l.points.iter().copied())
+                    .collect();
+                small(
+                    col,
+                    format!("{}  {}針", stage[0].name, stats(&pts).stitches),
+                );
+                sketch(col, &pts, 100.);
+            }
+        });
+    });
+    note(
+        ui,
+        "分別預覽各段。裁片以原尺寸輸出，列印選 100%。貼布三檔限單組作品。",
+    );
+    acts(ui, |ui| ui.button("另存裁片 SVG").clicked())
 }

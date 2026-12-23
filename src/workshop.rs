@@ -457,8 +457,7 @@ impl Studio {
                 "皮革",
             ];
             row(ui, "布料", |ui| {
-                ComboBox::from_id_salt("fabric")
-                    .width(130.)
+                choices("fabric", 130.)
                     .selected_text(fabrics[opts.fabric])
                     .show_ui(ui, |ui| {
                         for (i, t) in fabrics.iter().enumerate() {
@@ -749,8 +748,7 @@ impl Studio {
             false,
             |ui| {
                 pad(ui, |ui| {
-                    ComboBox::from_id_salt("brand")
-                        .width(ui.available_width())
+                    choices("brand", ui.available_width())
                         .selected_text(lines[*id].title)
                         .show_ui(ui, |ui| {
                             for (i, t) in lines.iter().enumerate() {
@@ -822,7 +820,7 @@ impl Studio {
                     self.local_file("Threads.json", data)
                 }
                 self.bench.catalog = *id;
-                ui.small("螢幕近似色，請核對實體繡線。");
+                small(ui, "螢幕近似色，請核對實體繡線。");
             },
         );
     }

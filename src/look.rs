@@ -421,11 +421,34 @@ pub(super) fn limited(ui: &mut Ui, s: &mut String, tip: &str, width: f32, max: u
         ui.add(
             TextEdit::singleline(s)
                 .char_limit(max)
-                .hint_text(tip)
+                .hint_text(RichText::new(tip).color(look(ui).sub))
                 .margin(Margin::symmetric(9, 5))
                 .desired_width((width - 18.).max(20.)),
         )
     })
+}
+/// A search box that stands on the panel colour.
+pub(super) fn search(ui: &mut Ui, s: &mut String, tip: &str) -> Response {
+    let l = look(ui);
+    Frame::new()
+        .fill(l.card)
+        .stroke(Stroke::new(1_f32, l.edge))
+        .corner_radius(EDGE)
+        .inner_margin(Margin::symmetric(10, 4))
+        .show(ui, |ui| {
+            ui.horizontal(|ui| {
+                ui.spacing_mut().item_spacing.x = 4.;
+                ui.add(svg(ui, "find", 17., l.sub));
+                let text = TextEdit::singleline(s)
+                    .frame(false)
+                    .hint_text(RichText::new(tip).color(l.sub))
+                    .margin(Margin::symmetric(4, 5))
+                    .desired_width(f32::INFINITY);
+                ui.add(text)
+            })
+            .inner
+        })
+        .inner
 }
 /// A name above a text box as wide as the card.
 pub(super) fn text(ui: &mut Ui, label: &str, s: &mut String, tip: &str) -> Response {
@@ -451,7 +474,7 @@ pub(super) fn area(
             TextEdit::multiline(s)
                 .char_limit(max)
                 .font(FontId::proportional(size))
-                .hint_text(tip)
+                .hint_text(RichText::new(tip).color(look(ui).sub))
                 .margin(Margin::symmetric(9, 7))
                 .desired_rows(rows)
                 .desired_width(f32::INFINITY),
@@ -502,6 +525,28 @@ pub(super) fn item(
         .on_hover_text(text)
 }
 
+/// A search result: what it is, its state, and where to find it.
+pub(super) fn hit(ui: &mut Ui, name: &str, state: &str, route: &str) -> Response {
+    rule(ui);
+    let l = look(ui);
+    let (r, res) = ui.allocate_exact_size(vec2(ui.available_width(), 54.), Sense::click());
+    let enabled = ui.is_enabled();
+    res.widget_info(|| WidgetInfo::labeled(WidgetType::Button, enabled, name));
+    let face = r.shrink2(vec2(0., 2.)).expand2(vec2(6., 0.));
+    if res.hovered() {
+        ui.painter().rect_filled(face, EDGE, l.soft);
+    }
+    let state = words(ui, state, HINT, l.sub, r.width() * 0.4, false);
+    let room = r.width() - state.size().x - 12.;
+    let up = r.left_center() - vec2(0., 11.);
+    put(ui, pos2(r.right() - state.size().x, up.y), state, l.sub);
+    let name = words(ui, name, TEXT, l.ink, room, false);
+    put(ui, up, name, l.ink);
+    let route = words(ui, route, HINT, l.sub, r.width(), false);
+    put(ui, up + vec2(0., 23.), route, l.sub);
+    ring(ui, &res, face);
+    res.on_hover_cursor(CursorIcon::PointingHand)
+}
 /// A setting that takes effect at once. The whole row is the target.
 pub(super) fn switch(ui: &mut Ui, on: &mut bool, label: &str) -> Response {
     rule(ui);
@@ -645,6 +690,19 @@ pub(super) fn pick<T: PartialEq + Clone>(ui: &mut Ui, v: &mut T, items: &[(T, &s
     hit.is_some() && hit != on
 }
 
+/// A list that opens on click, for more choices than segments can hold.
+pub(super) fn choices(id: impl Hash, width: f32) -> ComboBox {
+    ComboBox::from_id_salt(id)
+        .width(width)
+        .icon(|ui, r, face, open| {
+            let (c, s) = (r.center(), if open { -1. } else { 1. });
+            let tip = [vec2(-4., -2.), vec2(0., 2.), vec2(4., -2.)];
+            ui.painter().add(Shape::line(
+                tip.map(|p| c + vec2(p.x, p.y * s)).to_vec(),
+                Stroke::new(1.6_f32, face.fg_stroke.color),
+            ));
+        })
+}
 /// Settings that stay out of the way until needed. `tail` previews their state.
 pub(super) fn fold<R>(
     ui: &mut Ui,
@@ -914,15 +972,34 @@ impl Default for Dock {
 }
 /// A scrolling panel that keeps `dock` content in view below the scroll area.
 pub(super) fn body(ui: &mut Ui, salt: impl Hash + Copy, add: impl FnOnce(&mut Ui)) {
+    let full = ui.max_rect();
+    stage(ui, salt, full, CornerRadius::ZERO, add);
+    ui.allocate_rect(full, Sense::hover());
+}
+/// `body` in the lower right corner of a window.
+pub(super) fn side(ui: &mut Ui, salt: impl Hash + Copy, add: impl FnOnce(&mut Ui)) {
+    let corner = CornerRadius {
+        se: CARD,
+        ..CornerRadius::ZERO
+    };
+    stage(ui, salt, ui.max_rect(), corner, add);
+}
+/// Draws `body` in `full` and returns the height that would show all of it.
+fn stage(
+    ui: &mut Ui,
+    salt: impl Hash + Copy,
+    full: Rect,
+    corners: CornerRadius,
+    add: impl FnOnce(&mut Ui),
+) -> f32 {
     let id = Id::new("dock");
     let key = Id::new(salt).with("dock-height");
     let l = look(ui);
-    let full = ui.max_rect();
     let tall: f32 = ui.data(|d| d.get_temp(key)).unwrap_or(0.);
     let foot = if tall > 0. { tall + 24. } else { 0. };
     let (view, base) = full.split_top_bottom_at_y(full.bottom() - foot);
     if foot > 0. {
-        ui.painter().rect_filled(base, 0, l.card);
+        ui.painter().rect_filled(base, corners, l.card);
         ui.painter()
             .hline(base.x_range(), base.top(), Stroke::new(1_f32, l.line));
     }
@@ -932,7 +1009,7 @@ pub(super) fn body(ui: &mut Ui, salt: impl Hash + Copy, add: impl FnOnce(&mut Ui
     };
     ui.data_mut(|d| d.insert_temp(id, dock));
     let mut top = ui.new_child(UiBuilder::new().max_rect(view));
-    ScrollArea::vertical()
+    let inside = ScrollArea::vertical()
         .id_salt(salt)
         .auto_shrink([false; 2])
         .show(&mut top, |ui| {
@@ -948,7 +1025,107 @@ pub(super) fn body(ui: &mut Ui, salt: impl Hash + Copy, add: impl FnOnce(&mut Ui
         ui.data_mut(|d| d.insert_temp(key, used));
         ui.ctx().request_repaint();
     }
-    ui.allocate_rect(full, Sense::hover());
+    inside.content_size.y + if used > 0. { used + 24. } else { 0. }
+}
+/// A dialog over the dimmed window, as tall as its content when there is room.
+/// Title and `dock` content stay in view. Returns true once it should close.
+pub(super) fn dialog(
+    ctx: &eg::Context,
+    id: impl Hash,
+    title: &str,
+    tip: &str,
+    width: f32,
+    add: impl FnOnce(&mut Ui),
+) -> bool {
+    let id = Id::new(id);
+    let key = id.with("dialog-height");
+    let look = tone(ctx.style().visuals.dark_mode);
+    let mut close = false;
+    let frame = Frame::new()
+        .fill(look.panel)
+        .stroke(Stroke::new(1_f32, look.edge))
+        .corner_radius(CARD)
+        .shadow(ctx.style().visuals.window_shadow);
+    let modal = eg::Modal::new(id).frame(frame).show(ctx, |ui| {
+        ui.set_width(width);
+        ui.spacing_mut().item_spacing.y = 0.;
+        close = heading_bar(ui, title, tip);
+        let limit = (ctx.content_rect().height() - 36. - BAR).max(200.);
+        let tall: Option<f32> = ui.data(|d| d.get_temp(key));
+        let full = Rect::from_min_size(
+            ui.cursor().min,
+            vec2(width, tall.unwrap_or(limit).min(limit)),
+        );
+        let need = {
+            let mut inner = ui.new_child(UiBuilder::new().max_rect(full));
+            inner.spacing_mut().item_spacing.y = 8.;
+            let corners = CornerRadius {
+                sw: CARD,
+                se: CARD,
+                ..CornerRadius::ZERO
+            };
+            stage(&mut inner, id.with("body"), full, corners, add)
+        };
+        ui.allocate_rect(full, Sense::hover());
+        if tall.is_none_or(|t| (t - need).abs() > 0.5) {
+            ui.data_mut(|d| d.insert_temp(key, need));
+            ctx.request_repaint();
+        }
+    });
+    close || modal.should_close()
+}
+/// A window that floats over the design without dimming it.
+/// Its content starts with `heading_bar`, usually followed by `inset`.
+pub(super) fn window<'a>(ctx: &eg::Context, title: impl Into<WidgetText>) -> eg::Window<'a> {
+    eg::Window::new(title)
+        .title_bar(false)
+        .frame(Frame::window(&ctx.style()).inner_margin(0))
+        .pivot(Align2::CENTER_CENTER)
+        .default_pos(ctx.content_rect().center())
+}
+const BAR: f32 = 50.;
+/// The title of a dialog or window. Returns true when its close button is clicked,
+/// which is left out while `tip` is empty.
+pub(super) fn heading_bar(ui: &mut Ui, title: &str, tip: &str) -> bool {
+    let l = look(ui);
+    ui.spacing_mut().item_spacing.y = 0.;
+    let (r, _) = ui.allocate_exact_size(vec2(ui.available_width(), BAR), Sense::hover());
+    let corners = CornerRadius {
+        nw: CARD,
+        ne: CARD,
+        ..CornerRadius::ZERO
+    };
+    ui.painter().rect_filled(r, corners, l.card);
+    ui.painter()
+        .hline(r.x_range(), r.bottom(), Stroke::new(1_f32, l.line));
+    let name = words(ui, title, 18., l.ink, r.width() - 74., false);
+    put(ui, r.left_center() + vec2(18., 0.), name, l.ink);
+    if tip.is_empty() {
+        return false;
+    }
+    let spot = Rect::from_center_size(r.right_center() - vec2(29., 0.), Vec2::splat(34.));
+    ui.new_child(UiBuilder::new().id_salt("close").max_rect(spot))
+        .scope(|ui| symbol(ui, "x", tip).clicked())
+        .inner
+}
+/// The content of a window below its `heading_bar`.
+pub(super) fn inset<R>(ui: &mut Ui, add: impl FnOnce(&mut Ui) -> R) -> R {
+    Frame::new()
+        .inner_margin(14)
+        .show(ui, |ui| {
+            ui.spacing_mut().item_spacing.y = 8.;
+            add(ui)
+        })
+        .inner
+}
+/// The canvas background in the part `r` of a window, rounded where it meets a corner.
+pub(super) fn backdrop(ui: &Ui, r: Rect, right: bool) {
+    let corners = CornerRadius {
+        sw: CARD,
+        se: if right { CARD } else { 0 },
+        ..CornerRadius::ZERO
+    };
+    ui.painter().rect_filled(r, corners, look(ui).stage);
 }
 /// Keeps its content at the bottom of the panel, or in place outside `body`.
 pub(super) fn dock<R>(ui: &mut Ui, add: impl FnOnce(&mut Ui) -> R) -> R {

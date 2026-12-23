@@ -210,62 +210,46 @@ impl Studio {
     }
     pub(super) fn photo_tools(&mut self, ui: &mut Ui) {
         let e = &mut self.bench.image_mode;
-        ui.horizontal_wrapped(|ui| {
-            for (j, title) in ["色塊", "邊線", "鉛筆", "墨線", "相片明暗繡"]
-                .iter()
-                .enumerate()
-            {
-                ui.selectable_value(&mut e.mode, j, *title);
+        let modes = ["色塊", "邊線", "鉛筆", "墨線", "相片明暗繡"];
+        if let Some(j) = segs(ui, Some(e.mode), &modes) {
+            e.mode = j;
+        }
+        num(ui, "寬度", &mut self.width, 5., 400., 1., " mm");
+        if e.mode == 0 {
+            switch(ui, &mut self.bench.auto, "自動分色");
+            if !self.bench.auto {
+                num(ui, "分色", &mut self.colors, 2, 10, 1., " 色");
             }
-        });
-        ui.horizontal_wrapped(|ui| {
-            ui.label("寬度");
-            val(ui, &mut self.width, 5., 400., 1., " mm");
-            if e.mode == 0 {
-                ui.checkbox(&mut self.bench.auto, "自動分色");
-                if !self.bench.auto {
-                    val(ui, &mut self.colors, 2, 10, 1., " 色");
-                }
-                ui.checkbox(&mut self.white, "去白");
-                ui.checkbox(&mut self.bench.detect, "細線走針");
-                ui.checkbox(&mut self.bench.stack, "保留色塊重疊");
-                if self.bench.detect {
-                    val(ui, &mut self.bench.thin, 0.1, 8., 0.1, " mm");
-                }
-                if !self.desk.chart.is_empty() {
-                    ui.checkbox(&mut self.bench.match_chart, "對應常用線庫");
-                }
+            switch(ui, &mut self.white, "去白");
+            switch(ui, &mut self.bench.detect, "細線走針");
+            if self.bench.detect {
+                num(ui, "線寬", &mut self.bench.thin, 0.1, 8., 0.1, " mm");
             }
-            if e.mode == 4 {
-                ui.label("行距");
-                val(ui, &mut e.spacing, 0.8, 4., 0.1, " mm");
-                ui.label("方向");
-                val(ui, &mut e.angle, 0., 180., 1., "°");
-                ui.label("對比");
-                val(ui, &mut e.contrast, -100., 100., 1., " %");
-                ui.checkbox(&mut e.dark, "深色布");
-                ui.checkbox(&mut self.white, "去背");
-            } else {
-                ui.label("細節");
-                val(ui, &mut self.bench.detail, 0., 100., 1., " %");
-                ui.label("去雜點");
-                val(ui, &mut self.ctl.speckle, 0., 5., 0.1, " mm");
-                if e.mode != 0 {
-                    ui.label("閾值");
-                    val(ui, &mut e.threshold, 1, 254, 1., "");
-                }
+            switch(ui, &mut self.bench.stack, "保留色塊重疊");
+            if !self.desk.chart.is_empty() {
+                switch(ui, &mut self.bench.match_chart, "對應常用線庫");
             }
-        });
-        ui.collapsing("裁切與調色", |ui| {
-            ui.horizontal_wrapped(|ui| {
-                for (label, v) in ["左", "上", "右", "下"].iter().zip(e.trim.iter_mut()) {
-                    ui.label(*label);
-                    val(ui, v, 0, 95, 1., " %");
-                }
-                ui.label("亮度");
-                val(ui, &mut e.bright, -100., 100., 1., " %");
-                ui.label("飽和");
-                val(ui, &mut e.saturation, -100., 100., 1., " %");
+        }
+        if e.mode == 4 {
+            num(ui, "行距", &mut e.spacing, 0.8, 4., 0.1, " mm");
+            num(ui, "方向", &mut e.angle, 0., 180., 1., "°");
+            num(ui, "對比", &mut e.contrast, -100., 100., 1., " %");
+            switch(ui, &mut e.dark, "深色布");
+            switch(ui, &mut self.white, "去背");
+        } else {
+            num(ui, "細節", &mut self.bench.detail, 0., 100., 1., " %");
+            num(ui, "去雜點", &mut self.ctl.speckle, 0., 5., 0.1, " mm");
+            if e.mode != 0 {
+                num(ui, "閾值", &mut e.threshold, 1, 254, 1., "");
+            }
+        }
+        fold(ui, "tone", "裁切與調色", "", false, |ui| {
+            for (label, v) in ["左", "上", "右", "下"].iter().zip(e.trim.iter_mut()) {
+                num(ui, label, v, 0, 95, 1., " %");
+            }
+            num(ui, "亮度", &mut e.bright, -100., 100., 1., " %");
+            num(ui, "飽和", &mut e.saturation, -100., 100., 1., " %");
+            acts(ui, |ui| {
                 if ui.button("重設裁切與調色").clicked() {
                     e.trim = [0; 4];
                     e.bright = 0.;
