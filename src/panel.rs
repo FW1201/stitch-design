@@ -3,40 +3,31 @@ use stitch_design::{artwork, zones};
 impl Studio {
     pub(super) fn exclusion_ui(&mut self, ui: &mut Ui) {
         let all = &mut self.p.profile.zones;
-        CollapsingHeader::new(format!("夾具禁區 · {} 區", all.len()))
-            .id_salt("exclude")
-            .default_open(!all.is_empty())
-            .show(ui, |ui| {
-                ui.small("座標以機台原點為準，X 向右、Y 向上。");
-                ui.small("每行填 X,Y（mm）。至少三點，請預留夾具間隙。");
-                let mut remove = None;
-                for (i, z) in all.iter().enumerate() {
-                    ui.horizontal(|ui| {
-                        ui.colored_label(warn(ui), format!("區 {}　{} 點", i + 1, z.len()));
-                        if ui.button("複用").clicked() {
-                            self.bench.polygon = z
-                                .iter()
-                                .map(|v| {
-                                    format!("{:.1},{:.1}", v[0] as f64 / 10., v[1] as f64 / 10.)
-                                })
-                                .collect::<Vec<_>>()
-                                .join("\n")
-                        }
-                        if ui.button("移除").clicked() {
-                            remove = Some(i)
-                        }
-                    });
-                }
-                if let Some(i) = remove {
-                    all.remove(i);
-                }
-                ui.add(
-                    TextEdit::multiline(&mut self.bench.polygon)
-                        .hint_text("30,10\n45,10\n45,20\n30,20")
-                        .desired_width(191.)
-                        .desired_rows(4)
-                        .char_limit(2048),
-                );
+        let head = format!("夾具禁區 · {} 區", all.len());
+        fold(ui, "exclude", &head, "", !all.is_empty(), |ui| {
+            note(ui, "座標以機台原點為準，X 向右、Y 向上。");
+            let mut remove = None;
+            for (i, z) in all.iter().enumerate() {
+                row(ui, &format!("區 {}　{} 點", i + 1, z.len()), |ui| {
+                    if ui.button("移除").clicked() {
+                        remove = Some(i)
+                    }
+                    if ui.button("複用").clicked() {
+                        self.bench.polygon = z
+                            .iter()
+                            .map(|v| format!("{:.1},{:.1}", v[0] as f64 / 10., v[1] as f64 / 10.))
+                            .collect::<Vec<_>>()
+                            .join("\n")
+                    }
+                });
+            }
+            if let Some(i) = remove {
+                all.remove(i);
+            }
+            pad(ui, |ui| {
+                small(ui, "每行填 X,Y（mm）。至少三點，請預留夾具間隙。");
+                let tip = "30,10\n45,10\n45,20\n30,20";
+                area(ui, &mut self.bench.polygon, tip, 4, 15., 2048);
                 ui.horizontal(|ui| {
                     if ui.button("加入禁區").clicked() {
                         match zones::parse_polygon(&self.bench.polygon) {
@@ -53,32 +44,66 @@ impl Studio {
                         self.bench.polygon.clear()
                     }
                 });
-                if !self.bench.polygon.trim().is_empty() {
-                    ui.colored_label(warn(ui), "草稿尚未加入，請先加入或清空。");
-                }
             });
+            if !self.bench.polygon.trim().is_empty() {
+                alert(ui, "草稿尚未加入，請先加入或清空。");
+            }
+        });
     }
     pub(super) fn recovery_ui(&mut self, ui: &mut Ui) {
-        ui.collapsing("舊檔與字庫轉入", |ui| {
-            if tool(ui,"find","舊檔與 DST 圖形核對").on_hover_text("先選舊檔，再選 1–60 份 DST。可用舊檔縮圖或另選 PNG／JPEG 比對。").clicked()
-                && let Some(old)=FileDialog::new().set_title("選取一份 PFD 或 PXP").add_filter("舊檔",&["pfd","pxp"]).pick_file()
-                && let Some(files)=FileDialog::new().set_title("選取待比對的 DST").add_filter("DST",&["dst"]).pick_files(){
-                    self.bench.comparison=Some(picker::Picker::start(old,files));
-            }
-            ui.collapsing("PFD 縮圖與備用描圖",|ui|{
-                ui.small("AS98 灰階縮圖僅 48 × 48。請核對上下方向，描圖會重新產生針跡。");
-                ui.checkbox(&mut self.bench.flip_thumbnail,"上下翻轉縮圖");
-                if ui.button("查看縮圖與描圖預覽").clicked() && let Some(path)=FileDialog::new().add_filter("PFD",&["pfd"]).pick_file(){
-                    let load=(||->Result<Layer>{
-                        anyhow::ensure!(std::fs::metadata(&path)?.len()<=25_000_000,"檔案超過 25 MB");
-                        let mut l=Layer::new("PFD 低解析縮圖重描",vec![]);
-                        l.raster=Some(stitch_design::migration::thumbnail(&std::fs::read(&path)?,self.bench.flip_thumbnail)?);
-                        Ok(l)
-                    })();
-                    match load {Ok(l)=>self.show_source(path,l),Err(e)=>self.status=Status::fail(e.to_string())}
+        fold(ui, "recovery", "舊檔與字庫轉入", "", false, |ui| {
+            acts(ui, |ui| {
+                if tool(ui, "find", "舊檔與 DST 圖形核對")
+                    .on_hover_text(
+                        "先選舊檔，再選 1–60 份 DST。可用舊檔縮圖或另選 PNG／JPEG 比對。",
+                    )
+                    .clicked()
+                    && let Some(old) = FileDialog::new()
+                        .set_title("選取一份 PFD 或 PXP")
+                        .add_filter("舊檔", &["pfd", "pxp"])
+                        .pick_file()
+                    && let Some(files) = FileDialog::new()
+                        .set_title("選取待比對的 DST")
+                        .add_filter("DST", &["dst"])
+                        .pick_files()
+                {
+                    self.bench.comparison = Some(picker::Picker::start(old, files));
                 }
             });
-            ui.small("另選已匯出的 DST。配對後請核對作品。");
+            fold(ui, "thumb", "PFD 縮圖與備用描圖", "", false, |ui| {
+                note(
+                    ui,
+                    "AS98 灰階縮圖僅 48 × 48。請核對上下方向，描圖會重新產生針跡。",
+                );
+                switch(ui, &mut self.bench.flip_thumbnail, "上下翻轉縮圖");
+                if acts(ui, |ui| ui.button("查看縮圖與描圖預覽").clicked())
+                    && let Some(path) = FileDialog::new().add_filter("PFD", &["pfd"]).pick_file()
+                {
+                    let load = (|| -> Result<Layer> {
+                        anyhow::ensure!(
+                            std::fs::metadata(&path)?.len() <= 25_000_000,
+                            "檔案超過 25 MB"
+                        );
+                        let mut l = Layer::new("PFD 低解析縮圖重描", vec![]);
+                        l.raster = Some(stitch_design::migration::thumbnail(
+                            &std::fs::read(&path)?,
+                            self.bench.flip_thumbnail,
+                        )?);
+                        Ok(l)
+                    })();
+                    match load {
+                        Ok(l) => self.show_source(path, l),
+                        Err(e) => self.status = Status::fail(e.to_string()),
+                    }
+                }
+            });
+            self.pair_files(ui);
+            self.make_fonts(ui);
+        });
+    }
+    fn pair_files(&mut self, ui: &mut Ui) {
+        note(ui, "另選已匯出的 DST。配對後請核對作品。");
+        acts(ui, |ui| {
             if ui.button("配對舊檔與 DST").clicked()
                 && let Some(old) = FileDialog::new()
                     .add_filter("原始設計", &["pxp", "pfd"])
@@ -91,50 +116,95 @@ impl Studio {
                 self.add(artwork::handoff(&old, &dst));
             }
             if ui.button("多檔配對與核對表 ZIP").clicked()
-            && let Some(files)=FileDialog::new().set_title("同時選取舊檔和已另存的同名 DST").add_filter("舊檔與針跡",&["pxp","pfd","dst"]).pick_files(){
-                self.local_file("Review.zip",stitch_design::migration::archive(&files));
+                && let Some(files) = FileDialog::new()
+                    .set_title("同時選取舊檔和已另存的同名 DST")
+                    .add_filter("舊檔與針跡", &["pxp", "pfd", "dst"])
+                    .pick_files()
+            {
+                self.local_file("Review.zip", stitch_design::migration::archive(&files));
             }
-            ui.collapsing("不同檔名批次配對",|ui|{
-                ui.small("以 UTF-8 CSV 指定檔名，再一併選取原檔與 DST。未列入的檔案不會自動配對。");
-                if ui.button("另存配對表範例").clicked(){
-                    self.local_file("Pairs.csv",Ok("\u{feff}原始檔,DST\r\n作品.PFD,A01.DST\r\n花樣.PXP,B02.DST\r\n".as_bytes().to_vec()));
+        });
+        fold(ui, "pairs", "不同檔名批次配對", "", false, |ui| {
+            note(
+                ui,
+                "以 UTF-8 CSV 指定檔名，再一併選取原檔與 DST。未列入的檔案不會自動配對。",
+            );
+            acts(ui, |ui| {
+                if ui.button("另存配對表範例").clicked() {
+                    let sample = "\u{feff}原始檔,DST\r\n作品.PFD,A01.DST\r\n花樣.PXP,B02.DST\r\n";
+                    self.local_file("Pairs.csv", Ok(sample.as_bytes().to_vec()));
                 }
                 if ui.button("依配對表建立專案 ZIP").clicked()
-                    && let Some(table)=FileDialog::new().add_filter("配對表",&["csv"]).pick_file()
-                    && let Some(files)=FileDialog::new().set_title("同時選取原檔與 DST").add_filter("舊檔與針跡",&["pxp","pfd","dst"]).pick_files(){
-                    self.local_file("Paired.zip",stitch_design::migration::paired(&files,Some(&table)));
+                    && let Some(table) =
+                        FileDialog::new().add_filter("配對表", &["csv"]).pick_file()
+                    && let Some(files) = FileDialog::new()
+                        .set_title("同時選取原檔與 DST")
+                        .add_filter("舊檔與針跡", &["pxp", "pfd", "dst"])
+                        .pick_files()
+                {
+                    let data = stitch_design::migration::paired(&files, Some(&table));
+                    self.local_file("Paired.zip", data);
                 }
             });
-            ui.small("解壓後先看 Review.csv，逐件核對圖案。");
-            ui.separator();
-            if let Some(l)=self.p.layers.get(self.chosen) && tool(ui,"text","整張字樣轉字庫").on_hover_text("將目前物件按換色或剪線分字").clicked(){
-                self.bench.review=Some(assist::Review::sampler(l));
+        });
+        note(ui, "解壓後先看 Review.csv，逐件核對圖案。");
+    }
+    fn make_fonts(&mut self, ui: &mut Ui) {
+        acts(ui, |ui| {
+            if let Some(l) = self.p.layers.get(self.chosen)
+                && tool(ui, "text", "整張字樣轉字庫")
+                    .on_hover_text("將目前物件按換色或剪線分字")
+                    .clicked()
+            {
+                self.bench.review = Some(assist::Review::sampler(l));
             }
-            if tool(ui,"layers","合併兩份開放字庫").on_hover_text("先選主字庫，再選補充字庫。重複字可逐字預覽，另存新檔。").clicked()
-                && let Some(first)=FileDialog::new().set_title("選擇主字庫").add_filter("開放字庫",&["stitchfont"]).pick_file()
-                && let Some(second)=FileDialog::new().set_title("選擇補充字庫").add_filter("開放字庫",&["stitchfont"]).pick_file(){
-                match stitch_design::glyph::FontMerge::open(&first,&second){
-                    Ok(m)=>self.bench.merge=Some((m,0)),
-                    Err(e)=>self.status=Status::fail(format!("字庫無法合併 · {e:#}")),
+            if tool(ui, "layers", "合併兩份開放字庫")
+                .on_hover_text("先選主字庫，再選補充字庫。重複字可逐字預覽，另存新檔。")
+                .clicked()
+                && let Some(first) = FileDialog::new()
+                    .set_title("選擇主字庫")
+                    .add_filter("開放字庫", &["stitchfont"])
+                    .pick_file()
+                && let Some(second) = FileDialog::new()
+                    .set_title("選擇補充字庫")
+                    .add_filter("開放字庫", &["stitchfont"])
+                    .pick_file()
+            {
+                match stitch_design::glyph::FontMerge::open(&first, &second) {
+                    Ok(m) => self.bench.merge = Some((m, 0)),
+                    Err(e) => self.status = Status::fail(format!("字庫無法合併 · {e:#}")),
                 }
             }
-            ui.small("多選已授權的單字單色 DST。");
-            ui.small("如「山.DST」或「U+5C71.DST」。");
-            ui.small("轉入後從文字頁載入。");
+        });
+        note(
+            ui,
+            "多選已授權的單字單色 DST。\n如「山.DST」或「U+5C71.DST」。\n轉入後從文字頁載入。",
+        );
+        acts(ui, |ui| {
             if ui.button("多個 DST 轉字庫").clicked()
                 && let Some(files) = FileDialog::new().add_filter("單字", &["dst"]).pick_files()
             {
                 self.local_file("Alphabet.stitchfont", artwork::alphabet(&files))
             }
-            ui.small("其他檔名可用配字表設定基線與字寬。");
-            if ui.button("另存配字表範例").clicked(){
-                self.local_file("Glyphs.csv",Ok("\u{feff}檔名,字元,基線mm,字寬%\r\nA01.DST,山,0,100\r\nA02.DST,U+6D77,0.5,90\r\n".as_bytes().to_vec()));
+        });
+        note(ui, "其他檔名可用配字表設定基線與字寬。");
+        acts(ui, |ui| {
+            if ui.button("另存配字表範例").clicked() {
+                let sample = "\u{feff}檔名,字元,基線mm,字寬%\r\nA01.DST,山,0,100\r\nA02.DST,U+6D77,0.5,90\r\n";
+                self.local_file("Glyphs.csv", Ok(sample.as_bytes().to_vec()));
             }
             if ui.button("配字表與 DST 轉字庫").clicked()
-                && let Some(csv)=FileDialog::new().set_title("選取 UTF-8 配字表").add_filter("配字表",&["csv"]).pick_file()
-                && let Some(files)=FileDialog::new().set_title("選取表內全部 DST").add_filter("單字",&["dst"]).pick_files(){
-                let data=stitch_design::migration::from_table(&csv,&files);
-                self.local_file("Mapped.stitchfont",data)
+                && let Some(csv) = FileDialog::new()
+                    .set_title("選取 UTF-8 配字表")
+                    .add_filter("配字表", &["csv"])
+                    .pick_file()
+                && let Some(files) = FileDialog::new()
+                    .set_title("選取表內全部 DST")
+                    .add_filter("單字", &["dst"])
+                    .pick_files()
+            {
+                let data = stitch_design::migration::from_table(&csv, &files);
+                self.local_file("Mapped.stitchfont", data)
             }
         });
     }
@@ -235,35 +305,129 @@ impl Studio {
     pub(super) fn repair_panel(&mut self, ui: &mut Ui) {
         use stitch_design::repair::*;
         let id = self.chosen;
-        let l = &self.p.layers[id];
-        if l.modified && l.original.is_some() && ui.button("預覽還原原始 DST").clicked() {
-            self.bench.review = Some(assist::Review::change(
-                "還原原始針跡",
-                l.restore_dst().and_then(|v| self.p.checked_patch(id, v)),
-            ));
-        }
-        if tool(ui, "layers", "多段包針一起重排").clicked() {
-            self.bench.review = Some(assist::Review::columns(l));
-        }
-        if tool(ui, "layers", "多段填繡一起重排")
-            .on_hover_text("自動找出混合走線內的規則往返區段，逐段核對後套用")
-            .clicked()
-        {
-            self.bench.review = Some(assist::Review::fills(l));
-        }
-        let runs = l.runs_for_edit();
+        card(ui, |ui| self.repair_all(ui));
+        let runs = self.p.layers[id].runs_for_edit();
         if runs.is_empty() {
-            ui.label("找不到相連的兩針。請改用逐針剪輯。");
+            card(ui, |ui| note(ui, "找不到相連的兩針。請改用逐針剪輯。"));
             return;
         }
-        title(ui, "重建落針段");
         self.bench.run = self.bench.run.clamp(1, runs.len());
-        ui.horizontal(|ui| {
-            ui.label("連續段");
-            val(ui, &mut self.bench.run, 1, runs.len(), 0.2, "");
-            ui.small(format!("／ {} 段", runs.len()));
+        let edit = group(ui, "重建落針段", |ui| self.choose_run(ui, &runs));
+        let l = &self.p.layers[id];
+        let [a, b] = self.bench.bounds;
+        let range = a - 1..b;
+        let pts = &l.points[range.clone()];
+        if let Some(replace) = edit {
+            let mut line = Line {
+                knots: pts.iter().map(|p| [p.x + l.x, p.y + l.y]).collect(),
+                ..Default::default()
+            };
+            line.knots.dedup();
+            if line.build().is_err() {
+                self.status = Status::hint("走線過短或超過畫布範圍");
+                return;
+            }
+            self.desk.line = line;
+            self.desk.pick = 0;
+            self.desk.edit_line = None;
+            self.desk.patch = replace.then(|| (id, range, l.clone()));
+            self.desk.drawing = true;
+            self.tab = 4;
+            self.nav.connections = false;
+            self.status = if replace {
+                "套用時只替換原段，請保留兩端針點"
+            } else {
+                "副本與原物件都會繡出，請留意疊繡"
+            }
+            .into();
+            return;
+        }
+        if pts.len() > 10000 {
+            return;
+        }
+        let Ok(step) = rails(pts) else {
+            card(ui, |ui| {
+                note(
+                    ui,
+                    "只對規則交替包針開放密度與輪廓工具。可縮短範圍排除鎖針。",
+                )
+            });
+            return;
+        };
+        let next = respace(pts, self.bench.spacing);
+        let head = format!("包針同側平均 {step:.2} mm");
+        let save = group(ui, &head, |ui| {
+            num(ui, "目標", &mut self.bench.spacing, 0.2, 5., 0.05, " mm");
+            match &next {
+                Ok(next) => pad(ui, |ui| {
+                    small(ui, format!("預覽 {} 針 · 兩端固定", next.len()));
+                    sketch(ui, next, CYAN);
+                }),
+                Err(e) => alert(ui, e.to_string()),
+            }
+            acts(ui, |ui| {
+                ui.button("另存推估輪廓 SVG")
+                    .on_hover_text("可重新匯入編輯節點，請核對邊界")
+                    .clicked()
+            })
         });
-        ui.horizontal(|ui| {
+        let apply = dock(ui, |ui| {
+            let why = next.as_ref().err().map(|e| e.to_string());
+            ui.add_enabled_ui(why.is_none(), |ui| {
+                primary_or(ui, "替換此段包針", why.as_deref().unwrap_or_default())
+            })
+            .inner
+        });
+        if save {
+            let svg = outline(pts);
+            self.local_file("Outline.svg", svg);
+        } else if apply && let Ok(next) = next {
+            match l
+                .patch(range, &next)
+                .and_then(|v| self.p.checked_patch(id, v))
+            {
+                Ok(project) => {
+                    self.checkpoint();
+                    self.p = project;
+                    self.bench.range_key = None;
+                    self.status = Status::done("已替換包針，請逐針確認")
+                }
+                Err(e) => self.status = Status::fail(e.to_string()),
+            }
+        }
+    }
+    /// Repairs that look through the whole object.
+    fn repair_all(&mut self, ui: &mut Ui) {
+        let id = self.chosen;
+        let l = &self.p.layers[id];
+        acts(ui, |ui| {
+            if l.modified && l.original.is_some() && ui.button("預覽還原原始 DST").clicked() {
+                self.bench.review = Some(assist::Review::change(
+                    "還原原始針跡",
+                    l.restore_dst().and_then(|v| self.p.checked_patch(id, v)),
+                ));
+            }
+            if tool(ui, "layers", "多段包針一起重排").clicked() {
+                self.bench.review = Some(assist::Review::columns(l));
+            }
+            if tool(ui, "layers", "多段填繡一起重排")
+                .on_hover_text("自動找出混合走線內的規則往返區段，逐段核對後套用")
+                .clicked()
+            {
+                self.bench.review = Some(assist::Review::fills(l));
+            }
+        });
+    }
+    /// Chooses a range of stitches. Returns true to edit it, false to copy it as a line.
+    fn choose_run(&mut self, ui: &mut Ui, runs: &[std::ops::Range<usize>]) -> Option<bool> {
+        use stitch_design::repair::*;
+        let id = self.chosen;
+        let l = &self.p.layers[id];
+        row(ui, "連續段", |ui| {
+            small(ui, format!("／ {} 段", runs.len()));
+            entry(ui, &mut self.bench.run, 1, runs.len(), 0.2, "");
+        });
+        acts(ui, |ui| {
             let prev = ui.button("上一段包針").clicked();
             let next = ui
                 .button("找下一段包針")
@@ -315,167 +479,114 @@ impl Studio {
             self.bench.bounds = [r.start + 1, r.end];
         }
         let [a, b] = &mut self.bench.bounds;
-        ui.horizontal(|ui| {
-            ui.label("指令");
-            val(ui, a, r.start + 1, r.end - 1, 0.2, "");
-            ui.label("至");
-            *b = (*b).max(*a + 1);
-            val(ui, b, *a + 1, r.end, 0.2, "");
-            if ui.button("整段").clicked() {
-                *a = r.start + 1;
-                *b = r.end
-            }
-        });
-        let range = *a - 1..*b;
-        let pts = &l.points[range.clone()];
-        let draw = |ui: &mut Ui, points: &[Point], color| {
-            let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), 68.), Sense::hover());
-            let p = ui.painter_at(rect);
-            p.rect_filled(rect, 4., BG);
-            let low = points
-                .iter()
-                .fold([i32::MAX; 2], |[x, y], s| [x.min(s.x), y.min(s.y)]);
-            let high = points
-                .iter()
-                .fold([i32::MIN; 2], |[x, y], s| [x.max(s.x), y.max(s.y)]);
-            let z = ((rect.width() - 16.) / (high[0] - low[0]).max(1) as f32)
-                .min(54. / (high[1] - low[1]).max(1) as f32);
-            let pos = |s: &Point| {
-                rect.center()
-                    + vec2(
-                        (2 * s.x - low[0] - high[0]) as f32,
-                        (low[1] + high[1] - 2 * s.y) as f32,
-                    ) * (z / 2.)
-            };
-            p.add(Shape::line(
-                points.iter().map(pos).collect(),
-                Stroke::new(1_f32, color),
-            ));
-            p.circle_filled(pos(&points[0]), 3., CYAN);
-            p.circle_filled(pos(points.last().unwrap()), 3., ORANGE);
-        };
-        ui.small(format!("原段 {} 針　藍色起針，橘色收針", pts.len()));
-        ui.collapsing("重建往返填繡", |ui| {
-            let rows = match stitch_design::fabric::Rows::detect(pts) {
-                Ok(rows) => rows,
-                Err(e) => {
-                    ui.small(format!("{e}。調整起訖指令，避開剪線及鎖針。"));
-                    return;
+        pad(ui, |ui| {
+            ui.horizontal(|ui| {
+                ui.spacing_mut().item_spacing.x = 7.;
+                ui.label("指令");
+                let v = DragValue::new(&mut *a).range(r.start + 1..=r.end - 1);
+                field(ui, v.speed(0.2), 60.);
+                ui.label("至");
+                *b = (*b).max(*a + 1);
+                let v = DragValue::new(&mut *b).range(*a + 1..=r.end);
+                field(ui, v.speed(0.2), 60.);
+                if ui.button("整段").clicked() {
+                    *a = r.start + 1;
+                    *b = r.end
                 }
-            };
-            ui.label(format!("{} 列 · 原列距 {:.2} mm", rows.count(), rows.pitch));
-            ui.horizontal(|ui| {
-                ui.label("列距");
-                val(ui, &mut self.bench.fill_pitch, 0.2, 2., 0.05, " mm");
             });
-            ui.horizontal(|ui| {
-                ui.label("針長上限");
-                val(ui, &mut self.bench.fill_step, 0.6, 10., 0.1, " mm");
-            });
-            ui.checkbox(&mut self.bench.stagger, "隔列錯開半針");
-            if tool(ui, "find", "預覽填繡重排").clicked() {
-                let change = rows
-                    .rebuild(
-                        self.bench.fill_pitch,
-                        self.bench.fill_step,
-                        self.bench.stagger,
-                    )
-                    .and_then(|v| {
-                        let n = stitch_design::fabric::Rows::detect(&v)?;
-                        let next = self.p.checked_patch(id, l.patch(range.clone(), &v)?)?;
-                        Ok((
-                            next,
-                            format!(
-                                "{} → {} 列 · 實際 {:.2} mm · 起訖固定",
-                                rows.count(),
-                                n.count(),
-                                n.pitch
-                            ),
-                        ))
-                    });
-                self.bench.review = Some(assist::Review::fill(change));
-            }
         });
-        if pts.len() > 10000 {
-            ui.label("請縮短至一萬針內");
-            return;
-        }
-        draw(ui, pts, MUTED);
+        let pts = &l.points[*a - 1..*b];
         let mut edit = None;
-        ui.horizontal_wrapped(|ui| {
-            if ui.button("原段編輯").clicked() {
-                edit = Some(true)
-            }
-            if ui.button("建立走線副本").clicked() {
-                edit = Some(false)
-            }
-        });
-        if let Some(replace) = edit {
-            let mut line = Line {
-                knots: pts.iter().map(|p| [p.x + l.x, p.y + l.y]).collect(),
-                ..Default::default()
-            };
-            line.knots.dedup();
-            if line.build().is_err() {
-                self.status = Status::hint("走線過短或超過畫布範圍");
+        pad(ui, |ui| {
+            small(ui, format!("原段 {} 針　藍色起針，橘色收針", pts.len()));
+            if pts.len() > 10000 {
+                caution(ui, "請縮短至一萬針內");
                 return;
             }
-            self.desk.line = line;
-            self.desk.pick = 0;
-            self.desk.edit_line = None;
-            self.desk.patch = replace.then(|| (id, range, l.clone()));
-            self.desk.drawing = true;
-            self.tab = 4;
-            self.nav.connections = false;
-            self.status = if replace {
-                "套用時只替換原段，請保留兩端針點"
-            } else {
-                "副本與原物件都會繡出，請留意疊繡"
-            }
-            .into();
-            return;
-        }
-        if let Ok(step) = rails(pts) {
-            ui.separator();
-            ui.label(format!("包針同側平均 {step:.2} mm"));
-            ui.horizontal(|ui| {
-                ui.label("目標");
-                val(ui, &mut self.bench.spacing, 0.2, 5., 0.05, " mm");
+            sketch(ui, pts, tone(true).sub);
+            ui.horizontal_wrapped(|ui| {
+                if ui.button("原段編輯").clicked() {
+                    edit = Some(true)
+                }
+                if ui.button("建立走線副本").clicked() {
+                    edit = Some(false)
+                }
             });
-            match respace(pts, self.bench.spacing) {
-                Ok(next) => {
-                    ui.small(format!("預覽 {} 針 · 兩端固定", next.len()));
-                    draw(ui, &next, CYAN);
-                    if primary(ui, "替換此段包針") {
-                        match l
-                            .patch(range, &next)
-                            .and_then(|v| self.p.checked_patch(id, v))
-                        {
-                            Ok(project) => {
-                                self.checkpoint();
-                                self.p = project;
-                                self.bench.range_key = None;
-                                self.status = Status::done("已替換包針，請逐針確認")
-                            }
-                            Err(e) => self.status = Status::fail(e.to_string()),
-                        }
-                        return;
-                    }
-                }
-                Err(e) => {
-                    ui.colored_label(warn(ui), e.to_string());
-                }
+        });
+        fold(ui, "refill", "重建往返填繡", "", false, |ui| {
+            self.refill(ui)
+        });
+        edit
+    }
+    fn refill(&mut self, ui: &mut Ui) {
+        let id = self.chosen;
+        let l = &self.p.layers[id];
+        let [a, b] = self.bench.bounds;
+        let range = a - 1..b;
+        let rows = match stitch_design::fabric::Rows::detect(&l.points[range.clone()]) {
+            Ok(rows) => rows,
+            Err(e) => {
+                note(ui, format!("{e}。調整起訖指令，避開剪線及鎖針。"));
+                return;
             }
-            if ui
-                .button("另存推估輪廓 SVG")
-                .on_hover_text("可重新匯入編輯節點，請核對邊界")
-                .clicked()
-            {
-                let svg = outline(pts);
-                self.local_file("Outline.svg", svg);
-            }
-        } else {
-            ui.small("只對規則交替包針開放密度與輪廓工具。可縮短範圍排除鎖針。");
+        };
+        fact(
+            ui,
+            &format!("{} 列", rows.count()),
+            format!("原列距 {:.2} mm", rows.pitch),
+        );
+        let bench = &mut self.bench;
+        num(ui, "列距", &mut bench.fill_pitch, 0.2, 2., 0.05, " mm");
+        num(ui, "針長上限", &mut bench.fill_step, 0.6, 10., 0.1, " mm");
+        switch(ui, &mut bench.stagger, "隔列錯開半針");
+        if acts(ui, |ui| tool(ui, "find", "預覽填繡重排").clicked()) {
+            let change = rows
+                .rebuild(
+                    self.bench.fill_pitch,
+                    self.bench.fill_step,
+                    self.bench.stagger,
+                )
+                .and_then(|v| {
+                    let n = stitch_design::fabric::Rows::detect(&v)?;
+                    let next = self.p.checked_patch(id, l.patch(range.clone(), &v)?)?;
+                    Ok((
+                        next,
+                        format!(
+                            "{} → {} 列 · 實際 {:.2} mm · 起訖固定",
+                            rows.count(),
+                            n.count(),
+                            n.pitch
+                        ),
+                    ))
+                });
+            self.bench.review = Some(assist::Review::fill(change));
         }
     }
+}
+/// A small drawing of a stretch of stitches, blue at the start and orange at the end.
+fn sketch(ui: &mut Ui, points: &[Point], color: Color32) {
+    let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), 68.), Sense::hover());
+    let p = ui.painter_at(rect);
+    p.rect_filled(rect, 8., BG);
+    let low = points
+        .iter()
+        .fold([i32::MAX; 2], |[x, y], s| [x.min(s.x), y.min(s.y)]);
+    let high = points
+        .iter()
+        .fold([i32::MIN; 2], |[x, y], s| [x.max(s.x), y.max(s.y)]);
+    let z = ((rect.width() - 16.) / (high[0] - low[0]).max(1) as f32)
+        .min(54. / (high[1] - low[1]).max(1) as f32);
+    let pos = |s: &Point| {
+        rect.center()
+            + vec2(
+                (2 * s.x - low[0] - high[0]) as f32,
+                (low[1] + high[1] - 2 * s.y) as f32,
+            ) * (z / 2.)
+    };
+    p.add(Shape::line(
+        points.iter().map(pos).collect(),
+        Stroke::new(1_f32, color),
+    ));
+    p.circle_filled(pos(&points[0]), 3., CYAN);
+    p.circle_filled(pos(points.last().unwrap()), 3., ORANGE);
 }

@@ -62,10 +62,12 @@ const NIGHT: Look = Look {
 const CARD: u8 = 12;
 const EDGE: u8 = 8;
 /// Height of a setting row and of the control inside it.
-const ROW: f32 = 38.;
+const ROW: f32 = 36.;
 const FIELD: f32 = 30.;
+/// Height of a line in a list.
+pub(super) const LINE: f32 = 34.;
 /// Every number field in a row shares this width, so the values line up.
-const WIDE: f32 = 104.;
+pub(super) const WIDE: f32 = 104.;
 const TEXT: f32 = 15.;
 const HINT: f32 = 14.;
 
@@ -263,7 +265,7 @@ pub(super) fn group_with<R>(
             tail,
             HINT,
             l.sub,
-            (r.width() - used - 40.).max(0.),
+            (r.width() - used - 34.).max(0.),
             false,
         );
         let x = r.right() - 12. - short.size().x;
@@ -291,6 +293,9 @@ pub(super) fn acts<R>(ui: &mut Ui, body: impl FnOnce(&mut Ui) -> R) -> R {
 /// A setting: its name on the left, its control on the right.
 pub(super) fn row<R>(ui: &mut Ui, label: &str, body: impl FnOnce(&mut Ui) -> R) -> R {
     rule(ui);
+    bare(ui, label, body)
+}
+fn bare<R>(ui: &mut Ui, label: &str, body: impl FnOnce(&mut Ui) -> R) -> R {
     let size = vec2(ui.available_width(), ROW);
     ui.allocate_ui_with_layout(size, Layout::right_to_left(Align::Center), |ui| {
         ui.set_min_height(ROW);
@@ -304,6 +309,14 @@ pub(super) fn row<R>(ui: &mut Ui, label: &str, body: impl FnOnce(&mut Ui) -> R) 
         r
     })
     .inner
+}
+/// A quiet heading for the rows below it, inside a card.
+pub(super) fn head(ui: &mut Ui, text: &str) {
+    rule(ui);
+    let l = look(ui);
+    let (r, _) = ui.allocate_exact_size(vec2(ui.available_width(), 28.), Sense::hover());
+    let text = words(ui, text, HINT, l.sub, r.width(), false);
+    put(ui, r.left_center() + vec2(0., 3.), text, l.sub);
 }
 /// A name and a read-only value.
 pub(super) fn fact(ui: &mut Ui, label: &str, value: impl Into<String>) {
@@ -348,6 +361,18 @@ pub(super) fn val<T: eg::emath::Numeric>(
     let v = DragValue::new(v).range(lo..=hi).speed(speed).suffix(unit);
     field(ui, v, 78.).changed()
 }
+/// The same width as `num`, for a row that holds a button as well.
+pub(super) fn entry<T: eg::emath::Numeric>(
+    ui: &mut Ui,
+    v: &mut T,
+    lo: T,
+    hi: T,
+    speed: f64,
+    unit: &str,
+) -> bool {
+    let v = DragValue::new(v).range(lo..=hi).speed(speed).suffix(unit);
+    field(ui, v, WIDE).changed()
+}
 /// A number setting on a row of its own.
 pub(super) fn num<T: eg::emath::Numeric>(
     ui: &mut Ui,
@@ -361,9 +386,25 @@ pub(super) fn num<T: eg::emath::Numeric>(
     let v = DragValue::new(v).range(lo..=hi).speed(speed).suffix(unit);
     row(ui, label, |ui| field(ui, v, WIDE)).changed()
 }
-/// Two coordinates on one row.
+/// A colour that opens the colour picker.
+pub(super) fn hue(ui: &mut Ui, rgb: &mut [u8; 3]) -> Response {
+    ui.scope(|ui| {
+        ui.spacing_mut().interact_size = vec2(38., 26.);
+        ui.color_edit_button_srgb(rgb)
+    })
+    .inner
+}
+/// Two coordinates on one row, below the name when it is a long one.
 pub(super) fn pair(ui: &mut Ui, label: &str, x: &mut i32, y: &mut i32) {
-    row(ui, label, |ui| {
+    let col = look(ui).ink;
+    let name = words(ui, label, TEXT, col, f32::INFINITY, true).size().x;
+    let long = name + 160. > ui.available_width();
+    if long {
+        head(ui, label);
+    } else {
+        rule(ui);
+    }
+    bare(ui, if long { "" } else { label }, |ui| {
         for (name, v) in [("Y", y), ("X", x)] {
             let v = DragValue::new(v).range(-9999..=9999).speed(1.);
             field(ui, v, 58.);
@@ -372,14 +413,93 @@ pub(super) fn pair(ui: &mut Ui, label: &str, x: &mut i32, y: &mut i32) {
     });
 }
 pub(super) fn line(ui: &mut Ui, s: &mut String, tip: &str, width: f32) -> Response {
+    limited(ui, s, tip, width, usize::MAX)
+}
+/// `line` with a maximum number of characters.
+pub(super) fn limited(ui: &mut Ui, s: &mut String, tip: &str, width: f32, max: usize) -> Response {
     plain(ui, |ui| {
         ui.add(
             TextEdit::singleline(s)
+                .char_limit(max)
                 .hint_text(tip)
                 .margin(Margin::symmetric(9, 5))
                 .desired_width((width - 18.).max(20.)),
         )
     })
+}
+/// A name above a text box as wide as the card.
+pub(super) fn text(ui: &mut Ui, label: &str, s: &mut String, tip: &str) -> Response {
+    pad(ui, |ui| {
+        ui.spacing_mut().item_spacing.y = 5.;
+        if !label.is_empty() {
+            small(ui, label);
+        }
+        line(ui, s, tip, ui.available_width())
+    })
+}
+/// A text box with several lines.
+pub(super) fn area(
+    ui: &mut Ui,
+    s: &mut String,
+    tip: &str,
+    rows: usize,
+    size: f32,
+    max: usize,
+) -> Response {
+    plain(ui, |ui| {
+        ui.add(
+            TextEdit::multiline(s)
+                .char_limit(max)
+                .font(FontId::proportional(size))
+                .hint_text(tip)
+                .margin(Margin::symmetric(9, 7))
+                .desired_rows(rows)
+                .desired_width(f32::INFINITY),
+        )
+    })
+}
+
+/// A line of a list. `col` is the thread colour, `tail` a short remark on the right.
+pub(super) fn item(
+    ui: &mut Ui,
+    col: Option<Color32>,
+    text: &str,
+    tail: &str,
+    on: bool,
+) -> Response {
+    let l = look(ui);
+    let (r, res) = ui.allocate_exact_size(vec2(ui.available_width(), LINE), Sense::click());
+    let enabled = ui.is_enabled();
+    res.widget_info(|| WidgetInfo::selected(WidgetType::SelectableLabel, enabled, on, text));
+    let face = r.shrink2(vec2(0., 1.));
+    if on {
+        ui.painter().rect_filled(face, EDGE, l.soft);
+    } else if res.hovered() {
+        ui.painter().rect_filled(face, EDGE, l.field);
+    }
+    let mut x = 10.;
+    if let Some(col) = col {
+        let spot = Rect::from_center_size(r.left_center() + vec2(18., 0.), Vec2::splat(18.));
+        let edge = Stroke::new(1_f32, l.off);
+        ui.painter().rect(spot, 5, col, edge, StrokeKind::Inside);
+        x = 36.;
+    }
+    let mut room = r.width() - x - 10.;
+    if !tail.is_empty() {
+        let tail = words(ui, tail, HINT, l.sub, room * 0.5, false);
+        room -= tail.size().x + 10.;
+        put(
+            ui,
+            r.right_center() - vec2(tail.size().x + 10., 0.),
+            tail,
+            l.sub,
+        );
+    }
+    let name = words(ui, text, TEXT, l.ink, room, false);
+    put(ui, r.left_center() + vec2(x, 0.), name, l.ink);
+    ring(ui, &res, face);
+    res.on_hover_cursor(CursorIcon::PointingHand)
+        .on_hover_text(text)
 }
 
 /// A setting that takes effect at once. The whole row is the target.
@@ -388,7 +508,7 @@ pub(super) fn switch(ui: &mut Ui, on: &mut bool, label: &str) -> Response {
     let l = look(ui);
     let width = ui.available_width();
     let text = words(ui, label, TEXT, l.ink, width - 50., true);
-    let size = vec2(width, ROW.max(text.size().y + 14.));
+    let size = vec2(width, 34_f32.max(text.size().y + 14.));
     let (r, mut res) = ui.allocate_exact_size(size, Sense::click());
     if res.clicked() {
         *on = !*on;
@@ -471,7 +591,8 @@ pub(super) fn strip(ui: &mut Ui, on: Option<usize>, labels: &[&str], width: f32)
     };
     let width = if width.is_finite() { width } else { need };
     let rows = labels.len().div_ceil(columns);
-    let size = vec2(width, rows as f32 * 28. + 6.);
+    let tall = if one { 28. } else { 30. };
+    let size = vec2(width, rows as f32 * tall + 6.);
     let (r, area) = ui.allocate_exact_size(size, Sense::hover());
     ui.painter().rect_filled(r, 9, l.field);
     let extra = (width - need) / labels.len() as f32;
@@ -486,8 +607,8 @@ pub(super) fn strip(ui: &mut Ui, on: Option<usize>, labels: &[&str], width: f32)
         if !one {
             x = r.left() + 3. + (i % columns) as f32 * w;
         }
-        let y = r.top() + 3. + (i / columns) as f32 * 28.;
-        let cell = Rect::from_min_size(pos2(x, y), vec2(w, 28.));
+        let y = r.top() + 3. + (i / columns) as f32 * tall;
+        let cell = Rect::from_min_size(pos2(x, y), vec2(w, tall));
         x += w;
         let res = ui.interact(cell, area.id.with(i), Sense::click());
         let (enabled, chosen) = (ui.is_enabled(), on == Some(i));
@@ -514,12 +635,12 @@ pub(super) fn strip(ui: &mut Ui, on: Option<usize>, labels: &[&str], width: f32)
     hit
 }
 /// `segs` bound to a value. True when the value changed.
-pub(super) fn pick<T: PartialEq + Copy>(ui: &mut Ui, v: &mut T, items: &[(T, &str)]) -> bool {
+pub(super) fn pick<T: PartialEq + Clone>(ui: &mut Ui, v: &mut T, items: &[(T, &str)]) -> bool {
     let labels: Vec<_> = items.iter().map(|i| i.1).collect();
     let on = items.iter().position(|i| i.0 == *v);
     let hit = segs(ui, on, &labels);
     if let Some(i) = hit {
-        *v = items[i].0;
+        *v = items[i].0.clone();
     }
     hit.is_some() && hit != on
 }
@@ -592,9 +713,10 @@ pub(super) fn fold<R>(
 /// Explains the row above it.
 pub(super) fn note(ui: &mut Ui, text: impl Into<String>) {
     let text = RichText::new(text).size(HINT).color(look(ui).sub);
+    let first = ui.min_rect().height() < 1.;
     Frame::new()
         .inner_margin(Margin {
-            top: 2,
+            top: if first { 8 } else { 2 },
             bottom: 8,
             ..Margin::ZERO
         })

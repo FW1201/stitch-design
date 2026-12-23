@@ -180,19 +180,25 @@ impl Studio {
         let Some(l) = self.p.layers.get_mut(self.chosen) else {
             return;
         };
-        ui.horizontal(|ui| {
-            ui.checkbox(&mut l.locked, "鎖定形狀");
-            ui.checkbox(&mut l.hidden, "畫布隱藏");
-        });
+        switch(ui, &mut l.locked, "鎖定形狀");
+        switch(ui, &mut l.hidden, "畫布隱藏");
         if self.p.layers.iter().any(|l| l.hidden) {
-            ui.colored_label(look::warn(ui), "隱藏僅影響打版畫布，仍會輸出。");
-            if ui.button("全部顯示").clicked() {
-                for l in &mut self.p.layers {
-                    l.hidden = false;
+            alert(ui, "隱藏僅影響打版畫布，仍會輸出。");
+            acts(ui, |ui| {
+                if ui.button("全部顯示").clicked() {
+                    for l in &mut self.p.layers {
+                        l.hidden = false;
+                    }
                 }
-            }
+            });
         }
-        ui.horizontal_wrapped(|ui| {
+    }
+    /// Ways to select several objects at once.
+    pub(super) fn choose(&mut self, ui: &mut Ui) {
+        if self.p.layers.is_empty() {
+            return;
+        }
+        acts(ui, |ui| {
             if ui.button("選同色").clicked() {
                 let current = self.p.layers[self.chosen].inks.first();
                 self.desk.multi = self
@@ -223,184 +229,223 @@ impl Studio {
             }
         });
     }
+    /// Contour tools. On the size page they sit inside a card, elsewhere they form the page.
     pub(super) fn workshop(&mut self, ui: &mut Ui) {
+        let shapes = self.shapes();
+        if self.desk.design == 1 {
+            self.workbench(ui, shapes);
+            return;
+        }
+        let l = self.p.layers.get(self.chosen).filter(|l| !l.locked);
+        let repair = self.desk.design == 3 && l.is_some_and(|l| l.source.is_none());
+        if !repair && shapes == 0 {
+            card(ui, |ui| self.workbench(ui, 0));
+            return;
+        }
+        let count = self.p.layers.len();
+        if l.is_some_and(|l| l.parts() > 1) {
+            card(ui, |ui| self.split_parts(ui));
+        }
+        if self.p.layers.len() != count {
+            return;
+        }
+        if repair {
+            self.repair_panel(ui);
+        } else {
+            self.stitch_panel(ui, shapes);
+        }
+    }
+    /// Editable vector shapes of the chosen object, none while it is locked.
+    fn shapes(&self) -> usize {
+        self.p
+            .layers
+            .get(self.chosen)
+            .filter(|l| !l.locked && l.source.is_some())
+            .and_then(|l| l.doc().ok())
+            .map_or(0, |d| d.shapes.len())
+    }
+    fn split_parts(&mut self, ui: &mut Ui) {
+        let l = &self.p.layers[self.chosen];
+        let split = acts(ui, |ui| {
+            ui.button("按色段拆成獨立物件")
+                .on_hover_text("替換目前物件，請另存原檔以保留來源與原始 DST")
+                .clicked()
+        });
+        if !split {
+            return;
+        }
+        match l.split_runs() {
+            Ok(items) => {
+                self.checkpoint();
+                self.p.layers.splice(self.chosen..=self.chosen, items);
+                self.desk.multi.clear();
+                self.bench.nodes = false;
+                self.status = Status::done("已按色段分拆，請重新檢查接線與切線")
+            }
+            Err(e) => self.status = Status::fail(e.to_string()),
+        }
+    }
+    fn workbench(&mut self, ui: &mut Ui, shapes: usize) {
         let Some(l) = self.p.layers.get(self.chosen) else {
-            ui.small("請先加入文字或匯入圖案，再選擇物件。");
+            note(ui, "請先加入文字或匯入圖案，再選擇物件。");
             return;
         };
         if l.locked {
-            ui.label("已鎖定形狀，仍可配線。");
+            note(ui, "已鎖定形狀，仍可配線。");
             return;
         }
-        if l.parts() > 1
-            && ui
-                .button("按色段拆成獨立物件")
-                .on_hover_text("替換目前物件，請另存原檔以保留來源與原始 DST")
-                .clicked()
-        {
-            match l.split_runs() {
-                Ok(items) => {
-                    self.checkpoint();
-                    self.p.layers.splice(self.chosen..=self.chosen, items);
-                    self.desk.multi.clear();
-                    self.bench.nodes = false;
-                    self.status = Status::done("已按色段分拆，請重新檢查接線與切線")
-                }
-                Err(e) => self.status = Status::fail(e.to_string()),
-            }
-            return;
-        }
-        if l.source.is_none() {
-            if self.desk.design == 2 {
-                ui.label("請選擇向量圖形或輪廓文字。手畫線請到「走線設計」，DST 使用逐針剪輯。");
-            }
-            if self.desk.design == 3 && (l.original.is_some() || l.modified) {
-                self.repair_panel(ui);
+        if l.parts() > 1 {
+            let count = self.p.layers.len();
+            self.split_parts(ui);
+            if self.p.layers.len() != count {
                 return;
             }
-            if l.line.is_some() && !l.modified {
-                if l.line.as_ref().is_some_and(|s| s.closed) {
-                    ui.collapsing("閉合線製作貼布", |ui| {
-                        let ids = self.selected();
-                        if ids.len() > 1 {
-                            ui.strong(format!("外框 1 件 · 內輪廓 {} 件", ids.len() - 1));
-                            if ids.len() >= 3 {
-                                ui.checkbox(&mut self.bench.nested, "允許巢狀裁片")
-                                    .on_hover_text(
-                                        "由外往內交替判定裁片、孔、內片。裁片需分別放置。",
-                                    );
-                            }
-                            ui.small("首件為外框。連選同色閉合線，輪廓不可相碰。");
-                        } else {
-                            ui.small("單一外框，或連選外框和內孔。分段產生定位、固定與包邊。");
-                        }
-                        let a = &mut self.bench.applique;
-                        for (label, v, min, max) in [
-                            ("包邊寬", &mut a.width, 1., 8.),
-                            ("包邊步距", &mut a.step, 0.3, 1.5),
-                            ("固定內縮", &mut a.inset, 0.1, 4.),
-                            ("裁片外放", &mut a.allowance, 0., 4.),
-                        ] {
-                            ui.horizontal(|ui| {
-                                ui.label(label);
-                                val(ui, v, min, max, 0.05, " mm");
-                            });
-                        }
-                        ui.checkbox(&mut a.triple, "三針固定");
-                        if tool(ui, "layers", "預覽貼布與裁片").clicked() {
-                            self.bench.review = Some(assist::Review::applique(a.make_contours(
-                                &self.p,
-                                &ids,
-                                self.bench.nested,
-                            )));
-                        }
-                    });
-                } else if tool(ui, "layers", "試算選取走線的泡棉封口")
-                    .on_hover_text("多選開放走線，依各線端部空間試算斜包針與封口")
-                    .clicked()
-                {
-                    self.bench.review = Some(assist::Review::change(
-                        "泡棉封口",
-                        self.p.foam_lines(&self.selected()),
-                    ));
-                }
-                ui.collapsing("亮片定位輔助", |ui| {
-                    let ids = self.selected();
-                    ui.label(format!("合併 {} 件 · 同時檢查線內與跨線重疊", ids.len()));
-                    ui.small("按住 Shift 多選原走線。原線仍會繡出，不控制附件。");
-                    ui.horizontal(|ui| {
-                        ui.label("間距");
-                        val(ui, &mut self.bench.pitch, 1., 30., 0.1, " mm");
-                    });
-                    ui.horizontal(|ui| {
-                        ui.label("直徑");
-                        val(ui, &mut self.bench.diameter, 1., 15., 0.1, " mm");
-                    });
-                    if ui
-                        .button("試找無重疊間距")
-                        .on_hover_text(
-                            "從目前間距與直徑的較大值起，向上試算最多 4 mm。僅更新紙樣參數。",
-                        )
-                        .clicked()
-                    {
-                        self.status =
-                            match self
-                                .p
-                                .clear_pitch(&ids, self.bench.pitch, self.bench.diameter)
-                            {
-                                Ok((pitch, n)) => {
-                                    self.bench.pitch = pitch;
-                                    Status::done(format!(
-                                        "試算 {n} 片 · 間距 {pitch:.1} mm，請核對紙樣"
-                                    ))
-                                }
-                                Err(e) => Status::fail(format!("{e:#}")),
-                            };
-                    }
-                    if ui.button("輸出座標與重疊檢查 CSV").clicked() {
-                        let data = self
-                            .p
-                            .mounted_set(&ids, self.bench.pitch, self.bench.diameter);
-                        self.local_file("Mounted.csv", data)
-                    }
-                    if ui
-                        .button("1:1 亮片紙樣 SVG")
-                        .on_hover_text("重疊或碰觸禁區會攔截。依輸出座標列印，十字為原點。")
-                        .clicked()
-                    {
-                        let data =
-                            self.p
-                                .placement_set(&ids, self.bench.pitch, self.bench.diameter);
-                        self.local_file("Placement.svg", data)
-                    }
-                    if ui.button("目前單線設計座標 CSV").clicked() {
-                        let data = stitch_design::atelier::placements(
-                            &self.p.layers[self.chosen],
-                            self.bench.pitch,
-                        );
-                        self.local_file("Positions.csv", data)
-                    }
-                });
+        }
+        let l = &self.p.layers[self.chosen];
+        if l.source.is_some() {
+            if shapes > 0 {
+                self.contour_tools(ui, shapes);
             }
             return;
         }
-        let count = l.doc().map_or(0, |d| d.shapes.len());
-        if count == 0 {
-            return;
-        }
-        self.ctl.shape = self.ctl.shape.min(count - 1);
-        ui.horizontal(|ui| {
-            ui.label("圖形");
-            let mut current = self.ctl.shape + 1;
-            if val(ui, &mut current, 1, count, 0.12, "") {
-                self.ctl.shape = current - 1;
-                self.ctl.subpath = 0;
-                self.ctl.node = 0
-            }
-            ui.small(format!("／ {count} 個"));
-        });
-        let warn = l.modified || l.recipe.is_some();
-        if warn {
-            ui.checkbox(&mut self.ctl.overwrite, "同意轉輪廓，取代文字或手改針跡");
-        }
-        let mut action = 0;
         if self.desk.design == 2 {
-            if primary(ui, "套用針法並重算") {
-                action = 1
-            }
-            let opts = &mut self.bench.ops;
-            Grid::new("modes")
-                .num_columns(2)
-                .spacing([7., 5.])
-                .show(ui, |ui| {
-                    for (i, n) in MODES.iter().enumerate() {
-                        ui.selectable_value(&mut opts.mode, i, *n);
-                        if i % 2 == 1 {
-                            ui.end_row()
-                        }
+            note(
+                ui,
+                "請選擇向量圖形或輪廓文字。手畫線請到「走線設計」，DST 使用逐針剪輯。",
+            );
+        }
+        if l.line.is_some() && !l.modified {
+            if l.line.as_ref().is_some_and(|s| s.closed) {
+                fold(ui, "applique", "閉合線製作貼布", "", false, |ui| {
+                    self.applique_tools(ui)
+                });
+            } else {
+                acts(ui, |ui| {
+                    if tool(ui, "layers", "試算選取走線的泡棉封口")
+                        .on_hover_text("多選開放走線，依各線端部空間試算斜包針與封口")
+                        .clicked()
+                    {
+                        self.bench.review = Some(assist::Review::change(
+                            "泡棉封口",
+                            self.p.foam_lines(&self.selected()),
+                        ));
                     }
                 });
-            ui.separator();
+            }
+            fold(ui, "sequins", "亮片定位輔助", "", false, |ui| {
+                self.sequin_tools(ui)
+            });
+        }
+    }
+    fn applique_tools(&mut self, ui: &mut Ui) {
+        let ids = self.selected();
+        if ids.len() > 1 {
+            head(ui, &format!("外框 1 件 · 內輪廓 {} 件", ids.len() - 1));
+            if ids.len() >= 3 {
+                switch(ui, &mut self.bench.nested, "允許巢狀裁片")
+                    .on_hover_text("由外往內交替判定裁片、孔、內片。裁片需分別放置。");
+            }
+            note(ui, "首件為外框。連選同色閉合線，輪廓不可相碰。");
+        } else {
+            note(ui, "單一外框，或連選外框和內孔。分段產生定位、固定與包邊。");
+        }
+        let a = &mut self.bench.applique;
+        for (label, v, min, max) in [
+            ("包邊寬", &mut a.width, 1., 8.),
+            ("包邊步距", &mut a.step, 0.3, 1.5),
+            ("固定內縮", &mut a.inset, 0.1, 4.),
+            ("裁片外放", &mut a.allowance, 0., 4.),
+        ] {
+            num(ui, label, v, min, max, 0.05, " mm");
+        }
+        switch(ui, &mut a.triple, "三針固定");
+        acts(ui, |ui| {
+            if tool(ui, "layers", "預覽貼布與裁片").clicked() {
+                self.bench.review = Some(assist::Review::applique(
+                    self.bench
+                        .applique
+                        .make_contours(&self.p, &ids, self.bench.nested),
+                ));
+            }
+        });
+    }
+    fn sequin_tools(&mut self, ui: &mut Ui) {
+        let ids = self.selected();
+        head(
+            ui,
+            &format!("合併 {} 件 · 同時檢查線內與跨線重疊", ids.len()),
+        );
+        note(ui, "按住 Shift 多選原走線。原線仍會繡出，不控制附件。");
+        let b = &mut self.bench;
+        num(ui, "間距", &mut b.pitch, 1., 30., 0.1, " mm");
+        num(ui, "直徑", &mut b.diameter, 1., 15., 0.1, " mm");
+        let (pitch, wide) = (b.pitch, b.diameter);
+        acts(ui, |ui| {
+            if ui
+                .button("試找無重疊間距")
+                .on_hover_text("從目前間距與直徑的較大值起，向上試算最多 4 mm。僅更新紙樣參數。")
+                .clicked()
+            {
+                self.status = match self.p.clear_pitch(&ids, pitch, wide) {
+                    Ok((pitch, n)) => {
+                        self.bench.pitch = pitch;
+                        Status::done(format!("試算 {n} 片 · 間距 {pitch:.1} mm，請核對紙樣"))
+                    }
+                    Err(e) => Status::fail(format!("{e:#}")),
+                };
+            }
+            if ui.button("輸出座標與重疊檢查 CSV").clicked() {
+                self.local_file("Mounted.csv", self.p.mounted_set(&ids, pitch, wide))
+            }
+            if ui
+                .button("1:1 亮片紙樣 SVG")
+                .on_hover_text("重疊或碰觸禁區會攔截。依輸出座標列印，十字為原點。")
+                .clicked()
+            {
+                self.local_file("Placement.svg", self.p.placement_set(&ids, pitch, wide))
+            }
+            if ui.button("目前單線設計座標 CSV").clicked() {
+                let data = stitch_design::atelier::placements(&self.p.layers[self.chosen], pitch);
+                self.local_file("Positions.csv", data)
+            }
+        });
+    }
+    fn shape_row(&mut self, ui: &mut Ui, count: usize) {
+        self.ctl.shape = self.ctl.shape.min(count - 1);
+        let mut current = self.ctl.shape + 1;
+        let changed = row(ui, "圖形", |ui| {
+            small(ui, format!("／ {count} 個"));
+            entry(ui, &mut current, 1, count, 0.12, "")
+        });
+        if changed {
+            self.ctl.shape = current - 1;
+            self.ctl.subpath = 0;
+            self.ctl.node = 0
+        }
+    }
+    /// The stitch page: method, fabric and spacing of the chosen shape.
+    fn stitch_panel(&mut self, ui: &mut Ui, shapes: usize) {
+        let opts = &self.bench.ops;
+        let method = MODES.get(opts.mode).copied().unwrap_or_default();
+        group_with(ui, "針法", method, |ui| {
+            self.shape_row(ui, shapes);
+            let opts = &mut self.bench.ops;
+            if let Some(n) = segs(ui, Some(opts.mode), &MODES) {
+                opts.mode = n;
+            }
+            if opts.mode == 8 {
+                text(ui, "花樣 X,Y · 空格分點，斜線分段", &mut opts.motif, "");
+                num(ui, "重複間距", &mut opts.tile, 0.5, 50., 0.1, " mm");
+            }
+            if opts.mode == 10 {
+                alert(ui, "定位 → 固定 → 包邊。請確認換色時的停機方式。");
+            }
+            if opts.mode == 11 {
+                alert(ui, "試樣會加密並關閉底針，端部需另行封口。");
+            }
+        });
+        let opts = &mut self.bench.ops;
+        group(ui, "布料與顏色", |ui| {
             let fabrics = [
                 "標準",
                 "輕薄梭織",
@@ -411,9 +456,9 @@ impl Studio {
                 "絨布",
                 "皮革",
             ];
-            ui.horizontal(|ui| {
-                ui.label("布料");
+            row(ui, "布料", |ui| {
                 ComboBox::from_id_salt("fabric")
+                    .width(130.)
                     .selected_text(fabrics[opts.fabric])
                     .show_ui(ui, |ui| {
                         for (i, t) in fabrics.iter().enumerate() {
@@ -421,97 +466,105 @@ impl Studio {
                         }
                     });
             });
-            ui.horizontal(|ui| {
-                ui.label("主色");
-                ui.color_edit_button_srgb(&mut self.ctl.swatch);
-                if opts.mode == 9 {
-                    ui.label("漸層");
-                    ui.color_edit_button_srgb(&mut opts.second);
-                }
+            row(ui, "主色", |ui| {
+                hue(ui, &mut self.ctl.swatch);
             });
             if opts.mode == 9 {
-                opts.every = false;
-                ui.small("兩色反向漸淡，保留疊繡。");
-            } else {
-                ui.checkbox(&mut opts.every, "整件套用、保留各圖形線色");
-            }
-            if opts.mode == 8 {
-                ui.small("花樣 X,Y · 空格分點，斜線分段");
-                ui.text_edit_singleline(&mut opts.motif);
-                ui.horizontal(|ui| {
-                    ui.label("重複間距");
-                    val(ui, &mut opts.tile, 0.5, 50., 0.1, " mm");
+                row(ui, "漸層", |ui| {
+                    hue(ui, &mut opts.second);
                 });
+                opts.every = false;
+                note(ui, "兩色反向漸淡，保留疊繡。");
+            } else {
+                switch(ui, &mut opts.every, "整件套用、保留各圖形線色");
             }
-            if opts.mode == 10 {
-                ui.colored_label(
-                    look::warn(ui),
-                    "定位 → 固定 → 包邊。請確認換色時的停機方式。",
+        });
+        group(ui, "間距與補償", |ui| {
+            let s = &mut self.p.style;
+            num(ui, "間距", &mut s.spacing, 0.2, 2., 0.01, " mm");
+            num(ui, "角度", &mut s.angle, -180, 180, 1., "°");
+            num(ui, "緞面分割", &mut opts.split, 0., 12., 0.1, " mm");
+            num(ui, "最短針距", &mut opts.minimum, 0., 2., 0.05, " mm");
+            num(ui, "拉力補償", &mut s.pull, 0., 2., 0.01, " mm");
+            switch(ui, &mut s.underlay, "底針");
+            switch(ui, &mut opts.short, "轉角短針");
+            switch(ui, &mut opts.overlap, "移除圖形內被覆蓋的針跡");
+        });
+        let l = &self.p.layers[self.chosen];
+        let warn = l.modified || l.recipe.is_some();
+        let apply = dock(ui, |ui| {
+            if warn {
+                check(
+                    ui,
+                    &mut self.ctl.overwrite,
+                    "同意轉輪廓，取代文字或手改針跡",
                 );
             }
-            if opts.mode == 11 {
-                ui.colored_label(look::warn(ui), "試樣會加密並關閉底針，端部需另行封口。");
-            }
-            let s = &mut self.p.style;
-            ui.horizontal(|ui| {
-                ui.label("間距");
-                val(ui, &mut s.spacing, 0.2, 2., 0.01, " mm");
-                ui.label("角度");
-                val(ui, &mut s.angle, -180, 180, 1., "°");
+            primary(ui, "套用針法並重算")
+        });
+        if apply {
+            self.reshape_layer(1);
+        }
+    }
+    fn contour_tools(&mut self, ui: &mut Ui, shapes: usize) {
+        self.shape_row(ui, shapes);
+        let l = &self.p.layers[self.chosen];
+        let warn = l.modified || l.recipe.is_some();
+        let mut action = 0;
+        let b = &mut self.bench;
+        head(ui, "輪廓工具");
+        if warn {
+            pad(ui, |ui| {
+                check(
+                    ui,
+                    &mut self.ctl.overwrite,
+                    "同意轉輪廓，取代文字或手改針跡",
+                )
             });
-            ui.horizontal(|ui| {
-                ui.checkbox(&mut s.underlay, "底針");
-                ui.checkbox(&mut opts.short, "轉角短針");
-            });
-            ui.checkbox(&mut opts.overlap, "移除圖形內被覆蓋的針跡");
-            ui.horizontal(|ui| {
-                ui.label("緞面分割");
-                val(ui, &mut opts.split, 0., 12., 0.1, " mm");
-            });
-            ui.horizontal(|ui| {
-                ui.label("最短針距");
-                val(ui, &mut opts.minimum, 0., 2., 0.05, " mm");
-            });
-            ui.horizontal(|ui| {
-                ui.label("拉力補償");
-                val(ui, &mut s.pull, 0., 2., 0.01, " mm");
-            });
-        } else {
-            title(ui, "輪廓工具");
-            ui.toggle_value(&mut self.bench.nodes, "在畫布編輯節點與控制柄");
-            if self.bench.nodes {
-                ui.small("拖曳節點，選取後可調橙色控制柄。按住 Shift 拉出柄、Alt 拉入柄。");
-            }
-            ui.horizontal(|ui| {
-                ui.label("等距偏移");
-                val(ui, &mut self.bench.border, -50., 50., 0.1, " mm");
-            });
+        }
+        switch(ui, &mut b.nodes, "在畫布編輯節點與控制柄");
+        if b.nodes {
+            note(
+                ui,
+                "拖曳節點，選取後可調橙色控制柄。按住 Shift 拉出柄、Alt 拉入柄。",
+            );
+        }
+        num(ui, "等距偏移", &mut b.border, -50., 50., 0.1, " mm");
+        acts(ui, |ui| {
             if ui.button("沿輪廓加走線 · 含內孔").clicked() {
                 action = 2
             }
-            ui.horizontal(|ui| {
-                val(ui, &mut self.bench.tolerance, 0.01, 2., 0.01, " mm");
+        });
+        row(ui, "", |ui| {
+            entry(ui, &mut b.tolerance, 0.01, 2., 0.01, " mm");
+            ui.with_layout(Layout::left_to_right(Align::Center), |ui| {
                 if ui.button("簡化節點").clicked() {
                     action = 3
                 }
             });
-            ui.collapsing("切割圖形", |ui| {
-                ui.small("物件座標 mm · Y 向上。切割線需跨越輪廓。");
-                for (i, pt) in self.bench.cut.iter_mut().enumerate() {
-                    ui.horizontal(|ui| {
-                        ui.label(if i == 0 { "起" } else { "終" });
-                        val(ui, &mut pt[0], -999., 999., 0.1, " X");
-                        val(ui, &mut pt[1], -999., 999., 0.1, " Y");
-                    });
-                }
+        });
+        fold(ui, "slice", "切割圖形", "", false, |ui| {
+            note(ui, "物件座標 mm · Y 向上。切割線需跨越輪廓。");
+            for (pt, name) in b.cut.iter_mut().zip(["起", "終"]) {
+                row(ui, name, |ui| {
+                    val(ui, &mut pt[1], -999., 999., 0.1, " Y");
+                    val(ui, &mut pt[0], -999., 999., 0.1, " X");
+                });
+            }
+            acts(ui, |ui| {
                 if ui.button("切成可獨立編輯的圖形").clicked() {
                     action = 4
                 }
             });
+        });
+        if action > 0 {
+            self.reshape_layer(action);
         }
-        if action == 0 {
-            return;
-        }
+    }
+    /// Recalculates the chosen object: 1 method, 2 offset line, 3 simplify, 4 cut.
+    fn reshape_layer(&mut self, action: u8) {
+        let l = &self.p.layers[self.chosen];
+        let warn = l.modified || l.recipe.is_some();
         if action != 2 && warn && !self.ctl.overwrite {
             self.status = Status::hint("請先勾選同意轉輪廓，或另存副本。");
             return;
@@ -657,16 +710,24 @@ impl Studio {
         }
         let mut current = self.bench.catalog;
         let id = &mut current;
-        ui.collapsing("依機台現有針位配色", |ui| {
-            ui.small("用 UTF-8 CSV 列出已裝線的針位，依色差推薦。只調整專案配線表。");
-            if ui.button("另存 15 針機範例表").clicked() {
+        fold(ui, "rack", "依機台現有針位配色", "", false, |ui| {
+            note(
+                ui,
+                "用 UTF-8 CSV 列出已裝線的針位，依色差推薦。只調整專案配線表。",
+            );
+            let (sample, load) = acts(ui, |ui| {
+                (
+                    ui.button("另存 15 針機範例表").clicked(),
+                    tool(ui, "thread", "讀取針位表並預覽").clicked(),
+                )
+            });
+            if sample {
                 self.local_file(
                     "Needles.csv",
                     Ok(stitch_design::matching::THREAD_SAMPLE.as_bytes().to_vec()),
                 );
             }
-            if tool(ui, "thread", "讀取針位表並預覽").clicked()
-                && let Some(path) = FileDialog::new().add_filter("針位表", &["csv"]).pick_file()
+            if load && let Some(path) = FileDialog::new().add_filter("針位表", &["csv"]).pick_file()
             {
                 let result = (|| -> Result<assist::Review> {
                     anyhow::ensure!(std::fs::metadata(&path)?.len() <= 64000, "針位表超過 64 KB");
@@ -680,81 +741,90 @@ impl Studio {
                 }
             }
         });
-        ui.collapsing("品牌線卡 · 色差比對", |ui| {
-            ComboBox::from_id_salt("brand")
-                .width(174.)
-                .selected_text(lines[*id].title)
-                .show_ui(ui, |ui| {
-                    for (i, t) in lines.iter().enumerate() {
-                        ui.selectable_value(id, i, t.title);
-                    }
+        fold(
+            ui,
+            "brands",
+            "品牌線卡 · 色差比對",
+            lines[*id].title,
+            false,
+            |ui| {
+                pad(ui, |ui| {
+                    ComboBox::from_id_salt("brand")
+                        .width(ui.available_width())
+                        .selected_text(lines[*id].title)
+                        .show_ui(ui, |ui| {
+                            for (i, t) in lines.iter().enumerate() {
+                                ui.selectable_value(id, i, t.title);
+                            }
+                        });
                 });
-            let line = &lines[*id];
-            if tool(ui, "thread", "整件比色與套用").clicked() {
-                match self.p.match_brand(*id) {
-                    Ok(data) => self.bench.review = Some(assist::Review::color(data)),
-                    Err(e) => self.status = Status::fail(e.to_string()),
-                }
-            }
-            let (nearest, de) = line.nearest(spool.rgb);
-            ui.small(format!("{} 色　ΔE₀₀ {:.2}", line.threads.len(), de));
-            let mut target = None;
-            if ui
-                .button(format!("套用近似色　{}", nearest.number))
-                .on_hover_text(nearest.name)
-                .clicked()
-            {
-                target = Some(nearest)
-            }
-            ui.add(
-                TextEdit::singleline(&mut self.desk.search)
-                    .hint_text("搜尋線號、色名")
-                    .desired_width(175.),
-            );
-            let query = self.desk.search.to_lowercase();
-            ScrollArea::vertical()
-                .id_salt("brand-list")
-                .max_height(146.)
-                .show(ui, |ui| {
-                    for t in line.threads.iter().filter(|t| {
-                        query.is_empty()
-                            || t.number.to_lowercase().contains(&query)
-                            || t.name.to_lowercase().contains(&query)
-                    }) {
-                        let text = format!("{} {}", t.number, t.name);
-                        if desk::swatch(
-                            ui,
-                            Color32::from_rgb(t.rgb[0], t.rgb[1], t.rgb[2]),
-                            &text,
-                            t.rgb == spool.rgb,
-                        )
-                        .on_hover_text(t.name)
+                let line = &lines[*id];
+                let (nearest, de) = line.nearest(spool.rgb);
+                let mut target = None;
+                fact(
+                    ui,
+                    &format!("{} 色", line.threads.len()),
+                    format!("ΔE₀₀ {de:.2}"),
+                );
+                acts(ui, |ui| {
+                    if ui
+                        .button(format!("套用近似色　{}", nearest.number))
+                        .on_hover_text(nearest.name)
                         .clicked()
-                        {
-                            target = Some(t)
+                    {
+                        target = Some(nearest)
+                    }
+                    if tool(ui, "thread", "整件比色與套用").clicked() {
+                        match self.p.match_brand(*id) {
+                            Ok(data) => self.bench.review = Some(assist::Review::color(data)),
+                            Err(e) => self.status = Status::fail(e.to_string()),
                         }
                     }
                 });
-            if let Some(t) = target {
-                let mut next = Spool {
-                    rgb: t.rgb,
-                    name: t.name.into(),
-                    brand: line.maker.into(),
-                    material: line.line.into(),
-                    code: t.number.into(),
-                    ..Spool::new(0)
-                };
-                next.needle = self.p.layers[idx].inks[part].needle;
-                self.p.layers[idx].inks[part] = next;
-                self.p.sync_colors();
-            }
-            if ui.button("另存品牌線卡 JSON").clicked() {
-                let data = catalog(*id).and_then(|v| Ok(serde_json::to_vec_pretty(&v)?));
-                self.local_file("Threads.json", data)
-            }
-            self.bench.catalog = *id;
-            ui.small("螢幕近似色，請核對實體繡線。");
-        });
+                text(ui, "", &mut self.desk.search, "搜尋線號、色名");
+                let query = self.desk.search.to_lowercase();
+                let found: Vec<_> = line
+                    .threads
+                    .iter()
+                    .filter(|t| {
+                        query.is_empty()
+                            || t.number.to_lowercase().contains(&query)
+                            || t.name.to_lowercase().contains(&query)
+                    })
+                    .collect();
+                ScrollArea::vertical()
+                    .id_salt("brand-list")
+                    .max_height(4.5 * LINE)
+                    .show_rows(ui, LINE, found.len(), |ui, range| {
+                        for t in &found[range] {
+                            let text = format!("{} {}", t.number, t.name);
+                            let col = Color32::from_rgb(t.rgb[0], t.rgb[1], t.rgb[2]);
+                            if desk::swatch(ui, col, &text, t.rgb == spool.rgb).clicked() {
+                                target = Some(*t)
+                            }
+                        }
+                    });
+                if let Some(t) = target {
+                    let mut next = Spool {
+                        rgb: t.rgb,
+                        name: t.name.into(),
+                        brand: line.maker.into(),
+                        material: line.line.into(),
+                        code: t.number.into(),
+                        ..Spool::new(0)
+                    };
+                    next.needle = self.p.layers[idx].inks[part].needle;
+                    self.p.layers[idx].inks[part] = next;
+                    self.p.sync_colors();
+                }
+                if acts(ui, |ui| ui.button("另存品牌線卡 JSON").clicked()) {
+                    let data = catalog(*id).and_then(|v| Ok(serde_json::to_vec_pretty(&v)?));
+                    self.local_file("Threads.json", data)
+                }
+                self.bench.catalog = *id;
+                ui.small("螢幕近似色，請核對實體繡線。");
+            },
+        );
     }
 }
 

@@ -86,7 +86,7 @@ impl Studio {
     pub(super) fn sizing(&mut self, ui: &mut Ui) {
         let ids = self.selected();
         let Ok(bounds) = self.p.sewn_box(&ids) else {
-            ui.label("請先選取物件");
+            card(ui, |ui| note(ui, "請先選取物件"));
             return;
         };
         let original = dims(bounds);
@@ -100,137 +100,168 @@ impl Studio {
             state.scale = [1.; 2];
             state.angle = 0.;
         }
-        title(ui, "尺寸與方向");
-        ui.horizontal(|ui| {
-            ui.strong(format!(
-                "{} 件　{:.1} × {:.1} mm",
-                ids.len(),
-                original[0],
-                original[1]
-            ));
-            if symbol(ui, "reset", "重設未套用的數值").clicked() {
-                state.scale = [1.; 2];
-                state.angle = 0.;
-            }
+        let tail = format!(
+            "{} 件　{:.1} × {:.1} mm",
+            ids.len(),
+            original[0],
+            original[1]
+        );
+        group_with(ui, "尺寸與方向", &tail, |ui| {
+            self.size_rows(ui, original);
+            let labels = [
+                "左上", "上中", "右上", "左中", "中心", "右中", "左下", "下中", "右下",
+            ];
+            let pivot = &mut self.bench.pivot;
+            let head = format!("固定位置 · {}", labels[*pivot]);
+            fold(ui, "anchor-grid", &head, "", *pivot != 4, |ui| {
+                ui.spacing_mut().item_spacing.y = 4.;
+                for i in [0, 3, 6] {
+                    let on = pivot.checked_sub(i).filter(|n| *n < 3);
+                    if let Some(n) = strip(ui, on, &labels[i..i + 3], ui.available_width()) {
+                        *pivot = i + n;
+                    }
+                }
+                note(ui, "拖曳其他角調整大小，旋轉也以此點為中心。");
+            });
+            fold(ui, "fit", "放入指定範圍", "", false, |ui| {
+                self.fit_rows(ui, &ids, labels[self.bench.pivot])
+            });
+            self.trial(ui, &ids);
+            note(ui, "角點縮放，圓點旋轉。按住 Shift 每次轉 15°。");
         });
         let mut action = None;
-        ui.horizontal(|ui| {
-            for i in [0, 1] {
-                let mut mm = original[i] * state.scale[i];
-                ui.label(["寬", "高"][i]);
-                let response = ui.add_enabled(
-                    original[i] > 0.,
-                    DragValue::new(&mut mm)
-                        .range(original[i] * 0.2..=original[i] * 3.)
-                        .speed(0.1)
-                        .fixed_decimals(1)
-                        .suffix(" mm"),
-                );
-                if response.changed() && original[i] > 0. {
-                    let r = (mm / original[i]).clamp(0.2, 3.);
-                    state.scale[i] = r;
-                    if !state.free {
-                        state.scale = [r; 2];
+        group(ui, "旋轉與翻面", |ui| {
+            acts(ui, |ui| {
+                for (icon, name, scale, angle, center) in [
+                    ("rotl", "左轉 90°", [1.; 2], 90., false),
+                    ("rotr", "右轉 90°", [1.; 2], -90., false),
+                    ("mx", "左右翻面", [-1., 1.], 0., false),
+                    ("my", "上下翻面", [1., -1.], 0., false),
+                    ("center", "移至原點", [1.; 2], 0., true),
+                ] {
+                    if tool(ui, icon, name).clicked() {
+                        action = Some((scale, angle, center))
                     }
                 }
-            }
+            });
         });
-        ui.horizontal(|ui| {
-            if tool(
-                ui,
-                if state.free { "unlock" } else { "lock" },
-                if state.free {
-                    "自由比例"
-                } else {
-                    "鎖定比例"
-                },
-            )
-            .on_hover_text("點選切換，鎖定時寬高連動")
-            .clicked()
-            {
-                state.free = !state.free;
+        if dock(ui, |ui| primary(ui, "套用尺寸與角度")) {
+            let state = &self.nav.sizing;
+            action = Some((state.scale, state.angle, false));
+        }
+        if let Some((s, a, c)) = action {
+            self.apply_shape(&ids, s, a, c);
+        }
+    }
+    fn size_rows(&mut self, ui: &mut Ui, original: [f64; 2]) {
+        let state = &mut self.nav.sizing;
+        for (i, name) in ["寬", "高"].into_iter().enumerate() {
+            let mut mm = original[i] * state.scale[i];
+            let real = original[i] > 0.;
+            let value = DragValue::new(&mut mm)
+                .range(original[i] * 0.2..=original[i] * 3.)
+                .speed(0.1)
+                .fixed_decimals(1)
+                .suffix(" mm");
+            let edit = row(ui, name, |ui| {
+                ui.add_enabled_ui(real, |ui| field(ui, value, WIDE)).inner
+            });
+            if edit.changed() && real {
+                let r = (mm / original[i]).clamp(0.2, 3.);
+                state.scale[i] = r;
                 if !state.free {
-                    state.scale = [state.scale[usize::from(original[0] == 0.)]; 2];
+                    state.scale = [r; 2];
                 }
             }
-            if !state.free {
-                let mut percent = state.scale[0] * 100.;
-                if val(ui, &mut percent, 20., 300., 1., " %") {
-                    state.scale = [percent / 100.; 2];
-                }
+        }
+        row(ui, "比例", |ui| {
+            if state.free {
+                small(ui, "自由比例");
+                return;
+            }
+            let mut percent = state.scale[0] * 100.;
+            if entry(ui, &mut percent, 20., 300., 1., " %") {
+                state.scale = [percent / 100.; 2];
             }
         });
-        ui.horizontal(|ui| {
-            ui.label("旋轉");
-            ui.add(
-                DragValue::new(&mut state.angle)
-                    .range(-360.0..=360.)
-                    .speed(1.)
-                    .suffix("°"),
-            );
-            ui.small("正值向左");
+        row(ui, "旋轉", |ui| {
+            let value = DragValue::new(&mut state.angle)
+                .range(-360.0..=360.)
+                .speed(1.)
+                .suffix("°");
+            field(ui, value, WIDE);
+            small(ui, "正值向左");
         });
-        let labels = [
-            "左上", "上中", "右上", "左中", "中心", "右中", "左下", "下中", "右下",
-        ];
-        CollapsingHeader::new(format!("固定位置 · {}", labels[self.bench.pivot]))
-            .id_salt("anchor-grid")
-            .default_open(self.bench.pivot != 4)
-            .show(ui, |ui| {
-                Grid::new("pivot").spacing([4., 4.]).show(ui, |ui| {
-                    for (i, label) in labels.iter().enumerate() {
-                        ui.selectable_value(&mut self.bench.pivot, i, *label);
-                        if i % 3 == 2 {
-                            ui.end_row();
-                        }
-                    }
-                });
-                ui.small("拖曳其他角調整大小，旋轉也以此點為中心。");
-            });
-        ui.collapsing("放入指定範圍", |ui| {
-            if state.fit == [0.; 2] {
-                state.fit = self.p.hoop.map(f64::from);
+        let mut lock = !state.free;
+        if switch(ui, &mut lock, "鎖定比例")
+            .on_hover_text("點選切換，鎖定時寬高連動")
+            .changed()
+        {
+            state.free = !lock;
+            if lock {
+                state.scale = [state.scale[usize::from(original[0] == 0.)]; 2];
             }
-            ui.horizontal(|ui| {
-                for (k, label) in ["寬", "高"].iter().enumerate() {
-                    ui.label(*label);
-                    val(ui, &mut state.fit[k], 0.1, 2000., 0.1, " mm");
-                }
+        }
+    }
+    /// Checks the values that are typed in but not applied yet.
+    fn trial(&mut self, ui: &mut Ui, ids: &[usize]) {
+        let state = &mut self.nav.sizing;
+        let changed = state.scale != [1.; 2] || state.angle != 0.;
+        let (mut run, mut reset) = (false, false);
+        acts(ui, |ui| {
+            ui.add_enabled_ui(changed, |ui| {
+                let why = "寬、高、比例和旋轉都沒有變更";
+                run = tool(ui, "find", "試算尺寸與針數")
+                    .on_disabled_hover_text(why)
+                    .clicked();
+                reset = symbol(ui, "reset", "重設未套用的數值").clicked();
             });
-            ui.horizontal(|ui| {
-                ui.label("四邊各留");
-                val(ui, &mut state.inset, 0., 200., 0.1, " mm");
-                if ui.button("取繡框尺寸").clicked() {
-                    state.fit = self.p.hoop.map(f64::from);
-                }
-            });
-            ui.small(format!(
-                "依 {:.1}° 和{}定位等比例試算，取代上方縮放值。",
-                state.angle, labels[self.bench.pivot]
-            ));
-            if tool(ui, "rotl", "比較原角與左轉 90°")
-                .on_hover_text("按輸出方向比較兩個角度。若超框或碰到夾具，逐步縮小後再試。")
-                .clicked()
-            {
-                let box_mm = state.fit.map(|n| n - 2. * state.inset);
-                let source = self.p.clone();
-                let set = ids.clone();
-                let (angle, pivot, regenerate, density) = (
+        });
+        if reset {
+            state.scale = [1.; 2];
+            state.angle = 0.;
+        }
+        if run {
+            let mut next = self.p.clone();
+            let result = next
+                .pivot_shape(
+                    ids,
+                    state.scale,
                     state.angle,
-                    self.bench.pivot,
                     self.bench.regenerate,
                     self.bench.density,
-                );
-                self.bench.review = Some(assist::Review::compare_frames(move || {
-                    source.fit_frame(&set, box_mm, angle, pivot, regenerate, density)
-                }));
+                    self.bench.pivot,
+                )
+                .map(|_| next);
+            self.bench.review = Some(assist::Review::change("尺寸與針數試算", result));
+        }
+    }
+    fn fit_rows(&mut self, ui: &mut Ui, ids: &[usize], anchor: &str) {
+        let state = &mut self.nav.sizing;
+        if state.fit == [0.; 2] {
+            state.fit = self.p.hoop.map(f64::from);
+        }
+        for (v, name) in state.fit.iter_mut().zip(["寬", "高"]) {
+            num(ui, name, v, 0.1, 2000., 0.1, " mm");
+        }
+        num(ui, "四邊各留", &mut state.inset, 0., 200., 0.1, " mm");
+        note(
+            ui,
+            format!(
+                "依 {:.1}° 和{anchor}定位等比例試算，取代上方縮放值。",
+                state.angle
+            ),
+        );
+        acts(ui, |ui| {
+            if ui.button("取繡框尺寸").clicked() {
+                state.fit = self.p.hoop.map(f64::from);
             }
+            let box_mm = state.fit.map(|n| n - 2. * state.inset);
             if tool(ui, "find", "試算放入範圍").clicked() {
-                let box_mm = state.fit.map(|n| n - 2. * state.inset);
                 let result = self
                     .p
                     .fit_sewn(
-                        &ids,
+                        ids,
                         box_mm,
                         state.angle,
                         self.bench.pivot,
@@ -251,70 +282,48 @@ impl Studio {
                     });
                 self.bench.review = Some(assist::Review::fit(result));
             }
-        });
-        if (state.scale != [1.; 2] || state.angle != 0.)
-            && tool(ui, "find", "試算尺寸與針數").clicked()
-        {
-            let mut next = self.p.clone();
-            let result = next
-                .pivot_shape(
-                    &ids,
-                    state.scale,
+            if tool(ui, "rotl", "比較原角與左轉 90°")
+                .on_hover_text("按輸出方向比較兩個角度。若超框或碰到夾具，逐步縮小後再試。")
+                .clicked()
+            {
+                let source = self.p.clone();
+                let set = ids.to_vec();
+                let (angle, pivot, regenerate, density) = (
                     state.angle,
+                    self.bench.pivot,
                     self.bench.regenerate,
                     self.bench.density,
-                    self.bench.pivot,
-                )
-                .map(|_| next);
-            self.bench.review = Some(assist::Review::change("尺寸與針數試算", result));
-        }
-        if primary(ui, "套用尺寸與角度") {
-            action = Some((state.scale, state.angle, false));
-        }
-        ui.horizontal(|ui| {
-            if tool(ui, "rotl", "左轉 90°").clicked() {
-                action = Some(([1.; 2], 90., false))
-            }
-            if tool(ui, "rotr", "右轉 90°").clicked() {
-                action = Some(([1.; 2], -90., false))
+                );
+                self.bench.review = Some(assist::Review::compare_frames(move || {
+                    source.fit_frame(&set, box_mm, angle, pivot, regenerate, density)
+                }));
             }
         });
-        ui.horizontal(|ui| {
-            if tool(ui, "mx", "左右翻面").clicked() {
-                action = Some(([-1., 1.], 0., false))
-            }
-            if tool(ui, "my", "上下翻面").clicked() {
-                action = Some(([1., -1.], 0., false))
-            }
-        });
-        if tool(ui, "center", "移至原點").clicked() {
-            action = Some(([1.; 2], 0., true))
+    }
+    pub(super) fn rebuild_options(&mut self, ui: &mut Ui) {
+        let ids = self.selected();
+        if self.p.sewn_box(&ids).is_err() {
+            return;
         }
-        ui.small("角點縮放，圓點旋轉。按住 Shift 每次轉 15°。");
-        ui.collapsing("重算向量與走線", |ui| {
-            ui.checkbox(&mut self.bench.regenerate, "按來源重算，針跡自動分針");
+        fold(ui, "rebuild", "重算向量與走線", "", false, |ui| {
+            switch(ui, &mut self.bench.regenerate, "按來源重算，針跡自動分針");
             if self.bench.regenerate
                 && ids.iter().any(|&i| {
                     let l = &self.p.layers[i];
                     l.modified || (l.source.is_none() && l.line.is_none())
                 })
             {
-                ui.checkbox(&mut self.bench.density, "維持包針與規則填繡間距")
+                switch(ui, &mut self.bench.density, "維持包針與規則填繡間距")
                     .on_hover_text("辨識混合段內的規則填繡與包針。變形後無法辨識的區域僅補針。");
                 if self.bench.density {
-                    ui.small("含混合段。鎖針、折返與不規則區域請逐針核對。");
+                    note(ui, "含混合段。鎖針、折返與不規則區域請逐針核對。");
                 }
-                ui.horizontal(|ui| {
-                    ui.label("補針上限");
-                    val(ui, &mut self.p.profile.max_stitch, 0.5, 12.1, 0.1, " mm");
-                });
-                ui.small("與輸出針距提示共用設定。");
+                let limit = &mut self.p.profile.max_stitch;
+                num(ui, "補針上限", limit, 0.5, 12.1, 0.1, " mm");
+                note(ui, "與輸出針距提示共用設定。");
             }
-            ui.small("依實際落針顯示尺寸。重算後可能有少許差異。");
+            note(ui, "依實際落針顯示尺寸。重算後可能有少許差異。");
         });
-        if let Some((s, a, c)) = action {
-            self.apply_shape(&ids, s, a, c);
-        }
     }
     pub(super) fn handles(&mut self, r: &Response, paint: &Painter, mid: Pos2, k: f32) -> bool {
         let ids = self.selected();
