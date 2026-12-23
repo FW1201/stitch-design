@@ -1201,9 +1201,23 @@ impl Studio {
             }
         });
         if changes > 0 {
-            fold(ui, "stops", "按換色分檔", "", false, |ui| {
-                self.split_files(ui, changes)
-            });
+            fold(
+                ui,
+                "stops",
+                "按換色分檔與停機步驟",
+                "",
+                self.bench.stops.contains(&true),
+                |ui| self.split_files(ui, changes),
+            );
+            // The manual's picture of this list; it sits below the fold.
+            if std::env::var_os("STITCH_UI_CHECK").is_some()
+                && std::env::var("STITCH_SCENE").is_ok_and(|s| s == "STOP12")
+            {
+                ui.scroll_to_cursor_animation(
+                    Some(Align::BOTTOM),
+                    eg::style::ScrollAnimation::none(),
+                );
+            }
         }
         if changes == 2 {
             fold(ui, "patch", "分段貼布 · 三檔", "", false, |ui| {
@@ -1221,10 +1235,15 @@ impl Studio {
         }
     }
     fn split_files(&mut self, ui: &mut Ui, n: usize) {
-        note(ui, "各檔回到同一原點。請人工停機換料並保持裝框位置。");
+        note(
+            ui,
+            "勾選要停機的位置。可另存多份 DST，或維持單檔並另存步驟表。各檔回到同一原點。",
+        );
         if self.bench.stops.len() != n {
             self.bench.stops = vec![false; n];
+            self.bench.tasks = vec![0; n];
         }
+        let hints = stitch_design::sheet::applique_stops(&self.p.layers);
         acts(ui, |ui| {
             if ui.button("每色一檔").clicked() {
                 self.bench.stops.fill(true);
@@ -1232,14 +1251,25 @@ impl Studio {
             if ui.button("清除").clicked() {
                 self.bench.stops.fill(false);
             }
+            if !hints.is_empty()
+                && ui
+                    .button("依貼布段落帶入")
+                    .on_hover_text("在定位線與固定線之後停機，並填入對應動作。")
+                    .clicked()
+            {
+                self.bench.stops.fill(false);
+                for (k, task) in hints.into_iter().filter(|h| h.0 <= n) {
+                    self.bench.stops[k - 1] = true;
+                    self.bench.tasks[k - 1] = task;
+                }
+            }
         });
         ScrollArea::vertical()
             .id_salt("stops")
-            .max_height(120.)
-            .show_rows(ui, 30., n, |ui, range| {
+            .max_height(4. * LINE)
+            .show_rows(ui, LINE, n, |ui, range| {
                 for i in range {
-                    let label = format!("第 {} 色段後分檔", i + 1);
-                    check(ui, &mut self.bench.stops[i], &label);
+                    self.stop_row(ui, i);
                 }
             });
         let cuts: Vec<_> = self
@@ -1283,7 +1313,51 @@ impl Studio {
             if ui.add_enabled(ready, Button::new(name)).clicked() {
                 self.local_file("Stages.zip", self.p.separate(&self.code, &cuts));
             }
+            if ui
+                .add_enabled(!cuts.is_empty(), Button::new("另存停機步驟表 HTML"))
+                .on_hover_text(
+                    "單一 DST 也適用。列出停機位置、動作、累計針數與下一針位，供面板設定時核對。",
+                )
+                .on_disabled_hover_text("請先勾選停機位置")
+                .clicked()
+            {
+                let data = self.stop_sheet(&cuts);
+                self.local_file(&format!("{}-steps.html", self.code), data);
+            }
         });
+    }
+    /// One colour change: whether to stop there and what to do.
+    fn stop_row(&mut self, ui: &mut Ui, i: usize) {
+        let size = vec2(ui.available_width(), LINE);
+        ui.allocate_ui_with_layout(size, Layout::left_to_right(Align::Center), |ui| {
+            ui.set_min_size(size);
+            let on = &mut self.bench.stops[i];
+            check(ui, on, &format!("第 {} 色段後", i + 1));
+            if !*on {
+                return;
+            }
+            let wide = (ui.available_width() - 14.).max(90.);
+            let task = &mut self.bench.tasks[i];
+            choices(("stop-task", i), wide)
+                .selected_text(stitch_design::sheet::TASKS[*task].0)
+                .show_ui(ui, |ui| {
+                    for (k, (name, _)) in stitch_design::sheet::TASKS.iter().enumerate() {
+                        ui.selectable_value(task, k, *name);
+                    }
+                });
+        });
+    }
+    fn stop_sheet(&self, cuts: &[usize]) -> Result<Vec<u8>> {
+        let points = expand(&self.p.planned(&self.p.layers)?, self.p.trim)?;
+        let stops: Vec<_> = cuts.iter().map(|&k| (k, self.bench.tasks[k - 1])).collect();
+        stitch_design::sheet::steps(
+            &points,
+            &self.p.schedule(&self.p.layers),
+            &self.code,
+            self.p.trim,
+            &self.p.profile,
+            &stops,
+        )
     }
     fn canvas(&mut self, ui: &mut Ui, v: &[Point]) {
         self.canvas_with_ink(ui, v, None)

@@ -432,11 +432,14 @@ impl Project {
             !found.is_empty(),
             "12 個方向皆未找到可用倍率。請核對繡框、夾具禁區、定位與尺寸。"
         );
-        let far = |a: f64| ((a - angle + 180.).rem_euclid(360.) - 180.).abs();
+        // Equal sizes: least turning first, then the one that rises to the right.
+        let turn = |f: &Fitted| (f.angle - angle + 180.).rem_euclid(360.) - 180.;
+        let size = |f: &Fitted| (f.zoom * 1000.).round();
         found.sort_by(|a, b| {
-            b.zoom
-                .total_cmp(&a.zoom)
-                .then_with(|| far(a.angle).total_cmp(&far(b.angle)))
+            size(b)
+                .total_cmp(&size(a))
+                .then_with(|| turn(a).abs().total_cmp(&turn(b).abs()))
+                .then_with(|| turn(b).total_cmp(&turn(a)))
         });
         Ok(found)
     }
@@ -459,7 +462,7 @@ impl Project {
             let mut q = self.clone();
             q.pivot_shape(ids, [zoom; 2], angle, redraw, density, pivot)?;
             if middle {
-                q.to_frame_center(ids)?;
+                q.center_in_frame(ids)?;
             }
             let [x, y, u, v] = q.sewn_box(ids)?;
             let (w, h) = ((u - x) as f64, (v - y) as f64);
@@ -528,7 +531,7 @@ impl Project {
     }
     /// Shift the selection so its outline is centred in the sewable area,
     /// allowing for the mirroring, turning and offset of the output.
-    fn to_frame_center(&mut self, ids: &[usize]) -> Result<()> {
+    fn center_in_frame(&mut self, ids: &[usize]) -> Result<()> {
         let c = &self.profile;
         if c.center {
             return Ok(());

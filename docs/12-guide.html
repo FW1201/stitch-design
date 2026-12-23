@@ -1,0 +1,45 @@
+<!doctype html><html lang="zh-Hant-TW"><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>挑角度、補償與停機練習 · Stitch Design 0.12</title>
+<style>
+*{box-sizing:border-box}body{font:17px/1.7 system-ui,"PingFang TC","Microsoft JhengHei",sans-serif;background:#f1f6f6;color:#143137;margin:0;overflow-wrap:anywhere}
+main{max-width:1160px;padding:28px 4%;margin:auto}header,nav{display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap}
+h1,h2{line-height:1.35;margin:.4em 0}h1{font-size:clamp(26px,4vw,38px)}h2{font-size:clamp(22px,3vw,28px)}
+a,small,header{color:#006454;font-weight:650}nav a{padding:9px 13px;background:#086454;color:white;border-radius:7px;text-decoration:none;flex:auto;text-align:center}
+nav a:hover{background:#123b35}a:focus-visible,summary:focus-visible{outline:3px solid #d47817;outline-offset:3px}
+section{margin:24px 0;padding:22px 3%;background:white;border:1px solid #c9dcd8;border-radius:14px;scroll-margin:10px}
+.two{display:grid;grid-template-columns:4fr 6fr;gap:22px;align-items:center;margin:1em 0}
+ol{margin:0;padding-left:1.55em}li{margin:.3em 0}li::marker{font-weight:700;color:#007060}
+img{display:block;width:100%;height:auto;border-radius:7px}details{background:#eef6f5;border-radius:8px;padding:9px 16px}summary{cursor:pointer;font-weight:600}
+.back{display:inline-block;margin-top:10px;font-size:.9em}footer{border-left:4px solid #ce7a23;padding-left:1em}
+@media(max-width:840px){.two{display:block}img{margin:1em 0}nav a{font-size:15px;flex:1 1 42%;padding:8px 3px}body{font-size:16px}}
+@media print{body{font-size:11pt;background:white}section{break-before:page;border:0;padding:0}.two{display:block}img{margin:auto;width:80%}nav,.back{display:none}}
+</style><main id="top"><header><b>Stitch Design　／　0.12.0</b><a href="功能清單.html#changes">查詢本版五項功能</a></header>
+<h1>挑角度、補償與停機練習</h1>
+<p>先完整解壓縮，在程式開啟編號對應的 .stitch 範例。按 ⌘K 或 Ctrl K 查功能編號，點圖可放大。</p>
+<nav><a href="#f018">018　挑選角度</a><a href="#f037">037　包針加寬</a><a href="#f037·拆段">037·拆段　拆段漸變</a><a href="#f109">109　拉正框選</a><a href="#f110">110　換線建議</a><a href="#f113">113　停機步驟</a></nav><section id="f018">
+    <small>功能 018　／　01 → 02</small><h2>比較 12 個角度，自己挑方向</h2>
+    <div class="two"><ol><li>開啟「01 長條標籤」，選中標籤後進入「尺寸」。</li><li>使用中心定位、旋轉 0°，在「重算向量與走線」開啟依來源重算和維持間距。</li><li>展開「放入指定範圍」，輸入寬 80 mm、高 80 mm，四邊各留 0 mm，開啟「比較角度時加試可繡區中央」。</li><li>按「比較 12 個角度」，點選清單比較大小與朝向，再確認套用。</li><li>可與「02 挑選角度」對照。</li></ol><a href="12-ANGLE12.png" aria-label="放大十二個角度的倍率清單與針路"><img alt="十二個角度的倍率清單與針路" src="12-ANGLE12.png" width="1240" height="800"></a></div>
+    <details><summary>使用條件與核對方式</summary><p>這個範例的標籤原為 76.0 × 8.0 mm，位置偏下。水平時最大 105.3%，轉 45° 並置中可到 134.7%。清單由大到小排列，倍率相同時先列轉動較少的方向。</p><p>程式以目前角度為準，每 15° 試算一次。加試中央時，只有原位置放不下或明顯較小才會移動作品。每個結果都按輸出方向檢查繡框、移框與夾具禁區。狹窄的可行範圍可能被略過，15° 之間的角度請自行輸入。倍率最大不代表適合閱讀，請核對文字朝向與布紋。</p></details>
+    <a class="back" href="#top">回到目錄 ↑</a></section><section id="f037">
+    <small>功能 037　／　03 → 04</small><h2>包針加寬，補償布料收縮</h2>
+    <div class="two"><ol><li>開啟「03 窄筆畫包針」，進入「尺寸 → 重建 DST → 多段包針一起重排」。</li><li>切換到「調整針寬」，將「每側增減」設為 0.15 mm。</li><li>核對預覽上方的平均寬度，按「試算勾選段落」後確認。</li><li>可與「04 每側加寬」對照。</li></ol><a href="12-WIDE12.png" aria-label="放大同一段包針加寬前後的針路"><img alt="同一段包針加寬前後的針路" src="12-WIDE12.png" width="1240" height="800"></a></div>
+    <details><summary>使用條件與核對方式</summary><p>範例的平均寬度由 1.21 mm 變成 1.51 mm，針數維持 144 針。正值加寬，負值收窄，每側可設 −1 到 1 mm。兩端落針、移框、剪線與換色保留。</p><p>補償量依布料、底襯與張力而定，請用廢布試繡後再決定。過窄、超過單筆 12.1 mm 或轉彎內側會折返的段落不會套用。相鄰筆畫加寬後可能重疊，請在畫布放大核對。</p></details>
+    <a class="back" href="#top">回到目錄 ↑</a></section><section id="f037·拆段">
+    <small>功能 037　／　03 → 05</small><h2>轉彎處拆開，漸變照樣延續</h2>
+    <div class="two"><ol><li>重新開啟「03 窄筆畫包針」，進入「多段包針一起重排」。</li><li>將「同側目標」設為 0.4 mm，勾選「漸變密度」，末端設為 1.2 mm。</li><li>此時整段無法重排。</li><li>按「拆開無法重排段」，核對分出的三段。</li><li>按「試算勾選段落」後確認，對照「05 拆段漸變」。</li></ol><a href="12-SPLIT12.png" aria-label="放大一段包針拆成三段後的漸變"><img alt="一段包針拆成三段後的漸變" src="12-SPLIT12.png" width="1240" height="800"></a></div>
+    <details><summary>使用條件與核對方式</summary><p>程式在折返或過疏的位置切開，保留能處理的部分，漸變沿原段的位置延續。切點兩側的落針固定，無法處理的針路維持原樣，提示會寫出保留幾針。需要重來請按「還原分段」。</p><p>拆開後改變參數，請再按一次拆段或還原。段落太短時會略過。切點附近的間距可能與兩側略有差異，請放大核對轉角。</p></details>
+    <a class="back" href="#top">回到目錄 ↑</a></section><section id="f109">
+    <small>功能 109　／　圖形核對</small><h2>傾斜的翻拍照，先拉正再框選</h2>
+    <div class="two"><ol><li>進入「物件 → 舊檔與字庫轉入 → 舊檔與 DST 圖形核對」。</li><li>從「圖形核對」選「示範檔頭.PXP」，再選 FRAME12.DST 和 STROKE.DST。</li><li>展開「外部參考圖」，取消「深色底」，設閾值 150，選取「傾斜翻拍.png」。</li><li>將「拉正角度」設為 9°，在圖上拖曳框選藍色的圖樣，避開上方工具列。</li><li>確認 STROKE.DST 排第一，核對後加入目前作品。</li></ol><a href="12-PHOTO12.png" aria-label="放大在參考圖上拉正並框選圖樣"><img alt="在參考圖上拉正並框選圖樣" src="12-PHOTO12.png" width="1240" height="800"></a></div>
+    <details><summary>使用條件與核對方式</summary><p>藍色是目前會被當成圖樣的部分，橘框是使用範圍。放開滑鼠就會重新比對。調整閾值或角度後請按「重算」。按「用整張圖」可取消框選。</p><p>拉正角度為正負 45°，正值向左轉。圖片在記憶體中處理，原檔不會改動。只能修正平面旋轉，無法修正鏡頭透視或皺摺。圖片格式與大小限制和 0.11 相同。分數只用來排序，仍須人工確認。只加入 DST 針跡，未解析專有物件。</p></details>
+    <a class="back" href="#top">回到目錄 ↑</a></section><section id="f110">
+    <small>功能 110　／　06 ＋ Needles.csv</small><h2>裝線不合時，找出最少要換的線</h2>
+    <div class="two"><ol><li>開啟「06 五色換線」，從「配線 → 品牌線卡與常用線庫 → 依機台現有針位配色」匯入 Needles.csv。</li><li>按「換線建議」，查看要換的針位。</li><li>核對後按「另存新針位表 CSV」，可與 Needles-new.csv 對照。</li><li>在機台換線並核對，再套用勾選色段。</li></ol><a href="12-SWAP12.png" aria-label="放大兩支針需要換線的建議清單"><img alt="兩支針需要換線的建議清單" src="12-SWAP12.png" width="1240" height="800"></a></div>
+    <details><summary>使用條件與核對方式</summary><p>這個範例的五種線色有三種在色差上限內，只需在空針位 7、8 裝上兩支線。程式先保留最多可沿用的針位，再讓總色差最小。優先使用空針位，沒有空位才換掉用不到的線。</p><p>每種線各用一支針。勾選「同材質」、「同粗細」或「固定原針位」會一起納入計算。作品超過 15 種線時請合併相近色或按換色分檔。新線的品牌與線號取自作品，沒有線號時以 RGB 代替，請改成實際線號。按「還原原針位表」可回到匯入時的內容。CSV 與 DST 都不會替機台換線。</p></details>
+    <a class="back" href="#top">回到目錄 ↑</a></section><section id="f113">
+    <small>功能 113　／　07 ＋ 步驟表</small><h2>停機放布，每一步印成表</h2>
+    <div class="two"><ol><li>開啟「07 貼布停機」，按「檢查與輸出」，核對後勾選「已核對原點與可繡範圍」。</li><li>展開「按換色分檔與停機步驟」，按「依貼布段落帶入」。</li><li>核對第 1 色段後放裁片、第 2 色段後修剪布邊，再按「另存停機步驟表 HTML」。</li><li>用瀏覽器開啟後可以列印，可與 PATCH12-steps.html 對照。</li></ol><a href="12-STOP12.png" aria-label="放大勾選停機位置並指定動作"><img alt="勾選停機位置並指定動作" src="12-STOP12.png" width="1240" height="800"></a></div>
+    <details><summary>使用條件與核對方式</summary><p>步驟表列出每次停機前的針路、色段、針位和累計針數，以及停機時要做的事和下一支針。動作可選檢查、放裁片、修剪布邊、放泡棉、撕除泡棉、黏貼配件和換線。</p><p>DST 只記錄換色，不含停機指令。請依步驟表第一行在機台面板設定停機，並先空車核對。同一份 DST 可搭配步驟表使用。需要人工分次載入時，可改存多份 DST。依貼布段落帶入只適用由本程式建立的貼布，其他作品請自行勾選。</p></details>
+    <a class="back" href="#top">回到目錄 ↑</a></section>
+<footer>本包為合成練習，請將 DST 留在電腦比對。上機前請核對繡框、方向、起點、剪線和針序，另行試繡。</footer></main></html>

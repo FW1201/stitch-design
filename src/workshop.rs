@@ -16,6 +16,8 @@ pub(super) struct Bench {
     pub review: Option<assist::Review>,
     pub flip_thumbnail: bool,
     pub stops: Vec<bool>,
+    /// What to do at each stop, as an index into `sheet::TASKS`.
+    pub tasks: Vec<usize>,
     pub ops: Digitize,
     pub image_mode: stitch_design::artwork::ImageMode,
     pub preview_options: Option<(
@@ -65,6 +67,7 @@ impl Default for Bench {
             review: None,
             flip_thumbnail: false,
             stops: vec![],
+            tasks: vec![],
             ops: Digitize::default(),
             image_mode: Default::default(),
             preview_options: None,

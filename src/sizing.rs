@@ -7,6 +7,7 @@ pub(super) struct Sizing {
     pub free: bool,
     fit: [f64; 2],
     inset: f64,
+    middle: bool,
     scale: [f64; 2],
     angle: f64,
 }
@@ -245,6 +246,8 @@ impl Studio {
             num(ui, name, v, 0.1, 2000., 0.1, " mm");
         }
         num(ui, "四邊各留", &mut state.inset, 0., 200., 0.1, " mm");
+        switch(ui, &mut state.middle, "比較角度時加試可繡區中央")
+            .on_hover_text("原位置放不下或明顯較小時，改用置中位置。");
         note(
             ui,
             format!(
@@ -296,6 +299,23 @@ impl Studio {
                 );
                 self.bench.review = Some(assist::Review::compare_frames(move || {
                     source.fit_frame(&set, box_mm, angle, pivot, regenerate, density)
+                }));
+            }
+            if tool(ui, "rotr", "比較 12 個角度")
+                .on_hover_text("以目前角度為準，每 15° 試算一次，由你挑選方向。")
+                .clicked()
+            {
+                let source = self.p.clone();
+                let set = ids.to_vec();
+                let (angle, middle, pivot, regenerate, density) = (
+                    state.angle,
+                    state.middle,
+                    self.bench.pivot,
+                    self.bench.regenerate,
+                    self.bench.density,
+                );
+                self.bench.review = Some(assist::Review::compare_angles(move || {
+                    source.fit_angles(&set, box_mm, angle, pivot, regenerate, density, middle)
                 }));
             }
         });

@@ -299,15 +299,16 @@ pub fn card(
     Ok(html.into_bytes())
 }
 
-/// What the operator does while the machine stands still.
-pub const TASKS: [&str; 7] = [
-    "換料或檢查",
-    "放上裁片並對齊定位線",
-    "確認固定，修剪多餘布邊",
-    "放上泡棉",
-    "撕除泡棉",
-    "黏貼亮片或配件",
-    "更換繡線",
+/// What the operator does while the machine stands still: a short name for
+/// menus and the wording for the printed sheet.
+pub const TASKS: [(&str, &str); 7] = [
+    ("檢查", "換料或檢查"),
+    ("放裁片", "放上裁片並對齊定位線"),
+    ("修剪布邊", "確認固定，修剪多餘布邊"),
+    ("放泡棉", "放上泡棉"),
+    ("撕除泡棉", "撕除泡棉"),
+    ("黏貼配件", "黏貼亮片或配件"),
+    ("換線", "更換繡線"),
 ];
 /// Suggested stops for objects made by the applique tool: after which colour
 /// section to stop, and the entry in `TASKS`.
@@ -387,10 +388,18 @@ pub fn steps(
         .map(|q| q.0.to_string())
         .collect::<Vec<_>>()
         .join("、");
+    let on_needle = |t: &Spool| match t.needle {
+        0 => "未指定針位".to_string(),
+        k => format!("針 {k}"),
+    };
+    let title = match c.title.trim() {
+        "" => String::new(),
+        t => format!("{}　·　", escape(t)),
+    };
     let mut html = format!(
-        r#"<!doctype html><html lang="zh-Hant-TW"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>停機步驟表 · {0}</title><style>body{{max-width:960px;margin:24px auto;padding:0 14px;color:#143137;font:16px/1.65 system-ui,"PingFang TC","Microsoft JhengHei",sans-serif;overflow-wrap:anywhere}}header{{border-top:6px solid #147b78}}h1{{font-size:26px;margin:.5em 0 .2em}}section{{display:grid;grid-template-columns:300px 1fr;gap:20px;border-top:1px solid #adc2c6;padding:16px 0;break-inside:avoid}}svg{{width:100%;height:190px;background:#f4f8f8;border:1px solid #c9dcd8;print-color-adjust:exact}}h2{{font-size:19px;margin:0 0 .3em}}p{{margin:.25em 0}}.do{{border-left:5px solid #b85c12;padding:.35em .8em;margin-top:.6em;font-weight:650}}.warn{{border:2px solid #b85c12;border-radius:8px;padding:.6em 1em}}@media(max-width:640px){{section{{display:block}}}}</style><header><h1>停機步驟表　{0}</h1><p>{1}　·　{2} 落針　·　{3} 色段　·　{4} 次停機</p></header><p class="warn"><b>請在機台面板設定停機：第 {panel} 色段結束後。</b><br>DST 只記錄換色，不含停機指令。換色後是否停車由面板設定決定，請先空車核對。</p>"#,
+        r#"<!doctype html><html lang="zh-Hant-TW"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>停機步驟表 · {0}</title><style>body{{max-width:960px;margin:24px auto;padding:0 14px;color:#143137;font:16px/1.65 system-ui,"PingFang TC","Microsoft JhengHei",sans-serif;overflow-wrap:anywhere}}header{{border-top:6px solid #147b78}}h1{{font-size:26px;margin:.5em 0 .2em}}section{{display:grid;grid-template-columns:300px 1fr;gap:20px;border-top:1px solid #adc2c6;padding:16px 0;break-inside:avoid}}svg{{width:100%;height:190px;background:#f4f8f8;border:1px solid #c9dcd8;print-color-adjust:exact}}h2{{font-size:19px;margin:0 0 .3em}}p{{margin:.25em 0}}.do{{border-left:5px solid #b85c12;padding:.35em .8em;margin-top:.6em;font-weight:650}}.warn{{border:2px solid #b85c12;border-radius:8px;padding:.6em 1em}}@media(max-width:640px){{section{{display:block}}}}</style><header><h1>停機步驟表　{0}</h1><p>{1}{2} 落針　·　{3} 色段　·　{4} 次停機</p></header><p class="warn"><b>請在機台面板設定停機：第 {panel} 色段結束後。</b><br>DST 只記錄換色，不含停機指令。換色後是否停車由面板設定決定，請先空車核對。</p>"#,
         escape(code),
-        escape(&c.title),
+        title,
         s.stitches,
         n,
         stops.len()
@@ -429,9 +438,9 @@ pub fn steps(
         for t in &slots[first - 1..last] {
             write!(
                 html,
-                "<p><span style='color:{}'>●</span> 針 {}　{}</p>",
+                "<p><span style='color:{}'>●</span> {}　{}</p>",
                 t.hex(),
-                needle(t),
+                on_needle(t),
                 escape(format!("{} {} {}", t.brand, t.code, t.name).trim())
             )?;
         }
@@ -445,9 +454,9 @@ pub fn steps(
         if let Some(task) = task {
             write!(
                 html,
-                "<p class=do>☐ 停機　{}　→　下一步用針 {}</p>",
-                TASKS[task],
-                needle(&slots[last])
+                "<p class=do>☐ 停機　{}　→　下一步：{}</p>",
+                TASKS[task].1,
+                on_needle(&slots[last])
             )?;
         } else {
             html.push_str("<p class=do>☐ 完成，取下前核對成品</p>");

@@ -1,30 +1,47 @@
 use super::*;
 use std::sync::mpsc::{Receiver, TryRecvError};
-use stitch_design::matching::Comparison;
+use stitch_design::matching::{Comparison, Photo, PhotoOptions, WHOLE};
 
 pub(super) struct Picker {
     rx: Receiver<Result<Comparison>>,
     data: Option<Comparison>,
     index: usize,
-    photo: Option<PathBuf>,
+    photo: Option<Photo>,
+    options: PhotoOptions,
+    /// The picture as drawn, for one set of options.
+    shown: Option<(TextureHandle, PhotoOptions)>,
+    corner: Option<Pos2>,
     dirty: bool,
-    dark: bool,
-    threshold: u8,
     err: String,
     agreed: bool,
 }
 impl Picker {
-    pub(super) fn fixture(data: Comparison) -> Self {
+    fn new(rx: Receiver<Result<Comparison>>) -> Self {
         Self {
-            rx: std::sync::mpsc::channel().1,
-            data: Some(data),
+            rx,
+            data: None,
             index: 0,
             photo: None,
+            options: Default::default(),
+            shown: None,
+            corner: None,
             dirty: false,
-            dark: false,
-            threshold: 150,
             err: String::new(),
             agreed: false,
+        }
+    }
+    pub(super) fn fixture(data: Comparison) -> Self {
+        Self {
+            data: Some(data),
+            ..Self::new(std::sync::mpsc::channel().1)
+        }
+    }
+    pub(super) fn with_photo(mut data: Comparison, photo: Photo, options: PhotoOptions) -> Self {
+        data.apply_photo(&photo, &options).unwrap();
+        Self {
+            photo: Some(photo),
+            options,
+            ..Self::fixture(data)
         }
     }
     pub(super) fn start(old: PathBuf, files: Vec<PathBuf>) -> Self {
@@ -32,34 +49,171 @@ impl Picker {
         std::thread::spawn(move || {
             let _ = tx.send(Comparison::scan(old, files));
         });
-        Self {
-            rx,
-            data: None,
-            index: 0,
-            photo: None,
-            dirty: false,
-            dark: false,
-            threshold: 150,
-            err: String::new(),
-            agreed: false,
+        Self::new(rx)
+    }
+    /// Settings for the reference picture. Applies them where that is asked for.
+    fn photo_rows(&mut self, ui: &mut Ui) {
+        let Some(data) = &mut self.data else { return };
+        note(
+            ui,
+            "適用缺少縮圖的 PXP 或 PFD。選圖後在圖上拖曳框選圖樣，避開工具列和雜物。",
+        );
+        let mut refresh = false;
+        let mut fresh = false;
+        let o = &mut self.options;
+        let mut changed = switch(ui, &mut o.dark, "深色底").changed();
+        changed |= num(ui, "閾值", &mut o.threshold, 1, 254, 1., "");
+        if self.photo.is_some() {
+            changed |= num(ui, "拉正角度", &mut o.turn, -45., 45., 0.5, "°");
+            refresh |= frame_photo(
+                ui,
+                self.photo.as_ref(),
+                o,
+                &mut self.shown,
+                &mut self.corner,
+            );
+        }
+        if changed {
+            self.dirty = self.photo.is_some();
+            self.agreed = false;
+        }
+        acts(ui, |ui| {
+            if ui.button("選取參考圖").clicked()
+                && let Some(path) = FileDialog::new()
+                    .add_filter("圖片", &["png", "jpg", "jpeg"])
+                    .pick_file()
+            {
+                match Photo::open(path) {
+                    Ok(p) => {
+                        self.photo = Some(p);
+                        (self.options.turn, self.options.crop) = (0., WHOLE);
+                        self.shown = None;
+                        refresh = true;
+                    }
+                    Err(e) => self.err = format!("沒有套用新參考圖 · {e}"),
+                }
+            }
+            let some = self.photo.is_some();
+            refresh |= ui.add_enabled(some, Button::new("重算")).clicked();
+            if some && self.options.crop != WHOLE && ui.button("用整張圖").clicked() {
+                self.options.crop = WHOLE;
+                refresh = true;
+            }
+            if ui.button("還原舊檔").clicked() {
+                data.use_original();
+                self.photo = None;
+                self.shown = None;
+                fresh = true;
+            }
+        });
+        if refresh && let Some(photo) = &self.photo {
+            fresh = true;
+            if let Err(e) = data.apply_photo(photo, &self.options) {
+                self.err = format!("沒有套用新參考圖 · {e}");
+                data.use_original();
+            } else {
+                self.err.clear();
+            }
+        } else if fresh {
+            self.err.clear();
+        }
+        if fresh {
+            self.dirty = false;
+            self.agreed = false;
+            self.index = 0;
+        }
+        if !self.err.is_empty() {
+            alert(ui, self.err.as_str());
         }
     }
+}
+/// The straightened picture with its outline in colour. Dragging marks the area
+/// to use. Returns true once a new area is marked.
+fn frame_photo(
+    ui: &mut Ui,
+    photo: Option<&Photo>,
+    o: &mut PhotoOptions,
+    shown: &mut Option<(TextureHandle, PhotoOptions)>,
+    corner: &mut Option<Pos2>,
+) -> bool {
+    let Some(photo) = photo else { return false };
+    let same = |a: &PhotoOptions| (a.dark, a.threshold, a.turn) == (o.dark, o.threshold, o.turn);
+    if !shown.as_ref().is_some_and(|s| same(&s.1)) {
+        let pic = photo.view(o.turn);
+        let size = [pic.width() as usize, pic.height() as usize];
+        let pixels = pic
+            .pixels()
+            .map(|p| {
+                if o.is_ink(p.0) {
+                    CYAN
+                } else if p.0[1] < 128 {
+                    BG
+                } else {
+                    Color32::from_gray((p.0[0] / 3) + 24)
+                }
+            })
+            .collect();
+        let image = ColorImage::new(size, pixels);
+        let texture = ui
+            .ctx()
+            .load_texture("reference", image, TextureOptions::LINEAR);
+        *shown = Some((texture, *o));
+    }
+    let texture = &shown.as_ref().unwrap().0;
+    let real = texture.size_vec2();
+    let mut marked = false;
+    pad(ui, |ui| {
+        let room = vec2(ui.available_width(), 188.);
+        let k = (room.x / real.x).min(room.y / real.y);
+        let (area, r) = ui.allocate_exact_size(room, Sense::drag());
+        let rect = Rect::from_center_size(area.center(), real * k);
+        let p = ui.painter_at(area);
+        p.rect_filled(area, 5., BG);
+        let uv = Rect::from_min_max(pos2(0., 0.), pos2(1., 1.));
+        p.image(texture.id(), rect, uv, Color32::WHITE);
+        let at = |x: f32, y: f32| rect.min + vec2(x, y) * rect.size();
+        let mut used = Rect::from_min_max(at(o.crop[0], o.crop[1]), at(o.crop[2], o.crop[3]));
+        if r.drag_started() {
+            *corner = ui.input(|i| i.pointer.press_origin());
+        }
+        if let (Some(a), Some(b)) = (*corner, r.interact_pointer_pos()) {
+            used = Rect::from_two_pos(rect.clamp(a), rect.clamp(b));
+        }
+        if r.drag_stopped() && corner.take().is_some() {
+            let (a, b) = (
+                (used.min - rect.min) / rect.size(),
+                (used.max - rect.min) / rect.size(),
+            );
+            if b.x - a.x >= 0.05 && b.y - a.y >= 0.05 {
+                o.crop = [a.x, a.y, b.x, b.y].map(|v| v.clamp(0., 1.));
+                marked = true;
+            }
+        }
+        let shade = Color32::from_black_alpha(150);
+        for part in [
+            Rect::from_min_max(rect.min, pos2(rect.right(), used.top())),
+            Rect::from_min_max(pos2(rect.left(), used.bottom()), rect.max),
+            Rect::from_min_max(
+                pos2(rect.left(), used.top()),
+                pos2(used.left(), used.bottom()),
+            ),
+            Rect::from_min_max(
+                pos2(used.right(), used.top()),
+                pos2(rect.right(), used.bottom()),
+            ),
+        ] {
+            p.rect_filled(part, 0., shade);
+        }
+        p.rect_stroke(used, 0., Stroke::new(1.5_f32, ORANGE), StrokeKind::Inside);
+        r.on_hover_cursor(CursorIcon::Crosshair)
+            .on_hover_text("拖曳框選要比對的圖樣");
+    });
+    marked
 }
 impl Picker {
     /// Draws the comparison. Returns true to add the chosen file to the design.
     fn show(&mut self, ui: &mut Ui) -> bool {
-        let Self {
-            data,
-            photo,
-            dark,
-            threshold,
-            dirty,
-            agreed,
-            index,
-            err,
-            ..
-        } = self;
-        let Some(data) = data else {
+        if self.data.is_none() {
             card(ui, |ui| {
                 acts(ui, |ui| {
                     ui.spinner();
@@ -67,76 +221,41 @@ impl Picker {
                 })
             });
             return false;
-        };
-        let head = format!("{} 份候選　·　略過 {} 份", data.choices.len(), data.skipped);
-        let mut fresh = false;
+        }
         card(ui, |ui| {
-            pad(ui, |ui| {
-                ui.add(Label::new(data.source.to_string()).truncate())
-                    .on_hover_text(data.source.to_string());
-                small(ui, head);
-            });
+            if let Some(data) = &self.data {
+                let head = format!("{} 份候選　·　略過 {} 份", data.choices.len(), data.skipped);
+                pad(ui, |ui| {
+                    ui.add(Label::new(data.source.to_string()).truncate())
+                        .on_hover_text(data.source.to_string());
+                    small(ui, head);
+                });
+            }
+            let open = self.photo.is_some();
             fold(
                 ui,
                 "photo",
                 "外部參考圖 · PNG／JPEG",
                 "",
-                false,
-                |ui| {
-                    note(
-                        ui,
-                        "適用缺少縮圖的 PXP 或 PFD。先裁掉畫面工具列及留白以外的雜物。",
-                    );
-                    let mut refresh = false;
-                    let mut changed = switch(ui, dark, "深色底").changed();
-                    changed |= num(ui, "閾值", threshold, 1, 254, 1., "");
-                    if changed {
-                        *dirty = photo.is_some();
-                        *agreed = false;
-                    }
-                    acts(ui, |ui| {
-                        if ui.button("選取參考圖").clicked()
-                            && let Some(path) = FileDialog::new()
-                                .add_filter("圖片", &["png", "jpg", "jpeg"])
-                                .pick_file()
-                        {
-                            *photo = Some(path);
-                            refresh = true;
-                        }
-                        refresh |= ui
-                            .add_enabled(photo.is_some(), Button::new("重算"))
-                            .clicked();
-                        if ui.button("還原舊檔").clicked() {
-                            data.use_original();
-                            *photo = None;
-                            fresh = true;
-                        }
-                    });
-                    if refresh && let Some(path) = photo {
-                        fresh = true;
-                        if let Err(e) = data.use_photo(path.clone(), *dark, *threshold) {
-                            *err = format!("沒有套用新參考圖 · {e}");
-                            data.use_original();
-                        } else {
-                            err.clear();
-                        }
-                    } else if fresh {
-                        err.clear();
-                    }
-                    if fresh {
-                        *dirty = false;
-                        *agreed = false;
-                        *index = 0;
-                    }
-                    if !err.is_empty() {
-                        alert(ui, err.as_str());
-                    }
-                },
+                open,
+                |ui| self.photo_rows(ui),
             );
+            let Some(data) = &self.data else { return };
             if let Some(name) = data.photo_name() {
                 note(ui, format!("已套用外圖 · {name}"));
             }
         });
+        let Self {
+            data: Some(data),
+            dirty,
+            agreed,
+            index,
+            err,
+            ..
+        } = self
+        else {
+            return false;
+        };
         card(ui, |ui| {
             let tied = data.choices.get(1).is_some_and(|v| {
                 v.score

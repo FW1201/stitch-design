@@ -263,7 +263,7 @@ pub type Part = (Range<usize>, [f32; 2]);
 pub fn split_to_fit(run: &[Point], recipe: Recipe) -> Vec<Part> {
     let total = run.len().max(2) as f32 - 1.;
     let mut parts = Vec::new();
-    let mut todo = vec![0..run.len()];
+    let mut todo: Vec<_> = std::iter::once(0..run.len()).collect();
     while let Some(r) = todo.pop() {
         if r.len() < 8 {
             continue;

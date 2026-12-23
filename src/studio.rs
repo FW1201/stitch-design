@@ -1131,45 +1131,51 @@ impl Studio {
         let Ok(scene) = std::env::var("STITCH_SCENE") else {
             return;
         };
-        if let Ok(p) = Project::load(std::path::Path::new(
-            if matches!(scene.as_str(), "RAMP11" | "PHOTO11" | "FONT11") {
-                "work/Studio11/03 雙段包針.stitch"
-            } else if scene == "FRAME11" {
-                "work/Studio11/01 直式標籤.stitch"
-            } else if scene == "NEST11" {
-                "work/Studio11/05 巢狀輪廓.stitch"
-            } else if scene == "RACK11" {
-                "work/Studio11/07 同色異線.stitch"
-            } else if matches!(scene.as_str(), "MULTI10" | "MATCH10" | "FIT10") {
-                "work/Studio10/03 混合填繡.stitch"
-            } else if scene == "HOLE10" {
-                "work/Studio10/01 雙孔名牌.stitch"
-            } else if scene == "RACK10" {
-                "work/Studio10/06 相近線色.stitch"
-            } else if matches!(scene.as_str(), "FILL9" | "MATCH9" | "PIVOT9") {
-                "work/Studio09/01 往返填繡.stitch"
-            } else if scene == "PATCH9" {
-                "work/Studio09/03 閉合名牌.stitch"
-            } else if scene == "RACK9" {
-                "work/Studio09/05 三色山線.stitch"
-            } else if matches!(scene.as_str(), "D" | "COL") {
-                "work/Studio06/包針間距.stitch"
-            } else if scene == "G" {
-                "work/Studio06/向量文字.stitch"
-            } else if scene == "F" {
-                "work/Studio05/轉角比較.stitch"
-            } else if scene == "X" {
-                "work/Studio05/禁區攔截.stitch"
-            } else if scene == "I" {
-                "work/Studio05/山景明暗.stitch"
-            } else if scene == "C" {
-                "work/批次練習.stitch"
-            } else if matches!(scene.as_str(), "T" | "O" | "P" | "V" | "B" | "BRAND") {
-                "work/Studio03/三色走線練習.stitch"
-            } else {
-                "work/山海弧字.stitch"
-            },
-        )) {
+        if let Ok(p) = Project::load(std::path::Path::new(if scene == "ANGLE12" {
+            "work/Studio12/01 長條標籤.stitch"
+        } else if matches!(scene.as_str(), "WIDE12" | "SPLIT12" | "PHOTO12") {
+            "work/Studio12/03 窄筆畫包針.stitch"
+        } else if scene == "SWAP12" {
+            "work/Studio12/06 五色換線.stitch"
+        } else if scene == "STOP12" {
+            "work/Studio12/07 貼布停機.stitch"
+        } else if matches!(scene.as_str(), "RAMP11" | "PHOTO11" | "FONT11") {
+            "work/Studio11/03 雙段包針.stitch"
+        } else if scene == "FRAME11" {
+            "work/Studio11/01 直式標籤.stitch"
+        } else if scene == "NEST11" {
+            "work/Studio11/05 巢狀輪廓.stitch"
+        } else if scene == "RACK11" {
+            "work/Studio11/07 同色異線.stitch"
+        } else if matches!(scene.as_str(), "MULTI10" | "MATCH10" | "FIT10") {
+            "work/Studio10/03 混合填繡.stitch"
+        } else if scene == "HOLE10" {
+            "work/Studio10/01 雙孔名牌.stitch"
+        } else if scene == "RACK10" {
+            "work/Studio10/06 相近線色.stitch"
+        } else if matches!(scene.as_str(), "FILL9" | "MATCH9" | "PIVOT9") {
+            "work/Studio09/01 往返填繡.stitch"
+        } else if scene == "PATCH9" {
+            "work/Studio09/03 閉合名牌.stitch"
+        } else if scene == "RACK9" {
+            "work/Studio09/05 三色山線.stitch"
+        } else if matches!(scene.as_str(), "D" | "COL") {
+            "work/Studio06/包針間距.stitch"
+        } else if scene == "G" {
+            "work/Studio06/向量文字.stitch"
+        } else if scene == "F" {
+            "work/Studio05/轉角比較.stitch"
+        } else if scene == "X" {
+            "work/Studio05/禁區攔截.stitch"
+        } else if scene == "I" {
+            "work/Studio05/山景明暗.stitch"
+        } else if scene == "C" {
+            "work/批次練習.stitch"
+        } else if matches!(scene.as_str(), "T" | "O" | "P" | "V" | "B" | "BRAND") {
+            "work/Studio03/三色走線練習.stitch"
+        } else {
+            "work/山海弧字.stitch"
+        })) {
             self.nav.open = scene == "K" || scene == "L";
             if scene == "K" {
                 self.nav.query = "針位".into();
@@ -1183,7 +1189,7 @@ impl Studio {
             }
             self.p = p;
             self.p.sync_colors();
-            self.ctl.review = scene == "O" || scene == "X";
+            self.ctl.review = matches!(scene.as_str(), "O" | "X" | "STOP12");
             if scene == "I" {
                 let l = self.p.layers[0].clone();
                 self.width = 60.;
@@ -1245,12 +1251,53 @@ impl Studio {
 
             self.tab = match scene.as_str() {
                 "C" => 1,
-                "T" | "BRAND" | "RACK9" | "RACK10" | "RACK11" => 3,
+                "T" | "BRAND" | "RACK9" | "RACK10" | "RACK11" | "SWAP12" => 3,
                 "R" => 4,
                 "E" | "H" => 2,
                 _ => 0,
             };
             match scene.as_str() {
+                "ANGLE12" => {
+                    self.desk.design = 1;
+                    let v = self.p.fit_angles(&[0], [80., 80.], 0., 4, true, true, true);
+                    self.bench.review = Some(assist::Review::angles(v));
+                }
+                "WIDE12" => {
+                    self.desk.design = 3;
+                    self.bench.review = Some(assist::Review::width_demo(&self.p.layers[0]));
+                }
+                "SPLIT12" => {
+                    self.desk.design = 3;
+                    self.bench.review = Some(assist::Review::split_demo(&self.p.layers[0]));
+                }
+                "PHOTO12" => {
+                    use stitch_design::matching::*;
+                    self.nav.files = true;
+                    let root = std::path::Path::new("work/Studio12");
+                    let files = ["FRAME12.DST", "STROKE.DST"].map(|s| root.join(s)).to_vec();
+                    self.bench.comparison = Some(picker::Picker::with_photo(
+                        Comparison::scan(root.join("示範檔頭.PXP"), files).unwrap(),
+                        Photo::open(root.join("傾斜翻拍.png")).unwrap(),
+                        PhotoOptions {
+                            turn: 9.,
+                            crop: [0.15, 0.24, 0.85, 0.96],
+                            ..Default::default()
+                        },
+                    ));
+                }
+                "SWAP12" => {
+                    let raw = std::fs::read("work/Studio12/Needles.csv").unwrap();
+                    self.bench.review = Some(assist::Review::rethread_demo(
+                        stitch_design::matching::rack(&raw).unwrap(),
+                        &self.p.schedule(&self.p.layers),
+                        8.,
+                    ));
+                }
+                "STOP12" => {
+                    self.confirmed = true;
+                    self.bench.stops = vec![true; 2];
+                    self.bench.tasks = vec![1, 2];
+                }
                 "FRAME11" => {
                     self.desk.design = 1;
                     self.bench.review = Some(assist::Review::fit(self.p.fit_frame(

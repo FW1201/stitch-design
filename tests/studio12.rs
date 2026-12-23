@@ -46,8 +46,8 @@ fn thin_strip_fits_best_on_the_diagonal() {
         .fit_angles(&[0], [60., 60.], 0., 4, true, true, false)
         .unwrap();
     assert_eq!(all.len(), 12);
-    assert!((all[0].angle.abs() - 45.).abs() < 1e-9);
-    assert!(all.windows(2).all(|q| q[0].zoom >= q[1].zoom));
+    assert_eq!(all[0].angle, 45., "rises to the right on a tie");
+    assert!(all.windows(2).all(|q| q[0].zoom >= q[1].zoom - 0.001));
     let level = all.iter().find(|f| f.angle == 0.).unwrap();
     assert!(all[0].zoom > level.zoom * 1.25);
     for f in &all {
@@ -143,30 +143,43 @@ fn widening_keeps_ends_and_reaches_the_asked_width() {
     // A crossing longer than one DST record is refused.
     assert!(widen(&column(40, 118., 0.), 0.5).is_err());
 }
-/// A column that narrows its pitch so far that one end cannot be spread out.
-fn uneven() -> Vec<Point> {
-    let mut run = column(60, 14., 0.);
-    let from = run.last().unwrap().x;
-    // Tight corner: the lower rail hardly moves while the upper one turns.
-    for i in 0..14 {
-        let t = i as f64 * 0.11;
-        let p = if i % 2 == 0 {
-            Point::new(from + 2 + i / 2, 0, Kind::Sew)
-        } else {
-            Point::new(
-                from + (16. * t.sin()) as i32 + 2 + i / 2,
-                (15. * t.cos()) as i32,
-                Kind::Sew,
-            )
-        };
-        run.push(p);
+/// A narrow stroke with a tight right-angled corner in the middle.
+fn corner() -> Vec<Point> {
+    let mut mid: Vec<([f64; 2], [f64; 2])> = (0..70)
+        .map(|i| ([-150. + i as f64 * 1.9, 40.], [0., 1.]))
+        .collect();
+    let [x, y] = mid[69].0;
+    for i in 1..=15 {
+        let (s, c) = (i as f64 * 6.).to_radians().sin_cos();
+        mid.push(([x + 12. * s, y - 12. + 12. * c], [s, c]));
     }
-    run
+    let [x, y] = mid.last().unwrap().0;
+    mid.extend((1..60).map(|i| ([x, y - i as f64 * 1.9], [1., 0.])));
+    mid.iter()
+        .enumerate()
+        .map(|(i, (p, n))| {
+            let side = if i % 2 == 0 { -6. } else { 6. };
+            let at = |k: usize| (p[k] + n[k] * side).round() as i32;
+            Point::new(at(0), at(1), Kind::Sew)
+        })
+        .collect()
 }
 #[test]
 fn split_keeps_order_ends_and_the_gradient() {
-    let run = uneven();
-    let whole = Recipe::Pitch(0.4, 0.6);
+    let run = corner();
+    let whole = Recipe::Pitch(0.4, 1.2);
+    assert_eq!(candidates(&run), vec![0..144]);
+    assert!(whole.apply(&run).is_err());
+    let parts = split_to_fit(&run, whole);
+    assert!(parts.len() > 1, "{parts:?}");
+    let kept: usize = parts.iter().map(|p| p.0.len()).sum();
+    assert!(kept * 10 >= run.len() * 9, "{kept} of {}", run.len());
+    // The pitch runs on across the cuts instead of starting over.
+    let pitch: Vec<f64> = parts
+        .iter()
+        .map(|(r, share)| rails(&whole.part(*share).apply(&run[r.clone()]).unwrap()).unwrap())
+        .collect();
+    assert!(pitch.windows(2).all(|q| q[0] < q[1]), "{pitch:?}");
     let straight = column(80, 15., 0.);
     assert_eq!(
         split_to_fit(&straight, whole),
@@ -430,7 +443,7 @@ fn stop_sheet_lists_every_stage_once() {
         String::from_utf8(steps(&v, &slots, "PATCH", p.trim, &p.profile, &hints).unwrap()).unwrap();
     assert_eq!(html.matches("<section>").count(), 3);
     assert!(html.contains("第 1、2 色段結束後"));
-    assert!(html.contains("放上裁片並對齊定位線") && html.contains("下一步用針 4"));
+    assert!(html.contains("放上裁片並對齊定位線") && html.contains("下一步：針 4"));
     assert!(html.contains("&lt;b&gt;") && !html.contains("<b>紅"));
     let total = stats(&v).stitches;
     assert!(html.contains(&format!("至 {total} 針。")), "counts add up");

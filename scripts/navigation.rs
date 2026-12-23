@@ -116,6 +116,183 @@ mod ui_smoke {
         }
     }
     #[test]
+    fn full_menu_navigation_twelve() {
+        use stitch_design::{dst::*, matching::*, model::*, production::Spool};
+        let frame = |x, y, a: i32, b: i32| {
+            let mut l = Line {
+                closed: true,
+                knots: vec![[-a, -b], [a, -b], [a, b], [-a, b]],
+                ..Default::default()
+            }
+            .build()
+            .unwrap();
+            (l.x, l.y) = (x, y);
+            l
+        };
+        // A narrow stroke with a tight corner in the middle.
+        let mut mid: Vec<([f64; 2], [f64; 2])> = (0..70)
+            .map(|i| ([-150. + i as f64 * 1.9, 40.], [0., 1.]))
+            .collect();
+        for (n, turn) in [(15, true), (59, false)] {
+            let ([x, y], _) = *mid.last().unwrap();
+            for i in 1..=n {
+                let (s, c) = (i as f64 * 6.).to_radians().sin_cos();
+                mid.push(if turn {
+                    ([x + 12. * s, y - 12. + 12. * c], [s, c])
+                } else {
+                    ([x, y - i as f64 * 1.9], [1., 0.])
+                });
+            }
+        }
+        let mut stroke: Vec<Point> = mid
+            .iter()
+            .enumerate()
+            .map(|(i, (p, n))| {
+                let at = |k: usize| (p[k] + n[k] * if i % 2 == 0 { -6. } else { 6. }).round();
+                Point::new(at(0) as i32, at(1) as i32, Kind::Sew)
+            })
+            .collect();
+        let first = stroke[0];
+        stroke.insert(0, Point::new(first.x, first.y, Kind::Jump));
+        for size in [vec2(1000., 650.), vec2(1240., 800.)] {
+            let mut r = Run::new(size);
+            let count = |r: &Run| stats(&r.a.p.layers[0].points).stitches;
+            r.a.p.layers = vec![Layer::new("筆畫", stroke.clone())];
+            r.a.p.sync_colors();
+            r.a.chosen = 0;
+            // Split where the gradient fails, put it back, and apply it.
+            r.a.bench.review = Some(assist::Review::gradient_demo(&r.a.p.layers[0]));
+            assert!(r.visible("還原分段", false).is_none());
+            r.click("拆開無法重排段", false);
+            r.click("還原分段", false);
+            assert!(r.visible("還原分段", false).is_none());
+            r.click("拆開無法重排段", false);
+            r.click("試算勾選段落", false);
+            r.click("確認套用，可復原", false);
+            assert!(r.a.bench.review.is_none() && count(&r) < 144);
+            r.a.p = r.a.history.pop().unwrap();
+            assert_eq!(r.a.p.layers[0].points, stroke);
+            // A wider column keeps its stitches.
+            r.a.bench.review = Some(assist::Review::columns(&r.a.p.layers[0]));
+            r.click("調整針寬", false);
+            r.click("試算勾選段落", false);
+            r.click("確認套用，可復原", false);
+            assert_eq!(count(&r), 144);
+            assert_ne!(r.a.p.layers[0].points, stroke);
+
+            // Pick another angle than the first one.
+            r.a.p.layers = vec![frame(10, -150, 380, 40)];
+            r.a.p.hoop = [80., 80.];
+            r.a.p.sync_colors();
+            let v = r.a.p.fit_angles(&[0], [80., 80.], 0., 4, true, true, true);
+            let want = v.as_ref().unwrap().iter().find(|f| f.angle == 30.);
+            let want = want.unwrap().project.layers.clone();
+            r.a.bench.review = Some(assist::Review::angles(v));
+            r.click("30.0°　等比", true);
+            r.click("確認套用，可復原", false);
+            assert_eq!(r.a.p.layers, want);
+
+            // The rethreading plan can be dropped and asked for again.
+            let spool = |needle, rgb| Spool {
+                needle,
+                brand: "範例".into(),
+                code: format!("T{needle}"),
+                name: String::new(),
+                rgb,
+                material: String::new(),
+                weight: String::new(),
+            };
+            r.a.p.layers = vec![frame(-100, 0, 30, 30), frame(100, 0, 30, 30)];
+            r.a.p.layers[1].color = true;
+            for (l, rgb) in
+                r.a.p
+                    .layers
+                    .iter_mut()
+                    .zip([[250, 250, 250], [20, 90, 170]])
+            {
+                l.inks = vec![spool(0, rgb)];
+            }
+            r.a.p.sync_colors();
+            let stock = vec![spool(1, [255, 255, 255]), spool(2, [200, 30, 30])];
+            r.a.bench.review = Some(assist::Review::rack(
+                rack_match(&r.a.p, &stock).unwrap(),
+                stock,
+            ));
+            r.click("換線建議", false);
+            r.click("還原原針位表", false);
+            assert!(r.visible("還原原針位表", false).is_none());
+            r.click("換線建議", false);
+            assert!(r.visible("需要換線 1 支", false).is_some());
+            r.click("套用勾選色段", false);
+            let needles: Vec<_> =
+                r.a.p
+                    .schedule(&r.a.p.layers)
+                    .iter()
+                    .map(|s| s.needle)
+                    .collect();
+            assert_eq!(needles, [1, 3]);
+
+            // Drag a frame on the reference picture.
+            let dir = std::env::temp_dir().join(format!("stitch-nav-{}", std::process::id()));
+            std::fs::create_dir_all(&dir).unwrap();
+            let file = |s: &str| dir.join(s);
+            std::fs::write(file("old.pxp"), b"000020 AutoStitch PXP").unwrap();
+            std::fs::write(file("a.dst"), r.a.p.output("A").unwrap()).unwrap();
+            image::GrayImage::from_fn(200, 200, |x, y| {
+                image::Luma([if (40..160).contains(&x) && y % 20 < 8 {
+                    20
+                } else {
+                    240
+                }])
+            })
+            .save(file("a.png"))
+            .unwrap();
+            r.a.bench.comparison = Some(picker::Picker::with_photo(
+                Comparison::scan(file("old.pxp"), vec![file("a.dst")]).unwrap(),
+                Photo::open(file("a.png")).unwrap(),
+                PhotoOptions::default(),
+            ));
+            std::fs::remove_dir_all(&dir).unwrap();
+            for _ in 0..12 {
+                r.frame(vec![]);
+            }
+            assert!(r.visible("用整張圖", false).is_none());
+            let label = r.visible("拉正角度", false).unwrap();
+            let from = pos2(size.x / 2. - 40., label.y + 60.);
+            let button = |pos, pressed| Event::PointerButton {
+                pos,
+                button: PointerButton::Primary,
+                pressed,
+                modifiers: Default::default(),
+            };
+            r.frame(vec![Event::PointerMoved(from)]);
+            r.frame(vec![button(from, true)]);
+            for k in 1..=4 {
+                r.frame(vec![Event::PointerMoved(from + vec2(18., 18.) * k as f32)]);
+            }
+            r.frame(vec![button(from + vec2(72., 72.), false)]);
+            r.click("用整張圖", false);
+            assert!(r.visible("用整張圖", false).is_none());
+            r.a.bench.comparison = None;
+
+            // Stops come from the applique stages.
+            r.a.p.layers = vec![frame(0, 0, 200, 120)];
+            r.a.p.hoop = [100., 60.];
+            r.a.p.sync_colors();
+            r.a.p = r.a.bench.applique.make_set(&r.a.p, &[0]).unwrap().0;
+            r.a.tab = 0;
+            r.a.ctl.review = true;
+            r.a.confirmed = true;
+            r.click("按換色分檔與停機步驟", false);
+            r.click("依貼布段落帶入", false);
+            assert_eq!(
+                (&r.a.bench.stops[..], &r.a.bench.tasks[..]),
+                (&[true; 2][..], &[1, 2][..])
+            );
+            assert!(r.a.stop_sheet(&[1, 2]).is_ok());
+        }
+    }
+    #[test]
     fn full_menu_navigation_previews() {
         use stitch_design::{dst::*, model::Layer};
         for size in [vec2(1000., 650.), vec2(1240., 800.)] {

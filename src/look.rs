@@ -815,6 +815,12 @@ pub(super) fn caution(ui: &mut Ui, text: impl Into<String>) {
     flag(ui, "warn", col, text.into());
 }
 
+/// A finished step in a dialog, without the row padding.
+pub(super) fn done(ui: &mut Ui, text: impl Into<String>) {
+    let col = look(ui).key;
+    flag(ui, "check", col, text.into());
+}
+
 /// The one main action of a page.
 pub(super) fn primary(ui: &mut Ui, text: &str) -> bool {
     primary_or(ui, text, "")

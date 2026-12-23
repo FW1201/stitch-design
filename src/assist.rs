@@ -1,10 +1,28 @@
 //! Review changes in a modal before applying a single undoable edit.
 use super::*;
 use std::ops::Range;
-use stitch_design::{glyph, repair};
+use stitch_design::{
+    fabric::Fitted,
+    glyph,
+    matching::Swap,
+    repair::{self, Recipe},
+};
 #[derive(Default)]
 pub(super) struct Review {
     waiting: Option<std::sync::mpsc::Receiver<Result<(Project, String)>>>,
+    search: Option<std::sync::mpsc::Receiver<Result<Vec<Fitted>>>>,
+    turns: Vec<Fitted>,
+    /// The columns as they were found, to undo a split.
+    whole: Vec<Range<usize>>,
+    /// Which part of its original column each range covers.
+    share: Vec<[f32; 2]>,
+    by_width: bool,
+    extra: f32,
+    /// What the last step did, shown until the settings change.
+    tip: String,
+    swaps: Vec<Swap>,
+    /// The needle table as it was read, while a rethreading plan is shown.
+    loaded: Vec<Spool>,
     rules: stitch_design::matching::RackRules,
     ramp: bool,
     last_pitch: f32,
@@ -41,6 +59,48 @@ impl Review {
             ..Default::default()
         }
     }
+    pub(super) fn compare_angles(f: impl FnOnce() -> Result<Vec<Fitted>> + Send + 'static) -> Self {
+        let (tx, rx) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            let _ = tx.send(f());
+        });
+        Self {
+            mode: "比較 12 個角度",
+            search: Some(rx),
+            ..Default::default()
+        }
+    }
+    pub(super) fn angles(result: Result<Vec<Fitted>>) -> Self {
+        let mut d = Self {
+            mode: "比較 12 個角度",
+            ..Default::default()
+        };
+        match result {
+            Ok(v) => {
+                d.turns = v;
+                d.take_turn(0);
+            }
+            Err(e) => d.msg = format!("{e:#}"),
+        }
+        d
+    }
+    fn take_turn(&mut self, i: usize) {
+        let Some(f) = self.turns.get(i) else { return };
+        self.index = i;
+        self.prepared = Some(f.project.clone());
+        self.info = format!(
+            "{:.1}° · 等比 {:.1}% · 輸出方向 {:.1} × {:.1} mm{}，請核對文字朝向",
+            f.angle,
+            f.zoom * 100.,
+            f.size[0],
+            f.size[1],
+            if f.centered {
+                " · 已移至可繡區中央"
+            } else {
+                ""
+            }
+        );
+    }
     pub(super) fn fit(result: Result<(Project, String)>) -> Self {
         match result {
             Ok((p, info)) => Self {
@@ -73,6 +133,7 @@ impl Review {
         Self {
             mode: "填繡分段重排",
             selected: vec![true; ranges.len()],
+            share: vec![[0., 1.]; ranges.len()],
             ranges,
             pitch: 0.4,
             step: 2.,
@@ -88,12 +149,84 @@ impl Review {
             ..Self::columns(l)
         }
     }
+    pub(super) fn width_demo(l: &Layer) -> Self {
+        Self {
+            by_width: true,
+            ..Self::columns(l)
+        }
+    }
+    pub(super) fn split_demo(l: &Layer) -> Self {
+        let mut d = Self::gradient_demo(l);
+        d.split(&l.points);
+        d
+    }
+    pub(super) fn rethread_demo(stock: Vec<Spool>, slots: &[Spool], limit: f32) -> Self {
+        let rules = Default::default();
+        let plan = stitch_design::matching::rethread(slots, &stock, rules, limit as f64).unwrap();
+        Self {
+            swaps: plan.swaps,
+            loaded: stock,
+            limit,
+            ..Self::rack((plan.threads, plan.delta), plan.stock)
+        }
+    }
+    fn recipe(&self, i: usize) -> Recipe {
+        if self.by_width {
+            Recipe::Width(self.extra)
+        } else {
+            let end = if self.ramp {
+                self.last_pitch
+            } else {
+                self.pitch
+            };
+            Recipe::Pitch(self.pitch, end).part(self.share[i])
+        }
+    }
+    /// Cut the ticked columns where the settings do not work.
+    fn split(&mut self, points: &[Point]) {
+        let whole = |i: &Self, k: usize| {
+            let [a, b] = i.share[k];
+            move |[from, to]: [f32; 2]| [a + (b - a) * from, a + (b - a) * to]
+        };
+        let mut next = (vec![], vec![], vec![]);
+        let (mut cut, mut kept) = (0, 0);
+        for (k, r) in self.ranges.iter().enumerate() {
+            let run = &points[r.clone()];
+            if !self.selected[k] || self.recipe(k).apply(run).is_ok() {
+                next.0.push(r.clone());
+                next.1.push(self.share[k]);
+                next.2.push(self.selected[k]);
+                continue;
+            }
+            let parts = repair::split_to_fit(run, self.recipe(k));
+            cut += 1;
+            kept += run.len() - parts.iter().map(|p| p.0.len()).sum::<usize>();
+            let place = whole(self, k);
+            for (q, share) in parts {
+                next.0.push(r.start + q.start..r.start + q.end);
+                next.1.push(place(share));
+                next.2.push(true);
+            }
+        }
+        (self.ranges, self.share, self.selected) = next;
+        self.index = self.index.min(self.ranges.len().saturating_sub(1));
+        self.prepared = None;
+        self.msg.clear();
+        self.tip = if cut == 0 {
+            "勾選段落都能處理，不需拆段。".into()
+        } else {
+            format!("已拆開 {cut} 段，其中 {kept} 針維持原樣。請核對後試算。")
+        };
+    }
     pub(super) fn columns(l: &Layer) -> Self {
         let ranges = repair::candidates(&l.points);
         Self {
             mode: "包針分段重排",
             selected: vec![true; ranges.len()],
+            share: vec![[0., 1.]; ranges.len()],
+            whole: ranges.clone(),
             ranges,
+            extra: 0.15,
             pitch: 0.6,
             last_pitch: 1.0,
             ..Default::default()
@@ -158,6 +291,7 @@ impl Review {
     }
     /// A setting changed, so the last trial no longer counts.
     fn stale(&mut self) {
+        self.tip.clear();
         self.prepared = None;
         self.msg.clear();
     }
@@ -233,6 +367,7 @@ struct Answer {
     apply: Option<Project>,
     save: Option<Vec<u8>>,
     template: bool,
+    table: bool,
 }
 impl Studio {
     /// Combines two stitch fonts. Returns false while no such dialog is open.
@@ -328,17 +463,31 @@ impl Studio {
                 Err(_) => d = Review::fit(Err(anyhow::anyhow!("試算中斷，請重新選取物件"))),
             }
         }
+        if let Some(rx) = &d.search {
+            match rx.try_recv() {
+                Ok(v) => d = Review::angles(v),
+                Err(std::sync::mpsc::TryRecvError::Empty) => {
+                    ctx.request_repaint_after(std::time::Duration::from_millis(60))
+                }
+                Err(_) => d = Review::angles(Err(anyhow::anyhow!("試算中斷，請重新選取物件"))),
+            }
+        }
         if self.p.layers.get(self.chosen).is_none() {
             return;
         }
         let mut answer = Answer::default();
         let id = ("edit-review", d.mode);
         let shut = dialog(ctx, id, d.mode, "取消並返回", 560., |ui| {
-            if d.waiting.is_some() {
+            if d.waiting.is_some() || d.search.is_some() {
+                let text = if d.search.is_some() {
+                    "正在比較 12 個角度的落針、移框及禁區…"
+                } else {
+                    "正在比較兩個方向的落針、移框及禁區…"
+                };
                 card(ui, |ui| {
                     acts(ui, |ui| {
                         ui.spinner();
-                        ui.label("正在比較兩個方向的落針、移框及禁區…");
+                        ui.label(text);
                     });
                     acts(ui, |ui| answer.close = ui.button("取消預覽").clicked());
                 });
@@ -350,6 +499,7 @@ impl Studio {
                 }
                 "整張字樣轉字庫" => self.review_letters(ui, &mut d, &mut answer),
                 "包針分段重排" | "填繡分段重排" => self.review_ranges(ui, &mut d),
+                "比較 12 個角度" if !d.turns.is_empty() => review_turns(ui, &mut d),
                 _ => {}
             }
             self.review_result(ui, &mut d, &mut answer);
@@ -359,6 +509,7 @@ impl Studio {
             apply,
             save,
             template,
+            table,
         } = answer;
         let close = close || shut;
         if let Some(p) = apply {
@@ -379,6 +530,12 @@ impl Studio {
             self.status = Status::done(format!("已套用{} · 請核對針距、配線及繡框", d.mode));
         } else if template {
             self.local_file("Cut.svg", Ok(d.cut.clone().unwrap()));
+            self.bench.review = Some(d);
+        } else if table {
+            self.local_file(
+                "Needles-new.csv",
+                stitch_design::matching::rack_csv(&d.stock),
+            );
             self.bench.review = Some(d);
         } else if let Some(bytes) = save {
             self.local_file("Sampler.stitchfont", Ok(bytes));
@@ -433,6 +590,28 @@ impl Studio {
                         Err(e) => d.msg = e.to_string(),
                     }
                 }
+                if ui
+                    .button("換線建議")
+                    .on_hover_text("保留色差上限內的現有針位，找出最少要換的線。不會改動機台。")
+                    .clicked()
+                {
+                    let base = if d.loaded.is_empty() {
+                        d.stock.clone()
+                    } else {
+                        d.loaded.clone()
+                    };
+                    let limit = d.limit as f64;
+                    match stitch_design::matching::rethread(&old, &base, d.rules, limit) {
+                        Ok(plan) => {
+                            d.msg.clear();
+                            d.selected = vec![true; old.len()];
+                            (d.stock, d.swaps) = (plan.stock, plan.swaps);
+                            (d.threads, d.delta) = (plan.threads, plan.delta);
+                            d.loaded = base;
+                        }
+                        Err(e) => d.msg = e.to_string(),
+                    }
+                }
                 let mut seen = [None; 16];
                 let clash = old
                     .iter()
@@ -459,6 +638,9 @@ impl Studio {
                 val(ui, &mut d.limit, 0., 100., 0.5, "");
             });
         });
+        if !d.loaded.is_empty() {
+            card(ui, |ui| answer.table = swap_list(ui, d, &old));
+        }
         card(ui, |ui| {
             d.select(ui);
             note(ui, "色段　原線 → 新線　　ΔE₀₀ 越小越接近，請核對實體線卡。");
@@ -773,17 +955,31 @@ impl Studio {
             ui.add_space(4.);
         });
         card(ui, |ui| {
-            let mut changed = if fill {
+            let mut changed = false;
+            if !fill
+                && let Some(k) = segs(ui, Some(usize::from(d.by_width)), &["重排密度", "調整針寬"])
+            {
+                changed = d.by_width != (k == 1);
+                d.by_width = k == 1;
+            }
+            changed |= if fill {
                 num(ui, "列距", &mut d.pitch, 0.2, 2., 0.05, " mm")
                     | num(ui, "針長上限", &mut d.step, 0.6, 10., 0.1, " mm")
                     | switch(ui, &mut d.stagger, "隔列錯開半針").changed()
+            } else if d.by_width {
+                let edited = num(ui, "每側增減", &mut d.extra, -1., 1., 0.05, " mm");
+                note(
+                    ui,
+                    "正值加寬，負值收窄。針數與兩端落針不變，用來補償布料收縮。",
+                );
+                edited
             } else {
                 num(ui, "同側目標", &mut d.pitch, 0.2, 5., 0.05, " mm")
                     | switch(ui, &mut d.ramp, "漸變密度")
                         .on_hover_text("沿車縫方向由同側目標漸變至末端，保留起訖。")
                         .changed()
             };
-            if !fill && d.ramp {
+            if !fill && !d.by_width && d.ramp {
                 row(ui, "末端", |ui| {
                     changed |= entry(ui, &mut d.last_pitch, 0.2, 5., 0.05, " mm");
                     if ui.button("交換疏密").clicked() {
@@ -796,24 +992,27 @@ impl Studio {
                 d.stale();
             }
         });
-        let end_pitch = if d.ramp { d.last_pitch } else { d.pitch };
         let pts = &l.points[d.ranges[d.index].clone()];
         let preview = if fill {
             Rows::detect(pts).and_then(|r| r.rebuild(d.pitch, d.step, d.stagger))
         } else {
-            repair::graduated(pts, d.pitch, end_pitch)
+            d.recipe(d.index).apply(pts)
         };
         card(ui, |ui| {
             let mut after = String::new();
             let mut next = vec![];
             match preview {
                 Ok(v) => {
-                    let mean = if fill {
-                        Rows::detect(&v).map(|r| r.pitch as f64).unwrap_or_default()
+                    after = if fill {
+                        let mean = Rows::detect(&v).map_or(0., |r| r.pitch);
+                        format!("試算 · {} 針　平均 {mean:.2} mm", v.len())
+                    } else if d.by_width {
+                        let (a, b) = (mean_width(pts), mean_width(&v));
+                        format!("試算 · 平均寬 {a:.2} → {b:.2} mm")
                     } else {
-                        repair::rails(&v).unwrap_or_default()
+                        let mean = repair::rails(&v).unwrap_or_default();
+                        format!("試算 · {} 針　平均 {mean:.2} mm", v.len())
                     };
-                    after = format!("試算 · {} 針　平均 {mean:.2} mm", v.len());
                     next = v;
                 }
                 Err(e) => alert(ui, e.to_string()),
@@ -831,16 +1030,36 @@ impl Studio {
             ui.horizontal_wrapped(|ui| {
                 if !fill
                     && ui
+                        .button("拆開無法重排段")
+                        .on_hover_text(
+                            "在轉折或過疏處切開，保留能處理的部分。漸變沿原段延續，其餘針路不變。",
+                        )
+                        .clicked()
+                {
+                    d.split(&l.points);
+                }
+                if !fill && d.ranges != d.whole && ui.button("還原分段").clicked() {
+                    d.ranges = d.whole.clone();
+                    d.share = vec![[0., 1.]; d.ranges.len()];
+                    d.selected = vec![true; d.ranges.len()];
+                    d.index = 0;
+                    d.stale();
+                }
+                if !fill
+                    && ui
                         .button("只勾選可重排段")
                         .on_hover_text("逐段檢查幾何條件，保留無法重排的原針路。整件仍需通過試算。")
                         .clicked()
                 {
-                    let fits = |r: &Range<usize>| {
-                        repair::graduated(&l.points[r.clone()], d.pitch, end_pitch).is_ok()
-                    };
-                    d.selected = d.ranges.iter().map(fits).collect();
+                    d.selected = (0..d.ranges.len())
+                        .map(|i| {
+                            let run = &l.points[d.ranges[i].clone()];
+                            d.recipe(i).apply(run).is_ok()
+                        })
+                        .collect();
                     d.prepared = None;
-                    d.msg = format!(
+                    d.msg.clear();
+                    d.tip = format!(
                         "保留 {} 段原針路。請核對勾選項目。",
                         d.selected.iter().filter(|v| !**v).count()
                     );
@@ -850,17 +1069,22 @@ impl Studio {
             .inner
         });
         if trial {
-            let selected: Vec<_> = d
+            let parts: Vec<repair::Part> = d
                 .ranges
                 .iter()
+                .zip(&d.share)
                 .zip(&d.selected)
                 .filter(|(_, v)| **v)
-                .map(|(r, _)| r.clone())
+                .map(|((r, share), _)| (r.clone(), *share))
                 .collect();
             let layer = if fill {
-                l.refit_fills(&selected, d.pitch, d.step, d.stagger)
+                let ranges: Vec<_> = parts.into_iter().map(|p| p.0).collect();
+                l.refit_fills(&ranges, d.pitch, d.step, d.stagger)
+            } else if d.by_width {
+                l.refit_parts(&parts, Recipe::Width(d.extra))
             } else {
-                l.refit_gradient(&selected, d.pitch, end_pitch)
+                let end = if d.ramp { d.last_pitch } else { d.pitch };
+                l.refit_parts(&parts, Recipe::Pitch(d.pitch, end))
             };
             match layer.and_then(|layer| self.p.checked_patch(id, layer)) {
                 Ok(p) => {
@@ -912,7 +1136,7 @@ impl Studio {
                     .err();
             }
         }
-        if d.prepared.is_none() && d.msg.is_empty() {
+        if d.prepared.is_none() && d.msg.is_empty() && d.tip.is_empty() {
             return;
         }
         dock(ui, |ui| {
@@ -921,6 +1145,8 @@ impl Studio {
             }
             if !d.msg.is_empty() {
                 caution(ui, &d.msg);
+            } else if d.prepared.is_none() && !d.tip.is_empty() {
+                done(ui, &d.tip);
             }
             if d.prepared.is_some() {
                 ui.label(total);
@@ -942,7 +1168,8 @@ impl Studio {
             pad(ui, |ui| fact(ui, "選取範圍", format!("{w:.1} × {h:.1} mm")));
         }
         let a = &next.layers[id];
-        if matches!(d.mode, "尺寸與針數試算" | "放入指定範圍") {
+        if matches!(d.mode, "尺寸與針數試算" | "放入指定範圍" | "比較 12 個角度")
+        {
             let preview = |p: &Project| {
                 let mut pts = vec![];
                 for &i in &ids {
@@ -975,6 +1202,101 @@ impl Studio {
         }
         note(ui, "預覽依各圖縮放，白點起針、橘點收針。長段只畫前兩萬筆。");
     }
+}
+/// The orientations that fit, largest first.
+fn review_turns(ui: &mut Ui, d: &mut Review) {
+    card(ui, |ui| {
+        note(
+            ui,
+            format!(
+                "{} 個角度可用，由大到小排列。點選後核對下方預覽。",
+                d.turns.len()
+            ),
+        );
+        let mut take = None;
+        ScrollArea::vertical()
+            .id_salt("turns")
+            .max_height(5.4 * LINE)
+            .show_rows(ui, LINE, d.turns.len(), |ui, rows| {
+                for i in rows {
+                    let f = &d.turns[i];
+                    let name = format!("{:.1}°　等比 {:.1}%", f.angle, f.zoom * 100.);
+                    let tail = format!(
+                        "{}{:.1} × {:.1} mm",
+                        if f.centered { "置中　" } else { "" },
+                        f.size[0],
+                        f.size[1]
+                    );
+                    if item(ui, None, &name, &tail, i == d.index).clicked() {
+                        take = Some(i);
+                    }
+                }
+            });
+        ui.add_space(4.);
+        if let Some(i) = take {
+            d.take_turn(i);
+        }
+    });
+}
+/// The needles to rethread. Returns true to save the new needle table.
+fn swap_list(ui: &mut Ui, d: &mut Review, old: &[Spool]) -> bool {
+    if d.swaps.is_empty() {
+        note(ui, "現有針位都在色差上限內，不需要換線。");
+    } else {
+        head(ui, &format!("需要換線 {} 支", d.swaps.len()));
+        ScrollArea::vertical()
+            .id_salt("swaps")
+            .max_height(3.4 * LINE)
+            .show_rows(ui, LINE, d.swaps.len(), |ui, rows| {
+                for s in &d.swaps[rows] {
+                    let size = vec2(ui.available_width(), LINE);
+                    ui.allocate_ui_with_layout(size, Layout::left_to_right(Align::Center), |ui| {
+                        ui.set_min_size(size);
+                        ui.add_space(12.);
+                        ui.label(format!("針 {:02}", s.needle));
+                        let wide = ((ui.available_width() - 48.) / 2.).max(80.);
+                        match &s.old {
+                            Some(t) => thread_cell(ui, t, wide),
+                            None => {
+                                let area = vec2(wide, 24.);
+                                let left = Layout::left_to_right(Align::Center);
+                                ui.allocate_ui_with_layout(area, left, |ui| {
+                                    ui.set_min_size(area);
+                                    small(ui, "空針位");
+                                });
+                            }
+                        }
+                        small(ui, "→");
+                        thread_cell(ui, &s.new, wide);
+                    });
+                }
+            });
+        note(ui, "先在機台換線並核對，再套用配色。這裡只改專案配線。");
+    }
+    acts(ui, |ui| {
+        let table = ui.button("另存新針位表 CSV").clicked();
+        if ui.button("還原原針位表").clicked() {
+            d.stock = std::mem::take(&mut d.loaded);
+            d.swaps.clear();
+            // The thread choices belonged to the plan, so choose again.
+            match d.rules.suggest(old, &d.stock, false) {
+                Ok((v, cost)) => {
+                    d.selected = cost.iter().map(|&x| x <= d.limit as f64).collect();
+                    (d.threads, d.delta) = (v, cost);
+                    d.msg.clear();
+                }
+                Err(e) => {
+                    d.selected.fill(false);
+                    d.msg = e.to_string();
+                }
+            }
+        }
+        table
+    })
+}
+fn mean_width(v: &[Point]) -> f32 {
+    let d = |q: &[Point]| ((q[1].x - q[0].x) as f32).hypot((q[1].y - q[0].y) as f32);
+    v.windows(2).map(d).sum::<f32>() / (v.len().max(2) - 1) as f32 / 10.
 }
 /// One stretch of stitches in the list of columns or fills.
 fn range_row(ui: &mut Ui, d: &mut Review, points: &[Point], i: usize, fill: bool) {
