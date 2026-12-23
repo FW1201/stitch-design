@@ -273,51 +273,16 @@ impl Comparison {
         self.rank();
     }
     pub fn use_photo(&mut self, path: PathBuf, dark_bg: bool, threshold: u8) -> Result<()> {
-        let raw = bytes(&path, 8_000_000)?;
-        let format = image::guess_format(&raw)?;
-        ensure!(
-            matches!(format, image::ImageFormat::Jpeg | image::ImageFormat::Png),
-            "只接受 PNG 或 JPEG"
-        );
-        let (w, h) = image::ImageReader::with_format(std::io::Cursor::new(&raw), format)
-            .into_dimensions()?;
-        ensure!(
-            w >= 4 && h >= 4 && w <= 4096 && h <= 4096 && (w as u64 * h as u64) <= 8_000_000,
-            "參考圖每邊 4–4096 像素，總計最多 800 萬像素"
-        );
-        let pic = image::load_from_memory_with_format(&raw, format)?
-            .thumbnail(512, 512)
-            .to_luma_alpha8();
-        let mut ink = vec![];
-        for (x, y, px) in pic.enumerate_pixels() {
-            if px[1] >= 128
-                && (if dark_bg {
-                    px[0] > threshold
-                } else {
-                    px[0] < threshold
-                })
-            {
-                ink.push((x as usize, y as usize));
-            }
-        }
-        ensure!(
-            ink.len() >= 3 && ink.len() * 100 < (pic.width() * pic.height()) as usize * 98,
-            "輪廓太少或背景過多，請調整底色或閾值"
-        );
-        // Project all foreground pixels into the common grid so thin lines survive reduction.
-        let x = ink.iter().map(|p| p.0).min().unwrap();
-        let y = ink.iter().map(|p| p.1).min().unwrap();
-        let w = ink.iter().map(|p| p.0 - x).max().unwrap();
-        let h = ink.iter().map(|p| p.1 - y).max().unwrap();
-        let k = 43. / w.max(h).max(1) as f64;
-        let mut mask = vec![false; W * W];
-        for (u, v) in ink {
-            let xx = (23.5 + ((u - x) as f64 - w as f64 / 2.) * k).round() as usize;
-            let yy = (23.5 + ((v - y) as f64 - h as f64 / 2.) * k).round() as usize;
-            mask[yy * W + xx] = true;
-        }
-        self.mask = Some(mask);
-        self.supplied = Some((path, raw));
+        let options = PhotoOptions {
+            dark: dark_bg,
+            threshold,
+            ..Default::default()
+        };
+        self.apply_photo(&Photo::open(path)?, &options)
+    }
+    pub fn apply_photo(&mut self, photo: &Photo, options: &PhotoOptions) -> Result<()> {
+        self.mask = Some(photo.mask(options)?);
+        self.supplied = Some((photo.path.clone(), photo.raw.clone()));
         self.rank();
         Ok(())
     }
@@ -345,6 +310,126 @@ impl Comparison {
                 .push_str(&format!(" 外部參考圖 CRC32 {:08X}。", crc32fast::hash(raw)));
         }
         Ok(layer)
+    }
+}
+
+/// How a photo or screenshot is read as an outline.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct PhotoOptions {
+    pub dark: bool,
+    pub threshold: u8,
+    /// Degrees, positive turns the picture to the left.
+    pub turn: f32,
+    /// Left, top, right and bottom edge of the used area, in 0–1.
+    pub crop: [f32; 4],
+}
+pub const WHOLE: [f32; 4] = [0., 0., 1., 1.];
+impl Default for PhotoOptions {
+    fn default() -> Self {
+        Self {
+            dark: false,
+            threshold: 150,
+            turn: 0.,
+            crop: WHOLE,
+        }
+    }
+}
+/// A reference picture, read once and kept as a small grey copy.
+pub struct Photo {
+    path: PathBuf,
+    raw: Vec<u8>,
+    pic: image::GrayAlphaImage,
+}
+impl Photo {
+    pub fn open(path: PathBuf) -> Result<Self> {
+        let raw = bytes(&path, 8_000_000)?;
+        let format = image::guess_format(&raw)?;
+        ensure!(
+            matches!(format, image::ImageFormat::Jpeg | image::ImageFormat::Png),
+            "只接受 PNG 或 JPEG"
+        );
+        let (w, h) = image::ImageReader::with_format(std::io::Cursor::new(&raw), format)
+            .into_dimensions()?;
+        ensure!(
+            w >= 4 && h >= 4 && w <= 4096 && h <= 4096 && (w as u64 * h as u64) <= 8_000_000,
+            "參考圖每邊 4–4096 像素，總計最多 800 萬像素"
+        );
+        let pic = image::load_from_memory_with_format(&raw, format)?
+            .thumbnail(512, 512)
+            .to_luma_alpha8();
+        Ok(Self { path, raw, pic })
+    }
+    /// The straightened picture. Corners turned into view are transparent.
+    pub fn view(&self, turn: f32) -> image::GrayAlphaImage {
+        if turn == 0. {
+            return self.pic.clone();
+        }
+        let (w, h) = self.pic.dimensions();
+        let (s, c) = turn.to_radians().sin_cos();
+        let (mx, my) = ((w as f32 - 1.) / 2., (h as f32 - 1.) / 2.);
+        image::GrayAlphaImage::from_fn(w, h, |x, y| {
+            let (dx, dy) = (x as f32 - mx, y as f32 - my);
+            let (u, v) = (
+                (dx * c - dy * s + mx).round(),
+                (dx * s + dy * c + my).round(),
+            );
+            if u >= 0. && v >= 0. && u < w as f32 && v < h as f32 {
+                *self.pic.get_pixel(u as u32, v as u32)
+            } else {
+                image::LumaA([0, 0])
+            }
+        })
+    }
+    fn mask(&self, o: &PhotoOptions) -> Result<Mask> {
+        let [left, top, right, bottom] = o.crop;
+        ensure!(
+            o.crop.iter().all(|v| (0. ..=1.).contains(v))
+                && right - left >= 0.02
+                && bottom - top >= 0.02
+                && o.turn.abs() <= 45.,
+            "裁切範圍太小或拉正角度超過 45°"
+        );
+        let pic = self.view(o.turn);
+        let (pw, ph) = (pic.width() as f32, pic.height() as f32);
+        let mut ink = vec![];
+        let mut area = 0;
+        for (x, y, px) in pic.enumerate_pixels() {
+            let (u, v) = ((x as f32 + 0.5) / pw, (y as f32 + 0.5) / ph);
+            if u < left || u > right || v < top || v > bottom {
+                continue;
+            }
+            area += 1;
+            if o.is_ink(px.0) {
+                ink.push((x as usize, y as usize));
+            }
+        }
+        ensure!(
+            ink.len() >= 3 && ink.len() * 100 < area * 98,
+            "輪廓太少或背景過多，請調整底色或閾值"
+        );
+        // Project all foreground pixels into the common grid so thin lines survive reduction.
+        let x = ink.iter().map(|p| p.0).min().unwrap();
+        let y = ink.iter().map(|p| p.1).min().unwrap();
+        let w = ink.iter().map(|p| p.0 - x).max().unwrap();
+        let h = ink.iter().map(|p| p.1 - y).max().unwrap();
+        let k = 43. / w.max(h).max(1) as f64;
+        let mut mask = vec![false; W * W];
+        for (u, v) in ink {
+            let xx = (23.5 + ((u - x) as f64 - w as f64 / 2.) * k).round() as usize;
+            let yy = (23.5 + ((v - y) as f64 - h as f64 / 2.) * k).round() as usize;
+            mask[yy * W + xx] = true;
+        }
+        Ok(mask)
+    }
+}
+impl PhotoOptions {
+    pub fn is_ink(&self, [grey, alpha]: [u8; 2]) -> bool {
+        alpha >= 128
+            && if self.dark {
+                grey > self.threshold
+            } else {
+                grey < self.threshold
+            }
     }
 }
 
@@ -557,4 +642,196 @@ fn solve(slots: &[Spool], stock: &[Spool], rules: RackRules) -> Result<(Vec<Spoo
         .into_iter()
         .map(|i| (stock[assign[i]].clone(), cost[i][assign[i]]))
         .unzip())
+}
+
+/// One needle that needs another thread before sewing.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Swap {
+    pub needle: u8,
+    pub old: Option<Spool>,
+    pub new: Spool,
+}
+/// A rack that can sew the design, and which needle sews each segment.
+#[derive(Debug)]
+pub struct Rethread {
+    pub stock: Vec<Spool>,
+    pub swaps: Vec<Swap>,
+    pub threads: Vec<Spool>,
+    pub delta: Vec<f64>,
+}
+/// Keep as many threaded needles as possible and list the rest to rethread.
+/// Each distinct thread gets its own needle. A needle counts as usable when
+/// it meets the rules and its colour is within the limit.
+pub fn rethread(
+    slots: &[Spool],
+    stock: &[Spool],
+    rules: RackRules,
+    limit: f64,
+) -> Result<Rethread> {
+    ensure!(
+        (1..=1000).contains(&slots.len())
+            && (1..=15).contains(&stock.len())
+            && limit.is_finite()
+            && limit >= 0.,
+        "請先提供色段與 1–15 針位"
+    );
+    let mut threaded: [Option<&Spool>; 16] = [None; 16];
+    for t in stock {
+        ensure!(
+            (1..=15).contains(&t.needle) && threaded[t.needle as usize].is_none() && t.valid(),
+            "針位重複或無效"
+        );
+        threaded[t.needle as usize] = Some(t);
+    }
+    // Pinned threads first, so an unpinned segment of the same thread joins them.
+    let same = |a: &Spool, b: &Spool| {
+        a.rgb == b.rgb
+            && (!rules.material || a.material == b.material)
+            && (!rules.weight || a.weight == b.weight)
+    };
+    let pin = |s: &Spool| if rules.fixed { s.needle as usize } else { 0 };
+    let mut wanted: Vec<&Spool> = Vec::new();
+    for fixed in [true, false] {
+        for s in slots.iter().filter(|s| (pin(s) != 0) == fixed) {
+            if !wanted
+                .iter()
+                .any(|w| same(w, s) && (!fixed || pin(w) == pin(s)))
+            {
+                ensure!(
+                    !fixed || wanted.iter().all(|w| pin(w) != pin(s)),
+                    "針 {} 固定給兩種不同繡線，請先調整原針位",
+                    s.needle
+                );
+                wanted.push(s);
+            }
+        }
+    }
+    let n = wanted.len();
+    ensure!(
+        n <= 15,
+        "共 {n} 種繡線，超過 15 針。請合併相近線色，或按換色分檔。"
+    );
+    let mut pinned = [false; 16];
+    for w in &wanted {
+        pinned[pin(w)] = true;
+    }
+    pinned[0] = false;
+    let price = |w: &Spool, needle: usize| -> Option<f64> {
+        let t = threaded[needle]?;
+        let own = pin(w) == needle || (pin(w) == 0 && !pinned[needle]);
+        let d = delta_e2000(rgb_to_lab(w.rgb), rgb_to_lab(t.rgb));
+        (own && rules.compatible(w, t) && d <= limit).then_some(d)
+    };
+    // Every skipped thread costs more than any sum of colour differences.
+    const SKIP: f64 = 1e6;
+    let full = 1usize << 15;
+    let mut cost = vec![f64::INFINITY; full];
+    cost[0] = 0.;
+    let mut back = Vec::with_capacity(n);
+    for w in &wanted {
+        let mut next = vec![f64::INFINITY; full];
+        let mut from = vec![0u8; full];
+        for mask in (0..full).filter(|&m| cost[m].is_finite()) {
+            if cost[mask] + SKIP < next[mask] {
+                next[mask] = cost[mask] + SKIP;
+                from[mask] = 0;
+            }
+            for needle in 1..=15 {
+                let bit = 1 << (needle - 1);
+                if mask & bit == 0
+                    && let Some(d) = price(w, needle)
+                    && cost[mask] + d < next[mask | bit]
+                {
+                    next[mask | bit] = cost[mask] + d;
+                    from[mask | bit] = needle as u8;
+                }
+            }
+        }
+        back.push(from);
+        cost = next;
+    }
+    let mut mask = (0..full)
+        .min_by(|&a, &b| cost[a].total_cmp(&cost[b]))
+        .unwrap();
+    let mut place = vec![0; n];
+    for i in (0..n).rev() {
+        place[i] = back[i][mask] as usize;
+        if place[i] != 0 {
+            mask ^= 1 << (place[i] - 1);
+        }
+    }
+    // Empty needles before used ones, so the fewest threads are taken off.
+    let mut taken = pinned;
+    for &p in &place {
+        taken[p] = true;
+    }
+    let mut free: Vec<usize> = (1..=15).filter(|&k| !taken[k]).collect();
+    free.sort_by_key(|&k| threaded[k].is_some());
+    let mut free = free.into_iter();
+    let mut rack: Vec<Spool> = stock.to_vec();
+    let mut swaps = Vec::new();
+    for (w, spot) in wanted.iter().zip(&mut place) {
+        if *spot != 0 {
+            continue;
+        }
+        let needle = match pin(w) {
+            0 => free.next().context("沒有可換線的針位，請改用逐色最近")?,
+            fixed => fixed,
+        };
+        *spot = needle;
+        let mut new = (*w).clone();
+        new.needle = needle as u8;
+        if new.code.is_empty() {
+            new.code = new.hex().trim_start_matches('#').to_uppercase();
+        }
+        rack.retain(|t| t.needle as usize != needle);
+        rack.push(new.clone());
+        swaps.push(Swap {
+            needle: needle as u8,
+            old: threaded[needle].cloned(),
+            new,
+        });
+    }
+    rack.sort_by_key(|t| t.needle);
+    swaps.sort_by_key(|s| s.needle);
+    let (mut threads, mut delta) = (Vec::new(), Vec::new());
+    for s in slots {
+        let i = wanted
+            .iter()
+            .position(|w| same(w, s) && (pin(s) == 0 || pin(w) == pin(s)))
+            .context("色段對應有誤")?;
+        let t = rack
+            .iter()
+            .find(|t| t.needle as usize == place[i])
+            .context("色段對應有誤")?;
+        delta.push(delta_e2000(rgb_to_lab(s.rgb), rgb_to_lab(t.rgb)));
+        threads.push(t.clone());
+    }
+    Ok(Rethread {
+        stock: rack,
+        swaps,
+        threads,
+        delta,
+    })
+}
+/// The needle table in the layout that `rack` reads.
+pub fn rack_csv(stock: &[Spool]) -> Result<Vec<u8>> {
+    let mut w = csv::WriterBuilder::new()
+        .terminator(csv::Terminator::CRLF)
+        .from_writer("\u{feff}".as_bytes().to_vec());
+    w.write_record(["針位", "品牌", "線號", "色名", "RGB", "材質", "粗細"])?;
+    for t in stock {
+        w.write_record([
+            &t.needle.to_string(),
+            &t.brand,
+            &t.code,
+            &t.name,
+            &t.hex(),
+            &t.material,
+            &t.weight,
+        ])?;
+    }
+    let data = w.into_inner()?;
+    rack(&data).context("針位表含無法重新讀入的文字，請檢查線號與色名")?;
+    Ok(data)
 }

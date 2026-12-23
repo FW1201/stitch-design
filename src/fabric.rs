@@ -217,6 +217,16 @@ pub fn fills(points: &[Point]) -> Vec<std::ops::Range<usize>> {
     result
 }
 
+/// One accepted orientation of a selection, ready to apply.
+pub struct Fitted {
+    pub project: Project,
+    pub angle: f64,
+    pub zoom: f64,
+    /// Sewn width and height in the output direction, in millimetres.
+    pub size: [f64; 2],
+    pub centered: bool,
+}
+
 impl Project {
     /// Size in machine axes after rotation. Each trial is regenerated from
     /// the original, including any line width and rounding on the DST grid.
@@ -364,6 +374,182 @@ impl Project {
                 dims[1]
             ),
         ))
+    }
+    /// Twelve orientations, 15 degrees apart, largest first. Each result is a
+    /// complete project, so the operator chooses by reading direction as well.
+    #[allow(clippy::too_many_arguments)]
+    pub fn fit_angles(
+        &self,
+        ids: &[usize],
+        target: [f64; 2],
+        angle: f64,
+        pivot: usize,
+        redraw: bool,
+        density: bool,
+        center: bool,
+    ) -> Result<Vec<Fitted>> {
+        ensure!(
+            target.iter().all(|v| (0.1..=2000.).contains(v)) && angle.abs() <= 360. && pivot < 9,
+            "請核對可用範圍、定位和角度"
+        );
+        self.sewn_box(ids)?;
+        ensure!(
+            ids.iter()
+                .all(|&i| !self.layers[i].locked && !self.layers[i].hidden),
+            "請解除鎖定並選取可見物件"
+        );
+        let turns: Vec<f64> = (-5..=6)
+            .map(|k| (angle + 15. * k as f64 + 180.).rem_euclid(360.) - 180.)
+            .collect();
+        let threads = std::thread::available_parallelism().map_or(2, |n| n.get().min(6));
+        let mut found = Vec::new();
+        for group in turns.chunks(threads) {
+            found.extend(std::thread::scope(|s| {
+                let jobs: Vec<_> = group
+                    .iter()
+                    .map(|&deg| {
+                        s.spawn(move || {
+                            let try_at = |middle| {
+                                self.fit_turn(ids, target, deg, pivot, [redraw, density], middle)
+                            };
+                            let kept = try_at(false);
+                            let moved = if center { try_at(true) } else { None };
+                            match (kept, moved) {
+                                // Stay in place unless moving is worth it.
+                                (Some(a), Some(b)) if b.zoom > a.zoom + 0.002 => Some(b),
+                                (Some(a), _) => Some(a),
+                                (None, b) => b,
+                            }
+                        })
+                    })
+                    .collect();
+                jobs.into_iter()
+                    .filter_map(|j| j.join().ok().flatten())
+                    .collect::<Vec<_>>()
+            }));
+        }
+        ensure!(
+            !found.is_empty(),
+            "12 個方向皆未找到可用倍率。請核對繡框、夾具禁區、定位與尺寸。"
+        );
+        let far = |a: f64| ((a - angle + 180.).rem_euclid(360.) - 180.).abs();
+        found.sort_by(|a, b| {
+            b.zoom
+                .total_cmp(&a.zoom)
+                .then_with(|| far(a.angle).total_cmp(&far(b.angle)))
+        });
+        Ok(found)
+    }
+    /// Largest accepted scale for one orientation. Start from the outline
+    /// ratio, then walk down, as clamps can leave gaps in the usable sizes.
+    fn fit_turn(
+        &self,
+        ids: &[usize],
+        target: [f64; 2],
+        angle: f64,
+        pivot: usize,
+        [redraw, density]: [bool; 2],
+        middle: bool,
+    ) -> Option<Fitted> {
+        let mut bounds = target.map(|v| (v * 10.).round());
+        if self.profile.angle % 2 == 1 {
+            bounds.swap(0, 1);
+        }
+        let attempt = |zoom: f64| -> Result<(Fitted, f64)> {
+            let mut q = self.clone();
+            q.pivot_shape(ids, [zoom; 2], angle, redraw, density, pivot)?;
+            if middle {
+                q.to_frame_center(ids)?;
+            }
+            let [x, y, u, v] = q.sewn_box(ids)?;
+            let (w, h) = ((u - x) as f64, (v - y) as f64);
+            ensure!((x != u || y != v) && w <= bounds[0] && h <= bounds[1]);
+            q.profile
+                .check_path(&expand(&q.planned(&q.layers)?, q.trim)?, q.hoop)?;
+            let mut size = [w / 10., h / 10.];
+            if self.profile.angle % 2 == 1 {
+                size.swap(0, 1);
+            }
+            let spare = (bounds[0] / w.max(1.)).min(bounds[1] / h.max(1.));
+            let fitted = Fitted {
+                project: q,
+                angle,
+                zoom,
+                size,
+                centered: middle,
+            };
+            Ok((fitted, spare))
+        };
+        let (s, c) = (libm::sin(angle.to_radians()), libm::cos(angle.to_radians()));
+        let mut low = [f64::INFINITY; 2];
+        let mut high = [f64::NEG_INFINITY; 2];
+        for l in ids.iter().map(|&i| &self.layers[i]) {
+            for p in l.points.iter().filter(|p| p.op == Kind::Sew) {
+                let (x, y) = ((p.x + l.x) as f64, (p.y + l.y) as f64);
+                for (k, v) in [x * c - y * s, x * s + y * c].into_iter().enumerate() {
+                    low[k] = low[k].min(v);
+                    high[k] = high[k].max(v);
+                }
+            }
+        }
+        let ratio = (0..2)
+            .map(|k| bounds[k] / (high[k] - low[k]).max(1.))
+            .fold(f64::INFINITY, f64::min);
+        let mut zoom = ratio.clamp(0.2, 3.);
+        let mut best: Option<Fitted> = None;
+        let mut fail = None;
+        // Fixed stitch widths do not grow with the outline, so try to use the rest.
+        for _ in 0..5 {
+            let Ok((q, spare)) = attempt(zoom) else {
+                fail = Some(zoom);
+                break;
+            };
+            best = Some(q);
+            if spare < 1.002 || zoom >= 3. {
+                break;
+            }
+            zoom = (zoom * spare).min(3.);
+        }
+        while best.is_none() && zoom > 0.2 {
+            fail = Some(zoom);
+            zoom = (zoom * 0.93).max(0.2);
+            best = attempt(zoom).ok().map(|v| v.0);
+        }
+        if let (Some(q), Some(mut upper)) = (&mut best, fail) {
+            for _ in 0..6 {
+                let mid = (q.zoom + upper) / 2.;
+                match attempt(mid) {
+                    Ok(v) => *q = v.0,
+                    Err(_) => upper = mid,
+                }
+            }
+        }
+        best
+    }
+    /// Shift the selection so its outline is centred in the sewable area,
+    /// allowing for the mirroring, turning and offset of the output.
+    fn to_frame_center(&mut self, ids: &[usize]) -> Result<()> {
+        let c = &self.profile;
+        if c.center {
+            return Ok(());
+        }
+        let [x, y, u, v] = self.sewn_box(ids)?;
+        let flip = |a: i32, on: bool| if on { -a } else { a };
+        let (mut a, mut b) = (flip((x + u) / 2, c.mirror_x), flip((y + v) / 2, c.mirror_y));
+        for _ in 0..c.angle {
+            (a, b) = (-b, a);
+        }
+        let mut dx = c.frame_center[0] - c.offset[0] - a;
+        let mut dy = c.frame_center[1] - c.offset[1] - b;
+        for _ in 0..c.angle {
+            (dx, dy) = (dy, -dx);
+        }
+        let (dx, dy) = (flip(dx, c.mirror_x), flip(dy, c.mirror_y));
+        for &i in ids {
+            self.layers[i].x += dx;
+            self.layers[i].y += dy;
+        }
+        Ok(())
     }
     /// Pivot indices run from upper left to lower right in screen order.
     pub fn pivot_shape(

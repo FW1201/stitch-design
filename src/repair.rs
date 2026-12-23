@@ -88,6 +88,11 @@ pub fn respace(run: &[Point], mm: f32) -> Result<Vec<Point>> {
 /// Vary the same-side pitch along each rail. The two endpoints on each rail
 /// and the parity of the final crossing remain fixed.
 pub fn graduated(run: &[Point], start: f32, end_pitch: f32) -> Result<Vec<Point>> {
+    let out = spread(run, start, end_pitch)?;
+    rails(&out).context("新間距會造成針列折返或過疏，請縮小調整幅度")?;
+    Ok(out)
+}
+fn spread(run: &[Point], start: f32, end_pitch: f32) -> Result<Vec<Point>> {
     let avg = rails(run)?;
     ensure!(
         [start, end_pitch].iter().all(|v| (0.2..=5.).contains(v)),
@@ -136,8 +141,147 @@ pub fn graduated(run: &[Point], start: f32, end_pitch: f32) -> Result<Vec<Point>
         out.first() == run.first() && out.last() == run.last(),
         "重排後起訖不符"
     );
-    rails(&out).context("新間距會造成針列折返或過疏，請縮小調整幅度")?;
     Ok(out)
+}
+/// Move both rails outwards, or inwards when negative. The first and last
+/// stitch stay, so the neighbouring travel and cut records remain valid.
+pub fn widen(run: &[Point], mm: f32) -> Result<Vec<Point>> {
+    rails(run)?;
+    let out = shifted(run, mm)?;
+    sound(&out, run)?;
+    Ok(out)
+}
+fn shifted(run: &[Point], mm: f32) -> Result<Vec<Point>> {
+    ensure!((-1. ..=1.).contains(&mm), "每側請設 −1 到 1 mm");
+    let n = run.len();
+    // One crossing swings with the needle grid. Average the crossings around
+    // it, always measured from the odd rail to the even one.
+    let across: Vec<[f64; 2]> = (1..n)
+        .map(|i| {
+            let d = delta(run[i - 1], run[i]);
+            if i % 2 == 1 { d } else { d.map(|v| -v) }
+        })
+        .collect();
+    let shift = mm as f64 * 10.;
+    // On a slant, rounding every stitch alike would lose up to a third of a
+    // small amount. Carry the remainder along each rail instead.
+    let mut rest = [[0.; 2]; 2];
+    Ok((0..n)
+        .map(|i| {
+            if i == 0 || i + 1 == n {
+                return run[i];
+            }
+            let near = &across[i.saturating_sub(4)..(i + 4).min(n - 1)];
+            let d = near
+                .iter()
+                .fold([0., 0.], |s, d| [s[0] + d[0], s[1] + d[1]]);
+            let f = if i % 2 == 1 { shift } else { -shift } / norm(d).max(1e-9);
+            let carry = &mut rest[i % 2];
+            let step = [0, 1].map(|k| {
+                let want = d[k] * f + carry[k];
+                carry[k] = want - want.round();
+                want.round() as i32
+            });
+            Point::new(run[i].x + step[0], run[i].y + step[1], Kind::Sew)
+        })
+        .collect())
+}
+/// Every crossing must keep its direction, stay within one DST record and
+/// neither rail may run backwards.
+fn sound(out: &[Point], run: &[Point]) -> Result<()> {
+    match unsound(out, run) {
+        None => Ok(()),
+        Some(i) => anyhow::bail!("第 {} 針附近太窄、太寬或轉折過急，請縮小調整幅度", i + 1),
+    }
+}
+fn unsound(out: &[Point], run: &[Point]) -> Option<usize> {
+    for i in 1..out.len() {
+        let (a, b) = (delta(run[i - 1], run[i]), delta(out[i - 1], out[i]));
+        let far = (out[i].x - out[i - 1].x)
+            .abs()
+            .max((out[i].y - out[i - 1].y).abs());
+        if norm(b) < 4. || far > 121 || dot(a, b) <= 0.5 * norm(a) * norm(b) {
+            return Some(i);
+        }
+        if i >= 2 && dot(delta(run[i - 2], run[i]), delta(out[i - 2], out[i])) < 0. {
+            return Some(i - 1);
+        }
+    }
+    None
+}
+/// How a stretch of satin is to be sewn again.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Recipe {
+    /// Same-side pitch at the start and at the end, in millimetres.
+    Pitch(f32, f32),
+    /// Added to each side, in millimetres.
+    Width(f32),
+}
+impl Recipe {
+    pub fn apply(self, run: &[Point]) -> Result<Vec<Point>> {
+        match self {
+            Self::Pitch(a, b) => graduated(run, a, b),
+            Self::Width(mm) => widen(run, mm),
+        }
+    }
+    /// The same recipe for a part of the original stretch, from and to in 0–1.
+    pub fn part(self, [from, to]: [f32; 2]) -> Self {
+        match self {
+            Self::Pitch(a, b) if a != b => Self::Pitch(a + (b - a) * from, a + (b - a) * to),
+            other => other,
+        }
+    }
+    /// Index in the input next to the first fault, if the recipe fails.
+    fn fault(self, run: &[Point]) -> Option<usize> {
+        let (out, i) = match self {
+            Self::Pitch(a, b) => {
+                let out = spread(run, a, b).ok()?;
+                let mut sign = 0.;
+                let i = out.windows(3).position(|q| match regular(q, sign) {
+                    Some((cross, _)) => {
+                        sign = cross;
+                        false
+                    }
+                    None => true,
+                })? + 1;
+                (out, i)
+            }
+            Self::Width(mm) => {
+                let out = shifted(run, mm).ok()?;
+                let i = unsound(&out, run)?;
+                (out, i)
+            }
+        };
+        let far = |p: &Point| norm(delta(out[i], *p));
+        (0..run.len()).min_by(|&a, &b| far(&run[a]).total_cmp(&far(&run[b])))
+    }
+}
+/// A usable part of a stretch and its share of the original length.
+pub type Part = (Range<usize>, [f32; 2]);
+/// Cut a stretch at each fault and keep the parts the recipe accepts. Stitches
+/// between the parts stay as they are.
+pub fn split_to_fit(run: &[Point], recipe: Recipe) -> Vec<Part> {
+    let total = run.len().max(2) as f32 - 1.;
+    let mut parts = Vec::new();
+    let mut todo = vec![0..run.len()];
+    while let Some(r) = todo.pop() {
+        if r.len() < 8 {
+            continue;
+        }
+        let share = [r.start as f32 / total, (r.end - 1) as f32 / total];
+        let part = recipe.part(share);
+        let input = &run[r.clone()];
+        if part.apply(input).is_ok() {
+            parts.push((r, share));
+            continue;
+        }
+        let Some(i) = part.fault(input) else { continue };
+        let cut = r.start + i.clamp(1, r.len() - 1);
+        // Later part first, so the parts come out in sewing order.
+        todo.push(cut..r.end);
+        todo.push(r.start..cut);
+    }
+    parts
 }
 pub fn outline(run: &[Point]) -> Result<Vec<u8>> {
     rails(run)?;
@@ -281,18 +425,56 @@ impl Layer {
         end_pitch: f32,
         fill: Option<(f32, bool)>,
     ) -> Result<Self> {
+        let mut result = self.resew(ranges, |_, input| {
+            if let Some((step, stagger)) = fill {
+                crate::fabric::Rows::detect(input).and_then(|rows| rows.rebuild(mm, step, stagger))
+            } else {
+                graduated(input, mm, end_pitch)
+            }
+        })?;
+        let label = if fill.is_some() {
+            "填繡列距"
+        } else {
+            "包針同側"
+        };
+        result.note = if mm == end_pitch {
+            format!("共重排 {} 段 · {label}目標 {mm:.2} mm", ranges.len())
+        } else {
+            format!(
+                "共重排 {} 段包針 · 同側 {mm:.2} → {end_pitch:.2} mm",
+                ranges.len()
+            )
+        };
+        Ok(result)
+    }
+    /// Refit parts of satin columns, each with its share of the recipe.
+    pub fn refit_parts(&self, parts: &[Part], recipe: Recipe) -> Result<Self> {
+        let ranges: Vec<_> = parts.iter().map(|p| p.0.clone()).collect();
+        let mut result = self.resew(&ranges, |i, input| recipe.part(parts[i].1).apply(input))?;
+        let n = parts.len();
+        result.note = match recipe {
+            Recipe::Pitch(a, b) if a == b => format!("共重排 {n} 段 · 包針同側目標 {a:.2} mm"),
+            Recipe::Pitch(a, b) => format!("共重排 {n} 段包針 · 同側 {a:.2} → {b:.2} mm"),
+            Recipe::Width(mm) => format!(
+                "共{} {n} 段包針 · 每側 {:.2} mm",
+                if mm < 0. { "收窄" } else { "加寬" },
+                mm.abs()
+            ),
+        };
+        Ok(result)
+    }
+    fn resew(
+        &self,
+        ranges: &[Range<usize>],
+        make: impl Fn(usize, &[Point]) -> Result<Vec<Point>>,
+    ) -> Result<Self> {
         ensure!(!self.locked && !ranges.is_empty(), "請選取未鎖定物件的針段");
         let mut output = Vec::new();
         let mut cursor = 0;
         for (i, r) in ranges.iter().enumerate() {
             let input = self.points.get(r.clone()).context("範圍超出來源")?;
             ensure!(cursor <= r.start, "針段重疊或次序有誤");
-            let next = if let Some((step, stagger)) = fill {
-                crate::fabric::Rows::detect(input).and_then(|rows| rows.rebuild(mm, step, stagger))
-            } else {
-                graduated(input, mm, end_pitch)
-            }
-            .map_err(|e| anyhow::anyhow!("第 {} 段 · {e}", i + 1))?;
+            let next = make(i, input).map_err(|e| anyhow::anyhow!("第 {} 段 · {e}", i + 1))?;
             ensure!(
                 input.first() == next.first() && input.last() == next.last(),
                 "起訖不符"
@@ -311,19 +493,6 @@ impl Layer {
         result.points = output;
         result.modified = true;
         result.reusable = false;
-        let label = if fill.is_some() {
-            "填繡列距"
-        } else {
-            "包針同側"
-        };
-        result.note = if mm == end_pitch {
-            format!("共重排 {} 段 · {label}目標 {mm:.2} mm", ranges.len())
-        } else {
-            format!(
-                "共重排 {} 段包針 · 同側 {mm:.2} → {end_pitch:.2} mm",
-                ranges.len()
-            )
-        };
         Ok(result)
     }
     pub fn restore_dst(&self) -> Result<Self> {

@@ -1,5 +1,5 @@
 //! All reports consume the same expanded event stream as the writer.
-use crate::{dst::*, production::*};
+use crate::{dst::*, model::Layer, production::*};
 use anyhow::{Result, ensure};
 use std::fmt::Write;
 #[derive(Clone, Default, Debug)]
@@ -296,5 +296,165 @@ pub fn card(
         c.setup_secs,
         c.exchange_secs
     )?;
+    Ok(html.into_bytes())
+}
+
+/// What the operator does while the machine stands still.
+pub const TASKS: [&str; 7] = [
+    "換料或檢查",
+    "放上裁片並對齊定位線",
+    "確認固定，修剪多餘布邊",
+    "放上泡棉",
+    "撕除泡棉",
+    "黏貼亮片或配件",
+    "更換繡線",
+];
+/// Suggested stops for objects made by the applique tool: after which colour
+/// section to stop, and the entry in `TASKS`.
+pub fn applique_stops(layers: &[Layer]) -> Vec<(usize, usize)> {
+    let mut stops: Vec<(usize, usize)> = Vec::new();
+    let mut section = 0;
+    for l in layers.iter().filter(|l| !l.points.is_empty()) {
+        if section == 0 || l.color {
+            section += 1;
+        }
+        section += l.parts() - 1;
+        let task = if l.name.starts_with("貼布 · 定位") {
+            1
+        } else if l.name.starts_with("貼布 · 固定") {
+            2
+        } else {
+            continue;
+        };
+        match stops.last_mut() {
+            Some(last) if last.0 == section => last.1 = task,
+            _ => stops.push((section, task)),
+        }
+    }
+    stops
+}
+/// A printable work sheet for the manual stops. A DST only holds colour
+/// changes, so the stops themselves are set on the machine panel.
+pub fn steps(
+    v: &[Point],
+    slots: &[Spool],
+    code: &str,
+    trim: usize,
+    c: &Profile,
+    stops: &[(usize, usize)],
+) -> Result<Vec<u8>> {
+    let info = inspect(v, trim, c);
+    let s = stats(v);
+    let n = info.sections.len();
+    ensure!(s.stitches > 0 && n == slots.len(), "請先完成作品配線");
+    ensure!(
+        !stops.is_empty()
+            && stops.windows(2).all(|q| q[0].0 < q[1].0)
+            && stops
+                .iter()
+                .all(|q| (1..n).contains(&q.0) && q.1 < TASKS.len()),
+        "請依序選擇停機位置與動作"
+    );
+    let [right, left, top, bottom] = s.bounds;
+    let view = format!(
+        "{} {} {} {}",
+        -left - 20,
+        -top - 20,
+        left + right + 40,
+        top + bottom + 40
+    );
+    // One path for each colour section.
+    let mut paths = vec![String::new()];
+    let (mut x, mut y) = (0, 0);
+    for p in v {
+        match p.op {
+            Kind::Sew => write!(paths.last_mut().unwrap(), "M{x} {}L{} {}", -y, p.x, -p.y)?,
+            Kind::Color => paths.push(String::new()),
+            _ => {}
+        }
+        (x, y) = (p.x, p.y);
+    }
+    ensure!(paths.len() == n, "色段數不符");
+    let list = |a: usize, b: usize| {
+        if a == b {
+            format!("第 {a} 色段")
+        } else {
+            format!("第 {a}–{b} 色段")
+        }
+    };
+    let panel = stops
+        .iter()
+        .map(|q| q.0.to_string())
+        .collect::<Vec<_>>()
+        .join("、");
+    let mut html = format!(
+        r#"<!doctype html><html lang="zh-Hant-TW"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>停機步驟表 · {0}</title><style>body{{max-width:960px;margin:24px auto;padding:0 14px;color:#143137;font:16px/1.65 system-ui,"PingFang TC","Microsoft JhengHei",sans-serif;overflow-wrap:anywhere}}header{{border-top:6px solid #147b78}}h1{{font-size:26px;margin:.5em 0 .2em}}section{{display:grid;grid-template-columns:300px 1fr;gap:20px;border-top:1px solid #adc2c6;padding:16px 0;break-inside:avoid}}svg{{width:100%;height:190px;background:#f4f8f8;border:1px solid #c9dcd8;print-color-adjust:exact}}h2{{font-size:19px;margin:0 0 .3em}}p{{margin:.25em 0}}.do{{border-left:5px solid #b85c12;padding:.35em .8em;margin-top:.6em;font-weight:650}}.warn{{border:2px solid #b85c12;border-radius:8px;padding:.6em 1em}}@media(max-width:640px){{section{{display:block}}}}</style><header><h1>停機步驟表　{0}</h1><p>{1}　·　{2} 落針　·　{3} 色段　·　{4} 次停機</p></header><p class="warn"><b>請在機台面板設定停機：第 {panel} 色段結束後。</b><br>DST 只記錄換色，不含停機指令。換色後是否停車由面板設定決定，請先空車核對。</p>"#,
+        escape(code),
+        escape(&c.title),
+        s.stitches,
+        n,
+        stops.len()
+    );
+    let mut first = 1;
+    let mut sewn = 0;
+    for (i, stop) in stops
+        .iter()
+        .map(|&(a, b)| (a, Some(b)))
+        .chain([(n, None)])
+        .enumerate()
+    {
+        let (last, task) = stop;
+        let part = &info.sections[first - 1..last];
+        let count: usize = part.iter().map(|q| q.stitches).sum();
+        write!(
+            html,
+            r#"<section><svg viewBox="{view}" role="img" aria-label="步驟 {} 針路">"#,
+            i + 1
+        )?;
+        for (k, path) in paths[..last].iter().enumerate() {
+            let now = k + 1 >= first;
+            write!(
+                html,
+                r#"<path fill="none" stroke="{}" stroke-width="{}" d="{path}"/>"#,
+                if now { "#0b6b67" } else { "#b9c8c8" },
+                if now { 2.2 } else { 1.2 }
+            )?;
+        }
+        write!(
+            html,
+            "</svg><div><h2>步驟 {}　{}</h2>",
+            i + 1,
+            list(first, last)
+        )?;
+        for t in &slots[first - 1..last] {
+            write!(
+                html,
+                "<p><span style='color:{}'>●</span> 針 {}　{}</p>",
+                t.hex(),
+                needle(t),
+                escape(format!("{} {} {}", t.brand, t.code, t.name).trim())
+            )?;
+        }
+        write!(
+            html,
+            "<p>本步 {count} 針，累計第 {} 至 {} 針。</p>",
+            sewn + 1,
+            sewn + count
+        )?;
+        sewn += count;
+        if let Some(task) = task {
+            write!(
+                html,
+                "<p class=do>☐ 停機　{}　→　下一步用針 {}</p>",
+                TASKS[task],
+                needle(&slots[last])
+            )?;
+        } else {
+            html.push_str("<p class=do>☐ 完成，取下前核對成品</p>");
+        }
+        html.push_str("</div></section>");
+        first = last + 1;
+    }
+    html.push_str("<p>停機期間請勿移動繡框或原點。裁片、泡棉與配件不可碰到針桿與壓腳，重新啟動前先核對針位。本表由設計資料產生，尚未經實機驗證。</p></html>");
     Ok(html.into_bytes())
 }
