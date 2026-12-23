@@ -350,3 +350,96 @@ pub fn split_at(
     };
     Ok([trim(range.start..boundary)?, trim(boundary..range.end)?])
 }
+
+pub struct FontMerge {
+    base: Alphabet,
+    extra: Alphabet,
+    pub conflicts: Vec<(char, bool)>,
+    pub additions: usize,
+}
+impl FontMerge {
+    pub fn inspect(first: &[u8], second: &[u8]) -> Result<Self> {
+        let parse = |data: &[u8]| -> Result<Alphabet> {
+            ensure!(data.len() <= 25_000_000, "單份字庫上限 25 MB");
+            let bytes = data
+                .strip_prefix(b"STF1\n")
+                .or_else(|| data.strip_prefix(b"STF2\n"))
+                .context("請選 Stitch Design 字庫")?;
+            let font: Alphabet = serde_json::from_slice(bytes)?;
+            ensure!(!font.letters.is_empty(), "空字庫");
+            for (ch, points) in &font.letters {
+                ensure!(
+                    !ch.is_control()
+                        && !ch.is_whitespace()
+                        && points.len() <= MAX
+                        && points.iter().any(|q| q.op == Kind::Sew)
+                        && points
+                            .iter()
+                            .all(|q| q.x.unsigned_abs() <= 99999 && q.y.unsigned_abs() <= 99999)
+                        && (-50.0..=50.).contains(font.baseline.get(ch).unwrap_or(&0.))
+                        && (25.0..=300.).contains(font.widths.get(ch).unwrap_or(&100.)),
+                    "字形或排版參數無效「{ch}」"
+                );
+            }
+            Ok(font)
+        };
+        let base = parse(first)?;
+        let extra = parse(second)?;
+        let conflicts: Vec<_> = extra
+            .letters
+            .keys()
+            .filter(|c| base.letters.contains_key(c))
+            .map(|&c| (c, false))
+            .collect();
+        let additions = extra.letters.len() - conflicts.len();
+        Ok(Self {
+            base,
+            extra,
+            conflicts,
+            additions,
+        })
+    }
+    pub fn open(first: &std::path::Path, second: &std::path::Path) -> Result<Self> {
+        for p in [first, second] {
+            let meta = std::fs::metadata(p)?;
+            ensure!(
+                meta.is_file() && meta.len() <= 25_000_000,
+                "請選取不超過 25 MB 的字庫"
+            );
+        }
+        Self::inspect(&std::fs::read(first)?, &std::fs::read(second)?)
+    }
+    pub fn comparison(&self, ch: char) -> Option<[&[Point]; 2]> {
+        Some([self.base.letters.get(&ch)?, self.extra.letters.get(&ch)?])
+    }
+    pub fn export(&self) -> Result<Vec<u8>> {
+        let mut output = Alphabet {
+            letters: BTreeMap::new(),
+            baseline: BTreeMap::new(),
+            widths: BTreeMap::new(),
+        };
+        for source in [&self.base, &self.extra] {
+            for (&ch, pts) in &source.letters {
+                if output.letters.contains_key(&ch)
+                    && !self
+                        .conflicts
+                        .binary_search_by_key(&ch, |k| k.0)
+                        .is_ok_and(|i| self.conflicts[i].1)
+                {
+                    continue;
+                }
+                output.letters.insert(ch, pts.clone());
+                output
+                    .baseline
+                    .insert(ch, *source.baseline.get(&ch).unwrap_or(&0.));
+                output
+                    .widths
+                    .insert(ch, *source.widths.get(&ch).unwrap_or(&100.));
+            }
+        }
+        let mut out = b"STF2\n".to_vec();
+        serde_json::to_writer(&mut out, &output)?;
+        ensure!(out.len() <= 25_000_000, "合併後超過 25 MB");
+        Ok(out)
+    }
+}

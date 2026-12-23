@@ -208,6 +208,23 @@ impl Studio {
                 "依 {:.1}° 和{}定位等比例試算，取代上方縮放值。",
                 state.angle, labels[self.bench.pivot]
             ));
+            if tool(ui, "rotl", "比較原角與左轉 90°")
+                .on_hover_text("按輸出方向比較兩個角度。若超框或碰到夾具，逐步縮小後再試。")
+                .clicked()
+            {
+                let box_mm = state.fit.map(|n| n - 2. * state.inset);
+                let source = self.p.clone();
+                let set = ids.clone();
+                let (angle, pivot, regenerate, density) = (
+                    state.angle,
+                    self.bench.pivot,
+                    self.bench.regenerate,
+                    self.bench.density,
+                );
+                self.bench.review = Some(assist::Review::compare_frames(move || {
+                    source.fit_frame(&set, box_mm, angle, pivot, regenerate, density)
+                }));
+            }
             if tool(ui, "find", "試算放入範圍").clicked() {
                 let box_mm = state.fit.map(|n| n - 2. * state.inset);
                 let result = self

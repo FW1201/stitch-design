@@ -113,6 +113,14 @@ mod ui_smoke {
             r.a.chosen = 0;
             r.a.confirmed = true;
             r.a.bench.review = Some(assist::Review::columns(&r.a.p.layers[0]));
+            r.click("漸變密度", false);
+            r.click("交換疏密", false);
+            r.click("只勾選可重排段", false);
+            r.click("試算勾選段落", false);
+            assert!(r.frame(vec![]).iter().any(|(s, _)| s == "確認套用，可復原"));
+            r.click("交換疏密", false);
+            assert!(!r.frame(vec![]).iter().any(|(s, _)| s == "確認套用，可復原"));
+            r.click("漸變密度", false);
             r.click("試算勾選段落", false);
             assert_eq!(r.a.p.layers[0].points, pts);
             r.click("清除", false);
@@ -193,6 +201,10 @@ mod ui_smoke {
                 rack_match(&r.a.p, &stock).unwrap(),
                 stock,
             ));
+            r.click("配線條件", false);
+            r.click("固定原針位", false);
+            r.click("同材質", false);
+            r.click("同粗細", false);
             r.click("不同色分針", false);
             r.click("全選", false);
             r.click("套用勾選色段", false);

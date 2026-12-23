@@ -60,7 +60,7 @@ impl Studio {
     }
     pub(super) fn recovery_ui(&mut self, ui: &mut Ui) {
         ui.collapsing("舊檔與字庫轉入", |ui| {
-            if tool(ui,"find","舊檔與 DST 圖形核對").on_hover_text("先選舊檔，再選 1–60 份 DST。僅可讀灰階縮圖支援相似排序。").clicked()
+            if tool(ui,"find","舊檔與 DST 圖形核對").on_hover_text("先選舊檔，再選 1–60 份 DST。可用舊檔縮圖或另選 PNG／JPEG 比對。").clicked()
                 && let Some(old)=FileDialog::new().set_title("選取一份 PFD 或 PXP").add_filter("舊檔",&["pfd","pxp"]).pick_file()
                 && let Some(files)=FileDialog::new().set_title("選取待比對的 DST").add_filter("DST",&["dst"]).pick_files(){
                     self.bench.comparison=Some(picker::Picker::start(old,files));
@@ -109,6 +109,14 @@ impl Studio {
             ui.separator();
             if let Some(l)=self.p.layers.get(self.chosen) && tool(ui,"text","整張字樣轉字庫").on_hover_text("將目前物件按換色或剪線分字").clicked(){
                 self.bench.review=Some(assist::Review::sampler(l));
+            }
+            if tool(ui,"layers","合併兩份開放字庫").on_hover_text("先選主字庫，再選補充字庫。重複字可逐字預覽，另存新檔。").clicked()
+                && let Some(first)=FileDialog::new().set_title("選擇主字庫").add_filter("開放字庫",&["stitchfont"]).pick_file()
+                && let Some(second)=FileDialog::new().set_title("選擇補充字庫").add_filter("開放字庫",&["stitchfont"]).pick_file(){
+                match stitch_design::glyph::FontMerge::open(&first,&second){
+                    Ok(m)=>self.bench.merge=Some((m,0)),
+                    Err(e)=>self.status=format!("字庫無法合併 · {e:#}"),
+                }
             }
             ui.small("多選已授權的單字單色 DST。");
             ui.small("如「山.DST」或「U+5C71.DST」。");

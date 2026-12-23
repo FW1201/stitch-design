@@ -270,6 +270,101 @@ impl Project {
         }
         anyhow::bail!("無法在 20–300% 範圍內放入指定尺寸，請檢查角度、針寬與留白")
     }
+    /// Compare two orientations after full routing, including the actual frame
+    /// and clamp exclusions. Probe from large to small, without assuming that
+    /// fitting the frame is monotonic in the presence of clamps or a side pivot.
+    pub fn fit_frame(
+        &self,
+        ids: &[usize],
+        target: [f64; 2],
+        angle: f64,
+        pivot: usize,
+        redraw: bool,
+        density: bool,
+    ) -> Result<(Project, String)> {
+        ensure!(
+            target.iter().all(|v| (0.1..=2000.).contains(v)) && angle.abs() <= 360. && pivot < 9,
+            "請核對可用範圍、定位和角度"
+        );
+        self.sewn_box(ids)?;
+        ensure!(
+            ids.iter()
+                .all(|&i| !self.layers[i].locked && !self.layers[i].hidden),
+            "請解除鎖定並選取可見物件"
+        );
+        let mut best: Option<(Project, f64, f64)> = None;
+        let mut notes = Vec::new();
+        let rotated = if angle > 270. {
+            angle - 270.
+        } else {
+            angle + 90.
+        };
+        for deg in [angle, rotated] {
+            let mut bounds = target;
+            if self.profile.angle % 2 == 1 {
+                bounds.swap(0, 1);
+            }
+            let attempt = |z: f64| -> Result<Project> {
+                let mut q = self.clone();
+                q.pivot_shape(ids, [z; 2], deg, redraw, density, pivot)?;
+                let [x, y, u, v] = q.sewn_box(ids)?;
+                ensure!(
+                    (x != u || y != v)
+                        && (u - x) as f64 <= (bounds[0] * 10.).round()
+                        && (v - y) as f64 <= (bounds[1] * 10.).round(),
+                    "超出指定範圍"
+                );
+                q.profile
+                    .check_path(&expand(&q.planned(&q.layers)?, q.trim)?, q.hoop)?;
+                Ok(q)
+            };
+            let mut upper = 3.;
+            let mut found = None;
+            for i in 0..=14 {
+                let mut lower = (3. - 0.2 * i as f64).max(0.2);
+                if let Ok(mut q) = attempt(lower) {
+                    if i > 0 {
+                        for _ in 0..7 {
+                            let mid = (lower + upper) / 2.;
+                            if let Ok(p) = attempt(mid) {
+                                q = p;
+                                lower = mid;
+                            } else {
+                                upper = mid;
+                            }
+                        }
+                    }
+                    found = Some((q, lower));
+                    break;
+                }
+                upper = lower;
+            }
+            if let Some((q, z)) = found {
+                notes.push(format!("{deg:.1}° 約 {:.1}%", z * 100.));
+                if best.as_ref().is_none_or(|b| z > b.1) {
+                    best = Some((q, z, deg));
+                }
+            } else {
+                notes.push(format!("{deg:.1}° 未找到可用倍率"));
+            }
+        }
+        let (q, _, deg) = best
+            .context("兩個方向皆未找到可用倍率。請核對繡框、夾具禁區、定位與尺寸，或手動試算。")?;
+        let [x, y, u, v] = q.sewn_box(ids)?;
+        let mut dims = [(u - x) as f64 / 10., (v - y) as f64 / 10.];
+        if self.profile.angle % 2 == 1 {
+            dims.swap(0, 1);
+        }
+        Ok((
+            q,
+            format!(
+                "{}　·　採用 {deg:.1}°\n輸出方向 {:.1} × {:.1} mm，請核對文字朝向",
+                notes.join(" ／ "),
+                dims[0],
+                dims[1]
+            ),
+        ))
+    }
     /// Pivot indices run from upper left to lower right in screen order.
     pub fn pivot_shape(
         &mut self,
@@ -450,25 +545,31 @@ fn inside(ring: &Ring, [x, y]: [i32; 2]) -> bool {
     }
     odd
 }
-fn check_holes(rings: &[Ring]) -> Result<()> {
+/// Each bit records a containing contour. Compare the entire ancestry after
+/// offsetting, since two rings can switch places without crossing at the end.
+fn ancestry(rings: &[Ring]) -> Result<Vec<u16>> {
     ensure!(
         rings.iter().map(Vec::len).sum::<usize>() <= 4096,
         "輪廓共用節點上限為 4096"
     );
+    let mut parents = vec![0u16; rings.len()];
     for i in 1..rings.len() {
-        let hole = &rings[i];
-        ensure!(
-            disjoint(&rings[0], hole) && inside(&rings[0], hole[0]),
-            "第 {i} 孔越界或碰到外框，請核對外框順序與包邊寬度"
-        );
-        for (j, other) in rings.iter().enumerate().take(i).skip(1) {
+        for j in 0..i {
             ensure!(
-                disjoint(other, hole) && !inside(other, hole[0]) && !inside(hole, other[0]),
-                "第 {j}、{i} 孔相碰或巢狀，請分開孔位"
+                disjoint(&rings[i], &rings[j]),
+                "輪廓 {} 與 {} 相碰，請拉開或縮小包邊",
+                j + 1,
+                i + 1
             );
+            if inside(&rings[j], rings[i][0]) {
+                parents[i] |= 1 << j;
+            } else if inside(&rings[i], rings[j][0]) {
+                parents[j] |= 1 << i;
+            }
         }
+        ensure!(parents[i] & 1 == 1, "輪廓 {} 超出首件外框", i + 1);
     }
-    Ok(())
+    Ok(parents)
 }
 impl Applique {
     pub fn make(&self, p: &Project, id: usize) -> Result<(Project, Vec<u8>)> {
@@ -476,6 +577,14 @@ impl Applique {
     }
     /// Keep the sewing order of other objects and use the outer layer's frame.
     pub fn make_set(&self, p: &Project, ids: &[usize]) -> Result<(Project, Vec<u8>)> {
+        self.make_contours(p, ids, false)
+    }
+    pub fn make_contours(
+        &self,
+        p: &Project,
+        ids: &[usize],
+        nested: bool,
+    ) -> Result<(Project, Vec<u8>)> {
         ensure!(
             (1..=13).contains(&ids.len())
                 && ids.windows(2).all(|q| q[0].checked_add(1) == Some(q[1])),
@@ -513,15 +622,24 @@ impl Applique {
             simple(&path)?;
             bases.push(path);
         }
-        check_holes(&bases)?;
+        let parents = ancestry(&bases)?;
+        let depths: Vec<_> = parents.iter().map(|v| v.count_ones()).collect();
+        ensure!(
+            nested || depths.iter().all(|&n| n <= 1),
+            "含孔中裁片，請勾選「允許巢狀裁片」再預覽"
+        );
+        let is_hole = |i: usize| depths[i] % 2 == 1;
         // On a hole the fabric lies outside the ring. Invert both offsets.
         let shifted = |mm: f32| -> Result<Vec<Ring>> {
             let rings = bases
                 .iter()
                 .enumerate()
-                .map(|(i, b)| offset(b, if i == 0 { mm } else { -mm }))
+                .map(|(i, b)| offset(b, if is_hole(i) { -mm } else { mm }))
                 .collect::<Result<Vec<_>>>()?;
-            check_holes(&rings)?;
+            ensure!(
+                ancestry(&rings)? == parents,
+                "偏移造成內外輪廓順序改變，請縮小設定"
+            );
             Ok(rings)
         };
         shifted(-self.width / 2.)?;
@@ -553,7 +671,8 @@ impl Applique {
                 s.keep_properties(l);
                 s.name = ["貼布 · 定位", "貼布 · 固定", "貼布 · 包邊"][i].into();
                 if j > 0 {
-                    s.name.push_str(&format!(" · 孔 {j}"));
+                    let role = if is_hole(j) { "孔" } else { "內片" };
+                    s.name.push_str(&format!(" · {role} {j}"));
                 }
                 if i != 0 || j != 0 {
                     s.color = i != 0 && j == 0;
@@ -573,14 +692,19 @@ impl Applique {
         let w = cut.iter().map(|v| v[0] - x).max().unwrap();
         let h = cut.iter().map(|v| y - v[1]).max().unwrap();
         let mut polygons = String::new();
-        for cut in cuts {
+        // Inner profiles first so an outer cut never detaches an unfinished piece.
+        let mut order: Vec<usize> = (0..cuts.len()).collect();
+        order.sort_by_key(|&i| std::cmp::Reverse(depths[i]));
+        for i in order {
+            let cut = &cuts[i];
+            let role = if is_hole(i) { "hole" } else { "piece" };
             let points = cut
                 .iter()
                 .map(|v| format!("{},{}", v[0] - x, y - v[1]))
                 .collect::<Vec<_>>()
                 .join(" ");
             polygons.push_str(&format!(
-                r#"<polygon points="{points}" fill="none" stroke="black" stroke-width="1"/>"#
+                r#"<polygon points="{points}" id="{role}-{i}" data-depth="{}" fill="none" stroke="black" stroke-width="1"/>"#,depths[i]
             ));
         }
         let svg = format!(

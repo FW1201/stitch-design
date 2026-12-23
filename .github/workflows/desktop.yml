@@ -59,6 +59,12 @@ jobs:
           name: studio10-${{ matrix.os }}
           path: work/Studio10/*.DST
           if-no-files-found: error
+      - run: cargo run --release --locked --example studio11
+      - uses: actions/upload-artifact@v4
+        with:
+          name: studio11-${{ matrix.os }}
+          path: work/Studio11/*.DST
+          if-no-files-found: error
       - if: runner.os == 'macOS'
         run: bash scripts/package-mac.sh
       - if: runner.os == 'Windows'
@@ -96,7 +102,13 @@ jobs:
       - uses: actions/download-artifact@v4
         with:
           pattern: studio10-*
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: studio11-*
       - run: |
+          for name in BANDS RAMP11 FRAME11 INSERT; do
+            cmp "studio11-macos-latest/$name.DST" "studio11-windows-latest/$name.DST"
+          done
           for name in DUO HOLE10 ROWS10; do
             cmp "studio10-macos-latest/$name.DST" "studio10-windows-latest/$name.DST"
           done

@@ -6,6 +6,11 @@ pub(super) struct Picker {
     rx: Receiver<Result<Comparison>>,
     data: Option<Comparison>,
     index: usize,
+    photo: Option<PathBuf>,
+    dirty: bool,
+    dark: bool,
+    threshold: u8,
+    err: String,
     agreed: bool,
 }
 impl Picker {
@@ -14,6 +19,11 @@ impl Picker {
             rx: std::sync::mpsc::channel().1,
             data: Some(data),
             index: 0,
+            photo: None,
+            dirty: false,
+            dark: false,
+            threshold: 150,
+            err: String::new(),
             agreed: false,
         }
     }
@@ -26,6 +36,11 @@ impl Picker {
             rx,
             data: None,
             index: 0,
+            photo: None,
+            dirty: false,
+            dark: false,
+            threshold: 150,
+            err: String::new(),
             agreed: false,
         }
     }
@@ -87,7 +102,7 @@ impl Studio {
                     close = symbol(ui, "x", "取消返回").clicked();
                 });
             });
-            let Some(data) = &d.data else {
+            let Some(data) = &mut d.data else {
                 ui.spinner();
                 ui.label("正在整理選取檔案…");
                 return;
@@ -105,6 +120,56 @@ impl Studio {
                         .truncate(),
                     )
                     .on_hover_text(&data.source);
+                    ui.collapsing("外部參考圖 · PNG／JPEG", |ui| {
+                        ui.small("適用缺少縮圖的 PXP 或 PFD。先裁掉畫面工具列及留白以外的雜物。");
+                        ui.horizontal_wrapped(|ui| {
+                            let mut refresh = false;
+                            if ui.button("選取參考圖").clicked()
+                                && let Some(path) = FileDialog::new()
+                                    .add_filter("圖片", &["png", "jpg", "jpeg"])
+                                    .pick_file()
+                            {
+                                d.photo = Some(path);
+                                refresh = true;
+                            }
+                            if ui.checkbox(&mut d.dark, "深色底").changed() {
+                                d.dirty = d.photo.is_some();
+                                d.agreed = false;
+                            }
+                            ui.label("閾值");
+                            if val(ui, &mut d.threshold, 1, 254, 1., "") {
+                                d.dirty = d.photo.is_some();
+                                d.agreed = false;
+                            }
+                            refresh |= ui
+                                .add_enabled(d.photo.is_some(), Button::new("重算"))
+                                .clicked();
+                            if ui.button("還原舊檔").clicked() {
+                                data.use_original();
+                                d.photo = None;
+                                d.dirty = false;
+                                d.agreed = false;
+                                d.index = 0;
+                                d.err.clear();
+                            }
+                            if refresh && let Some(path) = &d.photo {
+                                d.dirty = false;
+                                d.agreed = false;
+                                d.index = 0;
+                                d.err.clear();
+                                if let Err(e) = data.use_photo(path.clone(), d.dark, d.threshold) {
+                                    d.err = format!("沒有套用新參考圖 · {e}");
+                                    data.use_original();
+                                }
+                            }
+                        });
+                        if !d.err.is_empty() {
+                            ui.colored_label(warn(ui), &d.err);
+                        }
+                    });
+                    if let Some(name) = data.photo_name() {
+                        ui.add(Label::new(format!("已套用外圖 · {name}")).truncate());
+                    }
                     if data.mask.is_some() {
                         let tied = data.choices.get(1).is_some_and(|v| {
                             v.score
@@ -117,7 +182,7 @@ impl Studio {
                                 "前兩份差距小於 3 個百分點，請核對檔名、尺寸和方向。",
                             );
                         } else {
-                            ui.small("僅旋轉或翻轉舊檔縮圖。轉入時保留 DST 原方向。");
+                            ui.small("僅旋轉或翻轉參考圖。轉入時保留 DST 原方向。");
                         }
                     } else {
                         ui.small("沒有可讀縮圖，按檔名列出。請對照原作，程式不會自行配對。");
@@ -156,16 +221,20 @@ impl Studio {
                     if let Some(old) = &data.mask {
                         let aligned = pick.reference_view(old);
                         ui.columns(3, |col| {
-                            col[0].label("舊檔 · 對齊後");
+                            col[0].label("參考 · 對齊後");
                             swatch(&mut col[0], &aligned, None);
                             col[1].label("DST · 原方向");
                             swatch(&mut col[1], &pick.mask, None);
                             col[2].label("差異疊圖");
                             swatch(&mut col[2], &aligned, Some(&pick.mask));
                         });
-                        ui.small("白色為重疊，藍色僅舊檔，橘色僅 DST。排序允許 1 格誤差。");
+                        ui.small("白色為重疊，藍色僅參考圖，橘色僅 DST。排序允許 1 格誤差。");
                     } else {
                         swatch(ui, &pick.mask, None);
+                    }
+                    if d.dirty || !d.err.is_empty() {
+                        ui.colored_label(warn(ui), "請展開外部參考圖，按重算或還原舊檔。");
+                        return;
                     }
                     ui.checkbox(&mut d.agreed, "已核對此作品與方向，僅轉入選定的 DST 針跡");
                     confirm = ui

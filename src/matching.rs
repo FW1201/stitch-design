@@ -126,6 +126,7 @@ pub struct Comparison {
     pub mask: Option<Mask>,
     pub choices: Vec<Candidate>,
     pub skipped: usize,
+    supplied: Option<(PathBuf, Vec<u8>)>,
     old: PathBuf,
     raw: Vec<u8>,
 }
@@ -177,10 +178,6 @@ impl Comparison {
         artwork::legacy_label(&raw)?;
         let embedded = atelier::optional_embedded(&raw)?;
         let mask = reference(&raw).filter(|m| m.iter().any(|&b| b));
-        let views: Vec<_> = mask
-            .iter()
-            .flat_map(|m| std::iter::successors(Some(m.clone()), |m| Some(rotate(m))).take(4))
-            .collect();
         let mut choices = Vec::new();
         let mut skipped = 0;
         let mut total = 0;
@@ -206,21 +203,12 @@ impl Comparison {
                 skipped += 1;
                 continue;
             };
-            let mut score: Option<(f32, bool)> = None;
-            let mut quarter_turns = 0;
-            for (n, m) in views.iter().enumerate() {
-                let pair = overlap(m, &candidate);
-                if score.is_none_or(|old| pair.0 > old.0) {
-                    score = Some(pair);
-                    quarter_turns = n;
-                }
-            }
             let s = stats(&dst.points);
             choices.push(Candidate {
-                quarter_turns,
+                quarter_turns: 0,
                 file: label(&path),
                 mask: candidate,
-                score,
+                score: None,
                 count: s.stitches,
                 changes: s.changes,
                 size: {
@@ -238,22 +226,105 @@ impl Comparison {
             !choices.is_empty(),
             "沒有可比較的 DST，請檢查格式或內嵌針跡是否相符"
         );
-        choices.sort_by(|a, b| {
-            b.score
-                .partial_cmp(&a.score)
-                .unwrap_or(std::cmp::Ordering::Equal)
-                .then_with(|| a.file.cmp(&b.file))
-        });
-        Ok(Self {
+        let mut result = Self {
             source: label(&old),
             mask,
             choices,
             skipped,
+            supplied: None,
             old,
             raw,
-        })
+        };
+        result.rank();
+        Ok(result)
+    }
+    fn rank(&mut self) {
+        let views: Vec<_> = self
+            .mask
+            .iter()
+            .flat_map(|m| std::iter::successors(Some(m.clone()), |m| Some(rotate(m))).take(4))
+            .collect();
+        for c in &mut self.choices {
+            c.score = None;
+            c.quarter_turns = 0;
+            for (n, m) in views.iter().enumerate() {
+                let pair = overlap(m, &c.mask);
+                if c.score.is_none_or(|old| pair.0 > old.0) {
+                    c.score = Some(pair);
+                    c.quarter_turns = n;
+                }
+            }
+        }
+        self.choices.sort_by(|a, b| {
+            b.score
+                .map(|s| s.0)
+                .partial_cmp(&a.score.map(|s| s.0))
+                .unwrap_or(std::cmp::Ordering::Equal)
+                .then_with(|| a.file.cmp(&b.file))
+                .then_with(|| a.path.cmp(&b.path))
+        });
+    }
+    pub fn photo_name(&self) -> Option<String> {
+        self.supplied.as_ref().map(|(p, _)| label(p))
+    }
+    pub fn use_original(&mut self) {
+        self.mask = reference(&self.raw).filter(|m| m.iter().any(|&v| v));
+        self.supplied = None;
+        self.rank();
+    }
+    pub fn use_photo(&mut self, path: PathBuf, dark_bg: bool, threshold: u8) -> Result<()> {
+        let raw = bytes(&path, 8_000_000)?;
+        let format = image::guess_format(&raw)?;
+        ensure!(
+            matches!(format, image::ImageFormat::Jpeg | image::ImageFormat::Png),
+            "只接受 PNG 或 JPEG"
+        );
+        let (w, h) = image::ImageReader::with_format(std::io::Cursor::new(&raw), format)
+            .into_dimensions()?;
+        ensure!(
+            w >= 4 && h >= 4 && w <= 4096 && h <= 4096 && (w as u64 * h as u64) <= 8_000_000,
+            "參考圖每邊 4–4096 像素，總計最多 800 萬像素"
+        );
+        let pic = image::load_from_memory_with_format(&raw, format)?
+            .thumbnail(512, 512)
+            .to_luma_alpha8();
+        let mut ink = vec![];
+        for (x, y, px) in pic.enumerate_pixels() {
+            if px[1] >= 128
+                && (if dark_bg {
+                    px[0] > threshold
+                } else {
+                    px[0] < threshold
+                })
+            {
+                ink.push((x as usize, y as usize));
+            }
+        }
+        ensure!(
+            ink.len() >= 3 && ink.len() * 100 < (pic.width() * pic.height()) as usize * 98,
+            "輪廓太少或背景過多，請調整底色或閾值"
+        );
+        // Project all foreground pixels into the common grid so thin lines survive reduction.
+        let x = ink.iter().map(|p| p.0).min().unwrap();
+        let y = ink.iter().map(|p| p.1).min().unwrap();
+        let w = ink.iter().map(|p| p.0 - x).max().unwrap();
+        let h = ink.iter().map(|p| p.1 - y).max().unwrap();
+        let k = 43. / w.max(h).max(1) as f64;
+        let mut mask = vec![false; W * W];
+        for (u, v) in ink {
+            let xx = (23.5 + ((u - x) as f64 - w as f64 / 2.) * k).round() as usize;
+            let yy = (23.5 + ((v - y) as f64 - h as f64 / 2.) * k).round() as usize;
+            mask[yy * W + xx] = true;
+        }
+        self.mask = Some(mask);
+        self.supplied = Some((path, raw));
+        self.rank();
+        Ok(())
     }
     pub fn confirm(&self, i: usize) -> Result<Layer> {
+        if let Some((p, raw)) = &self.supplied {
+            ensure!(bytes(p, 8_000_000)? == *raw, "外部參考圖已變更，請重新比對");
+        }
         let choice = self.choices.get(i).context("請選一份 DST")?;
         ensure!(
             bytes(&self.old, 25_000_000)? == self.raw
@@ -268,6 +339,11 @@ impl Comparison {
             crc32fast::hash(&self.raw),
             crc32fast::hash(&choice.raw)
         );
+        if let Some((_, raw)) = &self.supplied {
+            layer
+                .note
+                .push_str(&format!(" 外部參考圖 CRC32 {:08X}。", crc32fast::hash(raw)));
+        }
         Ok(layer)
     }
 }
@@ -329,25 +405,57 @@ pub fn rack(bytes: &[u8]) -> Result<Vec<Spool>> {
     Ok(result)
 }
 pub fn rack_match(p: &Project, stock: &[Spool]) -> Result<(Vec<Spool>, Vec<f64>)> {
-    let slots = p.schedule(&p.layers);
-    ensure!(
-        (1..=1000).contains(&slots.len()) && (1..=15).contains(&stock.len()),
-        "請提供作品與 1–15 針位"
-    );
-    Ok(slots
-        .iter()
-        .map(|s| {
+    RackRules::default().suggest(&p.schedule(&p.layers), stock, false)
+}
+#[derive(Default, Clone, Copy)]
+pub struct RackRules {
+    pub material: bool,
+    pub weight: bool,
+    pub fixed: bool,
+}
+impl RackRules {
+    pub fn compatible(self, a: &Spool, b: &Spool) -> bool {
+        (!self.material || a.material.is_empty() || a.material == b.material)
+            && (!self.weight || a.weight.is_empty() || a.weight == b.weight)
+            && (!self.fixed || a.needle == 0 || a.needle == b.needle)
+    }
+    pub fn suggest(
+        self,
+        slots: &[Spool],
+        stock: &[Spool],
+        distinct: bool,
+    ) -> Result<(Vec<Spool>, Vec<f64>)> {
+        ensure!(
+            (1..=1000).contains(&slots.len()) && (1..=15).contains(&stock.len()),
+            "請先提供色段與 1–15 針位"
+        );
+        let mut used = [false; 16];
+        for t in stock {
+            ensure!(
+                (1..=15).contains(&t.needle) && !used[t.needle as usize] && t.valid(),
+                "針位重複或無效"
+            );
+            used[t.needle as usize] = true;
+        }
+        if distinct {
+            return solve(slots, stock, self);
+        }
+        let mut output = vec![];
+        for (i, s) in slots.iter().enumerate() {
             let lab = rgb_to_lab(s.rgb);
-            stock
+            let v = stock
                 .iter()
+                .filter(|t| self.compatible(s, t))
                 .map(|t| (t.clone(), delta_e2000(lab, rgb_to_lab(t.rgb))))
                 .min_by(|a, b| {
                     a.1.total_cmp(&b.1)
                         .then_with(|| (a.0.needle != s.needle).cmp(&(b.0.needle != s.needle)))
                 })
-                .unwrap()
-        })
-        .unzip())
+                .with_context(|| format!("第 {} 色段無符合條件的針位，請檢查裝線表", i + 1))?;
+            output.push(v);
+        }
+        Ok(output.into_iter().unzip())
+    }
 }
 pub fn check_rack(slots: &[Spool], stock: &[Spool]) -> Result<()> {
     for (i, v) in slots.iter().enumerate() {
@@ -363,42 +471,54 @@ pub fn check_rack(slots: &[Spool], stock: &[Spool]) -> Result<()> {
 /// Solve one assignment for each distinct source RGB. A repeated colour
 /// always reuses the same physical needle. DP uses at most 2^15 masks.
 pub fn distinct_rack(slots: &[Spool], stock: &[Spool]) -> Result<(Vec<Spool>, Vec<f64>)> {
-    ensure!(
-        (1..=1000).contains(&slots.len()) && (1..=15).contains(&stock.len()),
-        "請先提供色段與 1–15 針位"
-    );
-    let mut used = [false; 16];
-    for t in stock {
-        ensure!(
-            (1..=15).contains(&t.needle) && !used[t.needle as usize],
-            "針位重複或無效"
-        );
-        used[t.needle as usize] = true;
-    }
+    RackRules::default().suggest(slots, stock, true)
+}
+fn solve(slots: &[Spool], stock: &[Spool], rules: RackRules) -> Result<(Vec<Spool>, Vec<f64>)> {
+    // Honour explicitly loaded duplicates first. A free segment can reuse a
+    // compatible pinned colour without reserving an extra physical needle.
     let mut keys = vec![];
-    let mut group = Vec::new();
-    for s in slots {
-        let index = keys
-            .iter()
-            .position(|&rgb| rgb == s.rgb)
-            .unwrap_or_else(|| {
-                keys.push(s.rgb);
-                keys.len() - 1
-            });
-        group.push(index);
+    let mut group = vec![0; slots.len()];
+    let pinned = |s: &Spool| rules.fixed && s.needle != 0;
+    for fixed in [true, false] {
+        for (row, s) in slots.iter().enumerate().filter(|(_, s)| pinned(s) == fixed) {
+            let spec = (
+                s.rgb,
+                rules.material.then_some(&s.material),
+                rules.weight.then_some(&s.weight),
+            );
+            let key = (spec, if fixed { s.needle } else { 0 });
+            group[row] = keys
+                .iter()
+                .position(|&(k, n)| k == spec && (!fixed || n == s.needle))
+                .unwrap_or_else(|| {
+                    keys.push(key);
+                    keys.len() - 1
+                });
+        }
     }
     ensure!(
         keys.len() <= stock.len(),
-        "共 {} 種原色，只有 {} 個針位。請增加裝線，或改用逐色最近。",
+        "共 {} 組線色規格，只有 {} 個針位。請增加裝線，或改用逐色最近。",
         keys.len(),
         stock.len()
     );
     let cost: Vec<Vec<_>> = keys
         .iter()
-        .map(|&rgb| {
+        .enumerate()
+        .map(|(i, &((rgb, _, _), _))| {
             stock
                 .iter()
-                .map(|s| delta_e2000(rgb_to_lab(rgb), rgb_to_lab(s.rgb)))
+                .map(|s| {
+                    if slots
+                        .iter()
+                        .zip(&group)
+                        .any(|(a, &g)| g == i && !rules.compatible(a, s))
+                    {
+                        f64::INFINITY
+                    } else {
+                        delta_e2000(rgb_to_lab(rgb), rgb_to_lab(s.rgb))
+                    }
+                })
                 .collect()
         })
         .collect();
@@ -424,6 +544,10 @@ pub fn distinct_rack(slots: &[Spool], stock: &[Spool]) -> Result<(Vec<Spool>, Ve
             }
         }
     }
+    ensure!(
+        best != 0 && dp[best].is_finite(),
+        "沒有可行的分針組合。請核對固定針位、材質及粗細，或改用逐色最近。"
+    );
     let mut assign = vec![0; keys.len()];
     for slot in assign.iter_mut().rev() {
         *slot = parent[best];

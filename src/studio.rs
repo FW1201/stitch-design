@@ -1070,7 +1070,15 @@ impl Studio {
             return;
         };
         if let Ok(p) = Project::load(std::path::Path::new(
-            if matches!(scene.as_str(), "MULTI10" | "MATCH10" | "FIT10") {
+            if matches!(scene.as_str(), "RAMP11" | "PHOTO11" | "FONT11") {
+                "work/Studio11/03 雙段包針.stitch"
+            } else if scene == "FRAME11" {
+                "work/Studio11/01 直式標籤.stitch"
+            } else if scene == "NEST11" {
+                "work/Studio11/05 巢狀輪廓.stitch"
+            } else if scene == "RACK11" {
+                "work/Studio11/07 同色異線.stitch"
+            } else if matches!(scene.as_str(), "MULTI10" | "MATCH10" | "FIT10") {
                 "work/Studio10/03 混合填繡.stitch"
             } else if scene == "HOLE10" {
                 "work/Studio10/01 雙孔名牌.stitch"
@@ -1175,12 +1183,68 @@ impl Studio {
 
             self.tab = match scene.as_str() {
                 "C" => 1,
-                "T" | "BRAND" | "RACK9" | "RACK10" => 3,
+                "T" | "BRAND" | "RACK9" | "RACK10" | "RACK11" => 3,
                 "R" => 4,
                 "E" | "H" => 2,
                 _ => 0,
             };
             match scene.as_str() {
+                "FRAME11" => {
+                    self.desk.design = 1;
+                    self.bench.review = Some(assist::Review::fit(self.p.fit_frame(
+                        &[0],
+                        [60., 30.],
+                        0.,
+                        4,
+                        true,
+                        true,
+                    )));
+                }
+                "RAMP11" => {
+                    self.desk.design = 3;
+                    self.bench.review = Some(assist::Review::gradient_demo(&self.p.layers[0]));
+                }
+                "NEST11" => {
+                    self.desk.design = 1;
+                    self.desk.multi = (0..4).collect();
+                    self.bench.nested = true;
+                    self.bench.review = Some(assist::Review::applique(
+                        self.bench
+                            .applique
+                            .make_contours(&self.p, &[0, 1, 2, 3], true),
+                    ));
+                }
+                "PHOTO11" => {
+                    self.nav.files = true;
+                    let root = std::path::Path::new("work/Studio11");
+                    let files = ["BANDS.DST", "INSERT.DST"].map(|s| root.join(s)).to_vec();
+                    let mut cmp =
+                        stitch_design::matching::Comparison::scan(root.join("示範檔頭.PXP"), files)
+                            .unwrap();
+                    cmp.use_photo(root.join("原稿輪廓.png"), false, 150)
+                        .unwrap();
+                    self.bench.comparison = Some(picker::Picker::fixture(cmp));
+                }
+                "FONT11" => {
+                    self.nav.files = true;
+                    let root = std::path::Path::new("work/Studio11");
+                    self.bench.merge = Some((
+                        stitch_design::glyph::FontMerge::open(
+                            &root.join("主字庫.stitchfont"),
+                            &root.join("補充字庫.stitchfont"),
+                        )
+                        .unwrap(),
+                        0,
+                    ));
+                }
+                "RACK11" => {
+                    use stitch_design::matching::*;
+                    let stock = rack(&std::fs::read("work/Studio11/Needles.csv").unwrap()).unwrap();
+                    self.bench.review = Some(assist::Review::rack(
+                        rack_match(&self.p, &stock).unwrap(),
+                        stock,
+                    ));
+                }
                 "HOLE10" => {
                     self.desk.design = 1;
                     self.desk.multi = (0..3).collect();

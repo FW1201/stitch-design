@@ -83,12 +83,21 @@ pub fn rails(run: &[Point]) -> Result<f64> {
     Ok(d / (run.len() - 2) as f64 / 10.)
 }
 pub fn respace(run: &[Point], mm: f32) -> Result<Vec<Point>> {
+    graduated(run, mm, mm)
+}
+/// Vary the same-side pitch along each rail. The two endpoints on each rail
+/// and the parity of the final crossing remain fixed.
+pub fn graduated(run: &[Point], start: f32, end_pitch: f32) -> Result<Vec<Point>> {
     let avg = rails(run)?;
-    ensure!((0.2..=5.).contains(&mm), "同側針距請設 0.2–5 mm");
+    ensure!(
+        [start, end_pitch].iter().all(|v| (0.2..=5.).contains(v)),
+        "同側針距請設 0.2–5 mm"
+    );
+    let mm = (start as f64 + end_pitch as f64) * 0.5;
     let odd = run.len() % 2;
     // Fix the two rail endpoints, preserving the side of the last stitch.
     let steps = ((run.len() - 1) / 2) as f64;
-    let n = (steps * avg / mm as f64).round().max((3 + odd) as f64) as usize * 2 + 2 - odd;
+    let n = (steps * avg / mm).round().max((3 + odd) as f64) as usize * 2 + 2 - odd;
     ensure!(n <= 10000, "重排後超過 10000 針");
     let mut out = vec![run[0]; n];
     for side in 0..2 {
@@ -101,7 +110,15 @@ pub fn respace(run: &[Point], mm: f32) -> Result<Vec<Point>> {
         let mut j = 1;
         let count = (n + 1 - side) / 2;
         for k in 0..count {
-            let d = distance[end] * k as f64 / (count - 1) as f64;
+            let t = k as f64 / (count - 1) as f64;
+            let d = if start == end_pitch {
+                distance[end] * k as f64 / (count - 1) as f64
+            } else if k == count - 1 {
+                distance[end]
+            } else {
+                distance[end] * t * (start as f64 + 0.5 * (end_pitch as f64 - start as f64) * t)
+                    / mm
+            };
             while j < end && distance[j] < d {
                 j += 1
             }
@@ -115,6 +132,10 @@ pub fn respace(run: &[Point], mm: f32) -> Result<Vec<Point>> {
             );
         }
     }
+    ensure!(
+        out.first() == run.first() && out.last() == run.last(),
+        "重排後起訖不符"
+    );
     rails(&out).context("新間距會造成針列折返或過疏，請縮小調整幅度")?;
     Ok(out)
 }
@@ -239,7 +260,10 @@ pub(crate) fn keep_pitch(before: &[Point], scaled: &[Point]) -> Result<(Vec<Poin
 impl Layer {
     /// One immutable source and one splice pass. Reject invalid batches before committing.
     pub fn refit_columns(&self, ranges: &[Range<usize>], mm: f32) -> Result<Self> {
-        self.refit(ranges, mm, None)
+        self.refit_gradient(ranges, mm, mm)
+    }
+    pub fn refit_gradient(&self, ranges: &[Range<usize>], start: f32, end: f32) -> Result<Self> {
+        self.refit(ranges, start, end, None)
     }
     pub fn refit_fills(
         &self,
@@ -248,9 +272,15 @@ impl Layer {
         step: f32,
         stagger: bool,
     ) -> Result<Self> {
-        self.refit(ranges, pitch, Some((step, stagger)))
+        self.refit(ranges, pitch, pitch, Some((step, stagger)))
     }
-    fn refit(&self, ranges: &[Range<usize>], mm: f32, fill: Option<(f32, bool)>) -> Result<Self> {
+    fn refit(
+        &self,
+        ranges: &[Range<usize>],
+        mm: f32,
+        end_pitch: f32,
+        fill: Option<(f32, bool)>,
+    ) -> Result<Self> {
         ensure!(!self.locked && !ranges.is_empty(), "請選取未鎖定物件的針段");
         let mut output = Vec::new();
         let mut cursor = 0;
@@ -260,7 +290,7 @@ impl Layer {
             let next = if let Some((step, stagger)) = fill {
                 crate::fabric::Rows::detect(input).and_then(|rows| rows.rebuild(mm, step, stagger))
             } else {
-                respace(input, mm)
+                graduated(input, mm, end_pitch)
             }
             .map_err(|e| anyhow::anyhow!("第 {} 段 · {e}", i + 1))?;
             ensure!(
@@ -286,7 +316,14 @@ impl Layer {
         } else {
             "包針同側"
         };
-        result.note = format!("共重排 {} 段 · {label}目標 {mm:.2} mm", ranges.len());
+        result.note = if mm == end_pitch {
+            format!("共重排 {} 段 · {label}目標 {mm:.2} mm", ranges.len())
+        } else {
+            format!(
+                "共重排 {} 段包針 · 同側 {mm:.2} → {end_pitch:.2} mm",
+                ranges.len()
+            )
+        };
         Ok(result)
     }
     pub fn restore_dst(&self) -> Result<Self> {

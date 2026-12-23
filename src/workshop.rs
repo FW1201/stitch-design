@@ -5,11 +5,13 @@ use stitch_design::{
 };
 use zigzag_core::formats::thread_library;
 pub(super) struct Bench {
+    pub merge: Option<(stitch_design::glyph::FontMerge, usize)>,
     pub comparison: Option<picker::Picker>,
     pub pivot: usize,
     pub fill_pitch: f32,
     pub fill_step: f32,
     pub stagger: bool,
+    pub nested: bool,
     pub applique: stitch_design::fabric::Applique,
     pub review: Option<assist::Review>,
     pub flip_thumbnail: bool,
@@ -52,11 +54,13 @@ pub(super) struct Bench {
 impl Default for Bench {
     fn default() -> Self {
         Self {
+            merge: None,
             comparison: None,
             pivot: 4,
             fill_pitch: 0.4,
             fill_step: 3.,
             stagger: true,
+            nested: false,
             applique: Default::default(),
             review: None,
             flip_thumbnail: false,
@@ -256,8 +260,14 @@ impl Studio {
                     ui.collapsing("閉合線製作貼布", |ui| {
                         let ids = self.selected();
                         if ids.len() > 1 {
-                            ui.strong(format!("外框 1 件 · 孔位 {} 件", ids.len() - 1));
-                            ui.small("依物件順序，首件為外框，其餘為孔。請連續選取同色閉合線。");
+                            ui.strong(format!("外框 1 件 · 內輪廓 {} 件", ids.len() - 1));
+                            if ids.len() >= 3 {
+                                ui.checkbox(&mut self.bench.nested, "允許巢狀裁片")
+                                    .on_hover_text(
+                                        "由外往內交替判定裁片、孔、內片。裁片需分別放置。",
+                                    );
+                            }
+                            ui.small("首件為外框。連選同色閉合線，輪廓不可相碰。");
                         } else {
                             ui.small("單一外框，或連選外框和內孔。分段產生定位、固定與包邊。");
                         }
@@ -275,8 +285,11 @@ impl Studio {
                         }
                         ui.checkbox(&mut a.triple, "三針固定");
                         if tool(ui, "layers", "預覽貼布與裁片").clicked() {
-                            self.bench.review =
-                                Some(assist::Review::applique(a.make_set(&self.p, &ids)));
+                            self.bench.review = Some(assist::Review::applique(a.make_contours(
+                                &self.p,
+                                &ids,
+                                self.bench.nested,
+                            )));
                         }
                     });
                 } else if tool(ui, "layers", "試算選取走線的泡棉封口")
