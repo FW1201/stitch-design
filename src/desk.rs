@@ -418,9 +418,8 @@ impl Studio {
     }
     fn section_info(&mut self, ui: &mut Ui) {
         note(ui, "線號和針位保存在專案與樣張。DST 只記錄換色。");
-        if let Ok(v) = route(&self.p.layers, &self.p.profile).and_then(|p| expand(&p, self.p.trim))
-        {
-            let info = sheet::inspect(&v, self.p.trim, &self.p.profile);
+        if let Ok(v) = &*self.flow(false) {
+            let info = sheet::inspect(v, self.p.trim, &self.p.profile);
             if let Some(s) = info.sections.get(self.desk.slot) {
                 fact(ui, "落針", s.stitches.to_string());
                 fact(ui, "線跡", format!("{:.1} mm", s.length));
@@ -582,9 +581,8 @@ impl Studio {
                 });
             });
         }
-        if let Ok(v) = route(&self.p.layers, &self.p.profile).and_then(|v| expand(&v, self.p.trim))
-        {
-            self.summary(ui, &v);
+        if let Ok(v) = &*self.flow(false) {
+            self.summary(ui, v);
         }
         if dock(ui, |ui| primary(ui, "＋  手畫走線")) {
             self.desk.drawing = true;
@@ -855,10 +853,9 @@ impl Studio {
                 }
             }
             switch(ui, &mut self.desk.only_events, "只看換色與跳針");
-            let points =
-                route(&self.p.layers, &self.p.profile).and_then(|v| expand(&v, self.p.trim));
-            let Ok(v) = points else { return };
-            let list = list_of(&v, self.desk.only_events);
+            let points = self.flow(false);
+            let Ok(v) = &*points else { return };
+            let list = list_of(v, self.desk.only_events);
             note(ui, "序號　動作　 X / Y（mm）");
             ScrollArea::vertical()
                 .id_salt("records")

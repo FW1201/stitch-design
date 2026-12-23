@@ -167,6 +167,7 @@ struct Studio {
     trial_key: Option<(String, stitch_design::model::Style, Option<u32>, usize)>,
     frames: u32,
     export_library: bool,
+    flow: Option<studio::Flow>,
 
     row_view: Option<(usize, Vec<Point>)>,
 }
@@ -213,6 +214,7 @@ impl Studio {
             trial_key: None,
             frames: 0,
             export_library: false,
+            flow: None,
 
             row_view: None,
         }

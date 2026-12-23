@@ -1,6 +1,42 @@
 use super::*;
+use std::rc::Rc;
 use stitch_design::edit::{Edit, warnings};
+/// The stitches of the whole design as last computed, next to all they depend on.
+pub(super) struct Flow {
+    layers: Vec<Layer>,
+    profile: Profile,
+    trim: usize,
+    planned: bool,
+    points: Rc<Result<Vec<Point>>>,
+}
 impl Studio {
+    /// The stitches in sewing order, as the machine gets them when `planned`.
+    /// They are computed again only after something they depend on has changed.
+    pub(super) fn flow(&mut self, planned: bool) -> Rc<Result<Vec<Point>>> {
+        let p = &self.p;
+        if let Some(f) = &self.flow
+            && f.planned == planned
+            && f.trim == p.trim
+            && f.profile == p.profile
+            && f.layers == p.layers
+        {
+            return f.points.clone();
+        }
+        let path = if planned {
+            p.planned(&p.layers)
+        } else {
+            route(&p.layers, &p.profile)
+        };
+        let points = Rc::new(path.and_then(|v| expand(&v, p.trim)));
+        self.flow = Some(Flow {
+            layers: p.layers.clone(),
+            profile: p.profile.clone(),
+            trim: p.trim,
+            planned,
+            points: points.clone(),
+        });
+        points
+    }
     pub(super) fn workspace(&mut self, ctx: &eg::Context) {
         self.sidebar(ctx);
         self.theme(ctx);
@@ -24,12 +60,7 @@ impl Studio {
                 });
         }
         self.p.sync_colors();
-        let points = if review {
-            self.p.planned(&self.p.layers)
-        } else {
-            route(&self.p.layers, &self.p.profile)
-        }
-        .and_then(|p| expand(&p, self.p.trim));
+        let points = self.flow(review);
         if !focus && (review || self.tab != 3) {
             SidePanel::right("properties")
                 .exact_width(if review {
@@ -74,7 +105,7 @@ impl Studio {
                 } else if self.tab == 1 {
                     self.table(ui)
                 } else {
-                    if let Err(e) = &points {
+                    if let Err(e) = &*points {
                         ui.colored_label(warn(ui), e.to_string());
                     }
                     self.canvas(ui, points.as_deref().unwrap_or_default());
@@ -1428,4 +1459,57 @@ fn playback_and_source_cursor() {
     assert!(app.ctl.automatic);
     app.locate(i, v.len());
     assert!(!app.ctl.automatic);
+}
+
+#[test]
+fn flow_follows_every_edit() {
+    use stitch_design::production::Link;
+    type Change = fn(&mut Studio);
+    let changes: [(&str, Change); 14] = [
+        ("start", |_| {}),
+        ("move a stitch", |a| a.p.layers[0].points[1].x += 7),
+        ("move an object", |a| a.p.layers[1].x -= 45),
+        ("add a stitch", |a| {
+            a.p.layers[0].points.push(Point::new(3, 3, Kind::Sew))
+        }),
+        ("reorder", |a| a.p.move_order(&[1, 0]).unwrap()),
+        ("change colour", |a| a.p.layers[1].color = true),
+        ("link", |a| a.p.layers[1].link = Link::Jump),
+        ("thread", |a| a.p.layers[0].inks[0].needle = 5),
+        ("turn", |a| a.p.profile.angle = 1),
+        ("mirror", |a| a.p.profile.mirror_x = true),
+        ("offset", |a| a.p.profile.offset = [12, -8]),
+        ("trim", |a| a.p.trim = 6),
+        ("break it", |a| a.p.layers[0].x = 20000),
+        ("remove", |a| drop(a.p.layers.remove(0))),
+    ];
+    let square = |k: i32| {
+        let at = [(0, 0), (k, 0), (k, k), (0, k)];
+        at.map(|(x, y)| Point::new(x, y, Kind::Sew)).to_vec()
+    };
+    let text = |v: &Result<Vec<Point>>| match v {
+        Ok(v) => format!("{v:?}"),
+        Err(e) => format!("{e:#}"),
+    };
+    // One mode at a time, as switching between them always computes anew.
+    for planned in [false, true] {
+        let mut app = Studio::new();
+        app.p.layers = vec![Layer::new("甲", square(40)), Layer::new("乙", square(25))];
+        app.p.layers[1].x = 300;
+        app.p.sync_colors();
+        for (name, change) in changes {
+            change(&mut app);
+            let direct = if planned {
+                app.p.planned(&app.p.layers)
+            } else {
+                route(&app.p.layers, &app.p.profile)
+            }
+            .and_then(|v| expand(&v, app.p.trim));
+            let kept = app.flow(planned);
+            assert_eq!(text(&kept), text(&direct), "{name}, planned {planned}");
+            assert!(Rc::ptr_eq(&kept, &app.flow(planned)), "{name} runs twice");
+        }
+        let direct = route(&app.p.layers, &app.p.profile).and_then(|v| expand(&v, app.p.trim));
+        assert_eq!(text(&app.flow(false)), text(&direct));
+    }
 }
