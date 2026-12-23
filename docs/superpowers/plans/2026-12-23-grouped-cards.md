@@ -1,6 +1,6 @@
 # 分組卡片介面改版 Implementation Plan
 
-> **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
+> **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [x]`) syntax for tracking.
 
 **Goal:** 把 0.11 的介面換成分組卡片樣式，功能、入口、名稱、快捷鍵與 DST 位元組完全不變。
 
@@ -39,8 +39,8 @@
 `fold(ui, id, title, tail, open, body)`、`pad(ui, body)`、`note(ui, text)`、`alert(ui, text)`、`good(ui, text)`、`primary(ui, text) -> bool`、
 `body(ui, salt, add)`、`dock(ui, add)`
 
-- [ ] 測試：`look::tests::contrast_is_readable`（兩套色票的 ink/sub/key/warn/err/on_key 對其底色 ≥ 4.5）、`controls_report_changes`（點 switch、check、segs 後值改變且標籤文字可被找到）、`dock_stays_visible`（內容 2000 px 高時主按鈕仍在 300 px 視窗內）
-- [ ] 實作後 `cargo test --bin stitch-design look` 通過，提交
+- [x] 測試：`look::tests::contrast_is_readable`（兩套色票的 ink/sub/key/warn/err/on_key 對其底色 ≥ 4.5）、`controls_report_changes`（點 switch、check、segs 後值改變且標籤文字可被找到）、`dock_stays_visible`（內容 2000 px 高時主按鈕仍在 300 px 視窗內）
+- [x] 實作後 `cargo test --bin stitch-design look` 通過，提交
 
 ### Task 2: 頂列、側欄、狀態列、畫布
 
@@ -48,35 +48,35 @@
 
 **Interfaces — Produces:** `Status { text, tone }`（`From<&str>`、`From<String>`、`Deref<Target = str>`）、`done(text)`、`hint(text)`、`fail(text)`、`Studio::status_bar(&Context)`、`zoom_at(pan, zoom, by, d) -> (Vec2, f32)`
 
-- [ ] 測試：`zoom_keeps_the_point_under_the_cursor`（`d=(120,-80)`、連乘 60 次到上限再縮到下限，`(d-pan)/zoom` 漂移 < 0.01）、`status_keeps_message_and_tone`
-- [ ] 導覽測試改用 `look::setup` 與 `status_bar`；找不到標籤時先捲動右側或左側面板再點，不刪任何既有斷言
-- [ ] 全部測試與導覽測試通過，提交
+- [x] 測試：`zoom_keeps_the_point_under_the_cursor`（`d=(120,-80)`、連乘 60 次到上限再縮到下限，`(d-pan)/zoom` 漂移 < 0.01）、`status_keeps_message_and_tone`
+- [x] 導覽測試改用 `look::setup` 與 `status_bar`；找不到標籤時先捲動右側或左側面板再點，不刪任何既有斷言
+- [x] 全部測試與導覽測試通過，提交
 
 ### Task 3: 九個面板
 
 **Files:** Modify `src/main.rs`（文字、物件、輸出）、`src/sizing.rs`、`src/workshop.rs`、`src/desk.rs`（配線、走線、機器、明細）、`src/studio.rs`（逐針、批次、節點）、`src/panel.rs`
 
-- [ ] 每頁依設計表把主按鈕與其確認勾選放進 `dock`；其餘設定依組別進卡片
-- [ ] 每完成兩至三頁：編譯、導覽測試、兩種尺寸截圖，修正後提交
+- [x] 每頁依設計表把主按鈕與其確認勾選放進 `dock`；其餘設定依組別進卡片
+- [x] 每完成兩至三頁：編譯、導覽測試、兩種尺寸截圖，修正後提交
 
 ### Task 4: 對話框
 
 **Files:** Modify `src/assist.rs`、`src/picker.rs`、`src/navigator.rs`、`src/studio.rs`（描圖、工作表、批次進度）、`src/main.rs`（關閉、字型檢查、試排預覽）
 
-- [ ] 同一套元件；導覽測試、截圖、提交
+- [x] 同一套元件；導覽測試、截圖、提交
 
 ### Task 5: 效能
 
 **Files:** Modify `src/main.rs`、`src/studio.rs`、`src/desk.rs`
 
-- [ ] 先量：約 6 萬針的合成作品，改版前後每次 `ctx.run` 的時間
-- [ ] 針序快取：`Studio::flow(&mut self) -> Rc<Result<Vec<Point>>>`，圖層、機器設定、剪線門檻或輸出狀態不同才重算。測試 `flow_follows_every_edit`：改針點、改順序、改線色、改機器設定後，結果都等於直接計算
-- [ ] 復原快照：未變動時重用上一份快照。測試 `undo_steps_are_unchanged`：一串編輯後 `history` 與逐次 clone 的做法完全相同。做不到就保留原樣
-- [ ] 提交
+- [x] 先量：約 6 萬針的合成作品，改版前後每次 `ctx.run` 的時間
+- [x] 針序快取：`Studio::flow(&mut self) -> Rc<Result<Vec<Point>>>`，圖層、機器設定、剪線門檻或輸出狀態不同才重算。測試 `flow_follows_every_edit`：改針點、改順序、改線色、改機器設定後，結果都等於直接計算
+- [x] 復原快照：未變動時重用上一份快照。測試 `undo_steps_are_unchanged`：一串編輯後 `history` 與逐次 clone 的做法完全相同。做不到就保留原樣。結果：一份快照只要 0.012 ms，保留原樣；同一串輸入在 0.11 與新版重播，復原步驟逐步相同
+- [x] 提交
 
 ### Task 6: 驗收
 
-- [ ] `cargo fmt --check`、全部測試、導覽測試、`cargo clippy` 不比基準多警告
-- [ ] 範例輸出雜湊與改版前逐檔相同；核心模組 `git diff` 為空
-- [ ] 九個畫面與主要對話框 × 兩種尺寸截圖，逐張檢查，做新舊對照圖
-- [ ] 逐項核對：0.11 介面中的文字標籤都還在新程式裡
+- [x] `cargo fmt --check`、全部測試、導覽測試、`cargo clippy` 不比基準多警告
+- [x] 範例輸出雜湊與改版前逐檔相同；核心模組 `git diff` 為空
+- [x] 九個畫面與主要對話框 × 兩種尺寸截圖，逐張檢查，做新舊對照圖
+- [x] 逐項核對：0.11 介面中的文字標籤都還在新程式裡
