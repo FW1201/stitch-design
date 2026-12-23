@@ -1,10 +1,5 @@
 //! Shared desktop navigation. Keep panel and guide state outside the project.
 use super::*;
-pub(super) const GREEN: Color32 = Color32::from_rgb(9, 103, 83);
-pub(super) const INK: Color32 = Color32::from_rgb(26, 48, 47);
-pub(super) const SUB: Color32 = Color32::from_rgb(76, 99, 98);
-pub(super) const MINT: Color32 = Color32::from_rgb(216, 240, 232);
-
 pub(super) fn svg(ui: &Ui, name: &str, size: f32, col: Color32) -> eg::Image<'static> {
     let id = Id::new(("svg", name));
     let handle=ui.ctx().data(|d|d.get_temp::<TextureHandle>(id)).unwrap_or_else(||{
@@ -64,38 +59,37 @@ pub(super) fn svg(ui: &Ui, name: &str, size: f32, col: Color32) -> eg::Image<'st
     });
     eg::Image::new((handle.id(), Vec2::splat(size))).tint(col)
 }
-pub(super) fn ink(ui: &Ui) -> Color32 {
-    if ui.visuals().dark_mode { FG } else { INK }
-}
-pub(super) fn accent(ui: &Ui) -> Color32 {
-    ui.visuals().hyperlink_color
-}
-pub(super) fn muted(ui: &Ui) -> Color32 {
-    if ui.visuals().dark_mode { MUTED } else { SUB }
-}
-pub(super) fn warn(ui: &Ui) -> Color32 {
-    if ui.visuals().dark_mode {
-        ORANGE
-    } else {
-        Color32::from_rgb(154, 62, 23)
-    }
-}
 pub(super) fn tool(ui: &mut Ui, name: &str, label: &str) -> Response {
-    ui.add(Button::image_and_text(svg(ui, name, 18., ink(ui)), label))
+    ui.add(Button::image_and_text(svg(ui, name, 18., ink(ui)), label).min_size(vec2(0., 34.)))
         .on_hover_cursor(CursorIcon::PointingHand)
 }
 pub(super) fn symbol(ui: &mut Ui, name: &str, label: &str) -> Response {
-    ui.add_sized(
-        [34., 34.],
-        Button::image(svg(ui, name, 19., ink(ui))).frame(false),
-    )
+    let button = Button::image(svg(ui, name, 19., ink(ui)))
+        .frame_when_inactive(false)
+        .min_size(vec2(34., 34.));
+    ui.scope(|ui| {
+        ui.spacing_mut().button_padding = vec2(7., 7.);
+        ui.add(button)
+    })
+    .inner
     .on_hover_text(label)
+    .on_disabled_hover_text(label)
     .on_hover_cursor(CursorIcon::PointingHand)
 }
-pub(super) fn frame(ui_bg: Color32) -> Frame {
+/// The name of a shortcut on this system.
+pub(super) fn keys(key: &str) -> String {
+    let command = if cfg!(target_os = "macos") {
+        "⌘"
+    } else {
+        "Ctrl"
+    };
+    format!("{command} + {key}")
+}
+/// A bar along an edge of the window: top bar, status bar, guide, timeline.
+pub(super) fn bar(ctx: &eg::Context, x: i8, y: i8) -> Frame {
     Frame::new()
-        .fill(ui_bg)
-        .inner_margin(Margin::symmetric(18, 16))
+        .fill(ctx.style().visuals.panel_fill)
+        .inner_margin(Margin::symmetric(x, y))
 }
 impl Studio {
     pub(super) fn theme(&mut self, ctx: &eg::Context) {
@@ -104,69 +98,7 @@ impl Studio {
             return;
         }
         self.nav.theme = Some(mode);
-        let dark = mode == 2;
-        let mut v = if dark {
-            Visuals::dark()
-        } else {
-            Visuals::light()
-        };
-        let (key, soft) = match mode {
-            1 => (
-                Color32::from_rgb(38, 85, 173),
-                Color32::from_rgb(223, 234, 252),
-            ),
-            2 => (
-                Color32::from_rgb(130, 229, 197),
-                Color32::from_rgb(47, 77, 78),
-            ),
-            3 => (
-                Color32::from_rgb(83, 65, 158),
-                Color32::from_rgb(234, 230, 251),
-            ),
-            _ => (GREEN, MINT),
-        };
-        let bg = if dark {
-            Color32::from_rgb(32, 40, 52)
-        } else {
-            Color32::WHITE
-        };
-        let edge = if dark {
-            Color32::from_rgb(57, 71, 88)
-        } else {
-            Color32::from_rgb(218, 228, 225)
-        };
-        v.window_fill = bg;
-        v.panel_fill = bg;
-        v.hyperlink_color = key;
-        v.extreme_bg_color = if dark {
-            BG
-        } else {
-            Color32::from_rgb(247, 249, 249)
-        };
-        v.override_text_color = Some(if dark { FG } else { INK });
-        v.selection.bg_fill = soft;
-        v.selection.stroke = Stroke::new(1_f32, key);
-        v.widgets.noninteractive.bg_stroke = Stroke::new(1_f32, edge);
-        v.widgets.inactive.bg_stroke = Stroke::new(1_f32, edge);
-        v.widgets.inactive.bg_fill = bg;
-        v.widgets.inactive.weak_bg_fill = if dark {
-            Color32::from_rgb(45, 56, 72)
-        } else {
-            Color32::from_rgb(240, 244, 244)
-        };
-        for w in [&mut v.widgets.hovered, &mut v.widgets.active] {
-            w.bg_fill = soft;
-            w.weak_bg_fill = soft;
-            w.bg_stroke = Stroke::new(1_f32, key);
-        }
-        for w in [
-            &mut v.widgets.inactive,
-            &mut v.widgets.active,
-            &mut v.widgets.hovered,
-        ] {
-            w.corner_radius = 7.into();
-        }
-        ctx.set_visuals(v);
+        ctx.set_visuals(visuals(mode == 2));
     }
     pub(super) fn switch_page(&mut self, tab: usize, design: Option<usize>) {
         if tab == 3 && self.tab != 3 {
@@ -208,11 +140,7 @@ impl Studio {
         SidePanel::left("tools")
             .exact_width(76.)
             .resizable(false)
-            .frame(
-                Frame::new()
-                    .fill(ctx.style().visuals.panel_fill)
-                    .inner_margin(7),
-            )
+            .frame(bar(ctx, 7, 8))
             .show(ctx, |ui| {
                 ui.spacing_mut().item_spacing.y = 5.;
                 let h = ((ui.available_height() - 54.) / 8.).clamp(50., 70.);
@@ -242,10 +170,11 @@ impl Studio {
                             });
                     let (r, res) = ui.allocate_exact_size(vec2(62., h), Sense::click());
                     let fg = if selected { accent(ui) } else { muted(ui) };
-                    if selected || res.hovered() {
-                        ui.painter()
-                            .rect_filled(r, 9., ui.visuals().selection.bg_fill);
-                    }
+                    let l = look(ui);
+                    let t = ui.ctx().animate_bool(res.id, res.hovered());
+                    let back = if selected { l.soft } else { l.card };
+                    let over = if selected { l.soft } else { l.field };
+                    ui.painter().rect_filled(r, 8, back.lerp_to_gamma(over, t));
                     svg(ui, name, 23., fg).paint_at(
                         ui,
                         Rect::from_center_size(r.center() - vec2(0., 10.), Vec2::splat(23.)),
@@ -263,8 +192,8 @@ impl Studio {
                     if res.has_focus() {
                         ui.painter().rect_stroke(
                             r,
-                            9.,
-                            Stroke::new(1_f32, accent(ui)),
+                            8,
+                            Stroke::new(1.5_f32, accent(ui)),
                             StrokeKind::Inside,
                         );
                     }
@@ -306,11 +235,7 @@ impl Studio {
         };
         let mut go = None;
         TopBottomPanel::top("guide")
-            .frame(
-                Frame::new()
-                    .fill(ctx.style().visuals.panel_fill)
-                    .inner_margin(Margin::symmetric(16, 8)),
-            )
+            .frame(bar(ctx, 16, 8))
             .show(ctx, |ui| {
                 ui.horizontal(|ui| {
                     for (i, key) in ["繡字與尺寸", "分配繡線", "安排走線", "預覽針序", "核對輸出"]
@@ -333,7 +258,8 @@ impl Studio {
                         }
                     });
                 });
-                ui.small(
+                small(
+                    ui,
                     [
                         "輸入繡字並加入作品，或從「物件」匯入圖案。拖動角點調整大小。",
                         "按換色順序指定線號與針位。DST 僅記錄換色。",
@@ -345,7 +271,7 @@ impl Studio {
             });
         if let Some(next) = go {
             if next > 0 && self.p.layers.is_empty() {
-                self.status = "請先加入文字或匯入圖案，範例預覽不會輸出。".into();
+                self.status = Status::hint("請先加入文字或匯入圖案，範例預覽不會輸出。");
             } else if next == 4 {
                 self.ctl.review = true;
                 self.confirmed = false;

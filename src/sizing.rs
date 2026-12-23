@@ -56,7 +56,7 @@ impl Studio {
         match result {
             Ok(()) => {
                 let Ok(b) = next.sewn_box(ids) else {
-                    self.status = "變形後沒有落針，已保留原作".into();
+                    self.status = Status::hint("變形後沒有落針，已保留原作");
                     return;
                 };
                 let [w, h] = dims(b);
@@ -75,12 +75,12 @@ impl Studio {
                 self.ctl.hotspot = None;
                 self.ctl.overwrite = false;
                 self.nav.sizing.key = None;
-                self.status = format!(
+                self.status = Status::done(format!(
                     "{} 件 · 實際 {w:.1} × {h:.1} mm · {old} → {new} 落針，請核對密度與繡框",
                     ids.len()
-                );
+                ));
             }
-            Err(e) => self.status = format!("未變更 · {e:#}"),
+            Err(e) => self.status = Status::fail(format!("未變更 · {e:#}")),
         }
     }
     pub(super) fn sizing(&mut self, ui: &mut Ui) {
@@ -348,7 +348,7 @@ impl Studio {
             b.right_bottom(),
         ];
         let col = if self.ctl.light == Some(true) {
-            GREEN
+            Color32::from_rgb(9, 103, 83)
         } else {
             Color32::from_rgb(31, 174, 151)
         };
@@ -434,8 +434,9 @@ impl Studio {
             } else {
                 format!("{:.1} × {:.1} mm", w * h.scale[0], hgt * h.scale[1])
             };
+            let on_label = Color32::from_rgb(26, 48, 47);
             let pos = r.rect.shrink2(vec2(86., 19.)).clamp(p + vec2(0., 30.));
-            paint.rect_filled(Rect::from_center_size(pos, vec2(160., 30.)), 6., INK);
+            paint.rect_filled(Rect::from_center_size(pos, vec2(160., 30.)), 6., on_label);
             paint.text(
                 pos,
                 Align2::CENTER_CENTER,

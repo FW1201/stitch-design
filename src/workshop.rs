@@ -106,7 +106,7 @@ impl Studio {
             return;
         }
         if cut && ids.iter().any(|&i| self.p.layers[i].locked) {
-            self.status = "選取範圍含鎖定物件，未剪下".into();
+            self.status = Status::hint("選取範圍含鎖定物件，未剪下");
             return;
         }
         self.p.sync_colors();
@@ -120,11 +120,11 @@ impl Studio {
             self.chosen = 0;
             self.bench.nodes = false;
         }
-        self.status = format!(
+        self.status = Status::done(format!(
             "{} {} 件，可跨作品貼上",
             if cut { "已剪下" } else { "已複製" },
             ids.len()
-        )
+        ))
     }
     pub(super) fn paste_set(&mut self) {
         if self.clipboard.is_empty() {
@@ -139,7 +139,7 @@ impl Studio {
                     l.group = g
                 } else {
                     let Some(n) = id.checked_add(1) else {
-                        self.status = "群組編號超限".into();
+                        self.status = Status::hint("群組編號超限");
                         return;
                     };
                     id = n;
@@ -160,7 +160,7 @@ impl Studio {
         let mut all = self.p.layers.clone();
         all.extend(items);
         if let Err(e) = route(&all, &self.p.profile) {
-            self.status = e.to_string();
+            self.status = Status::fail(e.to_string());
             return;
         }
         self.checkpoint();
@@ -171,7 +171,10 @@ impl Studio {
         self.point = 0;
         self.bench.nodes = false;
         self.p.sync_colors();
-        self.status = format!("貼上 {} 件 · 右移、下移各 1 mm", self.clipboard.len());
+        self.status = Status::done(format!(
+            "貼上 {} 件 · 右移、下移各 1 mm",
+            self.clipboard.len()
+        ));
     }
     pub(super) fn layer_controls(&mut self, ui: &mut Ui) {
         let Some(l) = self.p.layers.get_mut(self.chosen) else {
@@ -182,7 +185,7 @@ impl Studio {
             ui.checkbox(&mut l.hidden, "畫布隱藏");
         });
         if self.p.layers.iter().any(|l| l.hidden) {
-            ui.colored_label(shell::warn(ui), "隱藏僅影響打版畫布，仍會輸出。");
+            ui.colored_label(look::warn(ui), "隱藏僅影響打版畫布，仍會輸出。");
             if ui.button("全部顯示").clicked() {
                 for l in &mut self.p.layers {
                     l.hidden = false;
@@ -211,7 +214,7 @@ impl Studio {
                     self.chosen = i;
                     self.desk.design = 1
                 } else {
-                    self.status = "沒有未選取的物件".into()
+                    self.status = Status::hint("沒有未選取的物件")
                 }
             }
             if ui.button("全選").clicked() {
@@ -241,9 +244,9 @@ impl Studio {
                     self.p.layers.splice(self.chosen..=self.chosen, items);
                     self.desk.multi.clear();
                     self.bench.nodes = false;
-                    self.status = "已按色段分拆，請重新檢查接線與切線".into()
+                    self.status = Status::done("已按色段分拆，請重新檢查接線與切線")
                 }
-                Err(e) => self.status = e.to_string(),
+                Err(e) => self.status = Status::fail(e.to_string()),
             }
             return;
         }
@@ -327,9 +330,11 @@ impl Studio {
                             {
                                 Ok((pitch, n)) => {
                                     self.bench.pitch = pitch;
-                                    format!("試算 {n} 片 · 間距 {pitch:.1} mm，請核對紙樣")
+                                    Status::done(format!(
+                                        "試算 {n} 片 · 間距 {pitch:.1} mm，請核對紙樣"
+                                    ))
                                 }
-                                Err(e) => format!("{e:#}"),
+                                Err(e) => Status::fail(format!("{e:#}")),
                             };
                     }
                     if ui.button("輸出座標與重疊檢查 CSV").clicked() {
@@ -440,12 +445,12 @@ impl Studio {
             }
             if opts.mode == 10 {
                 ui.colored_label(
-                    shell::warn(ui),
+                    look::warn(ui),
                     "定位 → 固定 → 包邊。請確認換色時的停機方式。",
                 );
             }
             if opts.mode == 11 {
-                ui.colored_label(shell::warn(ui), "試樣會加密並關閉底針，端部需另行封口。");
+                ui.colored_label(look::warn(ui), "試樣會加密並關閉底針，端部需另行封口。");
             }
             let s = &mut self.p.style;
             ui.horizontal(|ui| {
@@ -508,7 +513,7 @@ impl Studio {
             return;
         }
         if action != 2 && warn && !self.ctl.overwrite {
-            self.status = "請先勾選同意轉輪廓，或另存副本。".into();
+            self.status = Status::hint("請先勾選同意轉輪廓，或另存副本。");
             return;
         }
         let result = match action {
@@ -531,12 +536,12 @@ impl Studio {
                         layer.color = true
                     }
                     self.checkpoint();
-                    self.status = format!(
+                    self.status = Status::done(format!(
                         "已重算 · {} 色段 · {} 落針　{}",
                         layer.parts(),
                         stats(&layer.points).stitches,
                         layer.note
-                    );
+                    ));
                     self.p.layers[self.chosen] = layer;
                 }
                 self.ctl.subpath = 0;
@@ -545,7 +550,7 @@ impl Studio {
                 self.bench.nodes = false;
                 self.p.sync_colors();
             }
-            Err(e) => self.status = format!("未變更 · {e:#}"),
+            Err(e) => self.status = Status::fail(format!("未變更 · {e:#}")),
         }
     }
     pub(super) fn path_canvas(&mut self, r: &Response, paint: &Painter, mid: Pos2, k: f32) {
@@ -620,7 +625,7 @@ impl Studio {
                     return;
                 }
                 if (l.modified || l.recipe.is_some()) && !self.ctl.overwrite {
-                    self.status = "請先確認轉輪廓".into();
+                    self.status = Status::hint("請先確認轉輪廓");
                     return;
                 }
                 let m = (q - start) / k;
@@ -635,9 +640,9 @@ impl Studio {
                         self.checkpoint();
                         self.p.layers[id] = next;
                         self.ctl.overwrite = false;
-                        self.status = "已重算節點與針跡".into()
+                        self.status = Status::done("已重算節點與針跡")
                     }
-                    Err(e) => self.status = e.to_string(),
+                    Err(e) => self.status = Status::fail(e.to_string()),
                 }
             }
         }
@@ -671,7 +676,7 @@ impl Studio {
                 })();
                 match result {
                     Ok(v) => self.bench.review = Some(v),
-                    Err(e) => self.status = format!("未換線 · {e:#}"),
+                    Err(e) => self.status = Status::fail(format!("未換線 · {e:#}")),
                 }
             }
         });
@@ -688,7 +693,7 @@ impl Studio {
             if tool(ui, "thread", "整件比色與套用").clicked() {
                 match self.p.match_brand(*id) {
                     Ok(data) => self.bench.review = Some(assist::Review::color(data)),
-                    Err(e) => self.status = e.to_string(),
+                    Err(e) => self.status = Status::fail(e.to_string()),
                 }
             }
             let (nearest, de) = line.nearest(spool.rgb);
@@ -759,7 +764,7 @@ impl Studio {
             return;
         }
         if self.p.custom && self.font.is_none() {
-            self.status = "請先指定外加字型".into();
+            self.status = Status::hint("請先指定外加字型");
             return;
         }
         if let Some(p) = FileDialog::new()

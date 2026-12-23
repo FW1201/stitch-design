@@ -895,7 +895,7 @@ impl Studio {
             self.nav.sizing = Default::default();
             self.play = false;
             self.progress = 1.;
-            self.status = format!("已套用{} · 請核對針距、配線及繡框", d.mode);
+            self.status = Status::done(format!("已套用{} · 請核對針距、配線及繡框", d.mode));
         } else if template {
             self.local_file("Cut.svg", Ok(d.cut.clone().unwrap()));
             self.bench.review = Some(d);

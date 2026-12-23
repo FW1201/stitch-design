@@ -5,6 +5,7 @@ mod ui_smoke {
         ctx: eg::Context,
         a: Studio,
         dims: Vec2,
+        clipped: Vec<bool>,
     }
     impl Run {
         fn frame(&mut self, events: Vec<Event>) -> Vec<(String, Pos2)> {
@@ -19,68 +20,85 @@ mod ui_smoke {
                 a.theme(ctx);
                 a.top(ctx);
                 a.theme(ctx);
-                TopBottomPanel::bottom("status").show(ctx, |ui| {
-                    ui.label(&a.status);
-                });
+                a.status_bar(ctx);
                 a.workspace(ctx);
                 a.finder(ctx);
                 a.review_edits(ctx);
                 a.compare_ui(ctx);
             });
+            self.clipped.clear();
             o.shapes
                 .iter()
                 .filter_map(|s| {
                     if let eg::Shape::Text(t) = &s.shape {
-                        Some((t.galley.job.text.clone(), t.visual_bounding_rect().center()))
+                        let at = t.visual_bounding_rect().center();
+                        self.clipped.push(!s.clip_rect.contains(at));
+                        Some((t.galley.job.text.clone(), at))
                     } else {
                         None
                     }
                 })
                 .collect()
         }
+        /// Where a label can be clicked now, ignoring text that is scrolled away.
+        fn visible(&mut self, label: &str, partial: bool) -> Option<Pos2> {
+            let found = self.frame(vec![]);
+            found
+                .into_iter()
+                .zip(&self.clipped)
+                .find(|((s, _), hidden)| {
+                    !**hidden
+                        && if partial {
+                            s.starts_with(label)
+                        } else {
+                            s == label
+                        }
+                })
+                .map(|((_, at), _)| at)
+        }
+        /// Scrolls the panels and dialogs until the label comes into view.
+        fn reveal(&mut self, label: &str, partial: bool) -> Option<Pos2> {
+            for x in [self.dims.x * 0.5, self.dims.x - 150., 220.] {
+                let over = pos2(x, self.dims.y * 0.55);
+                for step in 0..40 {
+                    let wheel = Event::MouseWheel {
+                        unit: MouseWheelUnit::Point,
+                        delta: vec2(0., if step == 0 { 9000. } else { -140. }),
+                        modifiers: Default::default(),
+                    };
+                    self.frame(vec![Event::PointerMoved(over), wheel]);
+                    for _ in 0..12 {
+                        self.frame(vec![]);
+                    }
+                    if let Some(at) = self.visible(label, partial) {
+                        return Some(at);
+                    }
+                }
+            }
+            None
+        }
         fn new(dims: Vec2) -> Self {
             let ctx = eg::Context::default();
-            let mut f = FontDefinitions::default();
-            f.font_data
-                .insert("TC".into(), FontData::from_static(FONT).into());
-            for family in [FontFamily::Proportional, FontFamily::Monospace] {
-                f.families.get_mut(&family).unwrap().push("TC".into())
-            }
-            ctx.set_fonts(f);
-            ctx.set_theme(eg::ThemePreference::Light);
-            ctx.style_mut(|s| {
-                s.text_styles
-                    .insert(TextStyle::Small, FontId::proportional(13.));
-                s.spacing.item_spacing = vec2(8., 8.);
-                s.spacing.button_padding = vec2(10., 6.);
-                s.spacing.interact_size.y = 30.;
-                for key in [TextStyle::Body, TextStyle::Button] {
-                    s.text_styles.insert(key, FontId::proportional(15.));
-                }
-            });
-
+            setup(&ctx);
             let mut a = Studio::new();
             a.p.layers
                 .push(lettering("山海工坊", &a.p.style, FONT).unwrap());
             a.desk.speed = 120;
-            Self { ctx, a, dims }
+            Self {
+                ctx,
+                a,
+                dims,
+                clipped: vec![],
+            }
         }
         fn click(&mut self, label: &str, partial: bool) {
             for _ in 0..3 {
                 self.frame(vec![]);
             }
-            let found = self.frame(vec![]);
-            let target = found
-                .iter()
-                .find(|(s, _)| {
-                    if partial {
-                        s.starts_with(label)
-                    } else {
-                        s == label
-                    }
-                })
-                .unwrap_or_else(|| panic!("no {label}, got {found:?}"))
-                .1;
+            let target = self
+                .visible(label, partial)
+                .or_else(|| self.reveal(label, partial))
+                .unwrap_or_else(|| panic!("no {label}, got {:?}", self.frame(vec![])));
             assert!(
                 Rect::from_min_size(Pos2::ZERO, self.dims).contains(target),
                 "{label} hidden at {target:?}"

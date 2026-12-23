@@ -1,12 +1,14 @@
 #![cfg_attr(windows, windows_subsystem = "windows")]
 mod assist;
 mod desk;
+mod look;
 mod navigator;
 mod panel;
 mod picker;
 mod shell;
 mod sizing;
 mod studio;
+use look::*;
 use shell::*;
 mod workshop;
 use anyhow::{Context as _, Result};
@@ -47,25 +49,7 @@ fn main() -> eframe::Result {
         "Stitch Design",
         options,
         Box::new(|cc| {
-            let ctx = &cc.egui_ctx;
-            let mut f = FontDefinitions::default();
-            f.font_data
-                .insert("TC".into(), FontData::from_static(FONT).into());
-            for family in [FontFamily::Proportional, FontFamily::Monospace] {
-                f.families.get_mut(&family).unwrap().push("TC".into())
-            }
-            ctx.set_fonts(f);
-            ctx.set_theme(eg::ThemePreference::Light);
-            ctx.style_mut(|s| {
-                s.text_styles
-                    .insert(TextStyle::Small, FontId::proportional(13.));
-                s.spacing.item_spacing = vec2(8., 8.);
-                s.spacing.button_padding = vec2(10., 6.);
-                s.spacing.interact_size.y = 30.;
-                for key in [TextStyle::Body, TextStyle::Button] {
-                    s.text_styles.insert(key, FontId::proportional(15.));
-                }
-            });
+            setup(&cc.egui_ctx);
             Ok(Box::new(Studio::new()))
         }),
     )
@@ -73,41 +57,6 @@ fn main() -> eframe::Result {
 fn title(ui: &mut Ui, s: &str) {
     ui.add_space(6.);
     ui.label(RichText::new(s).size(18.).strong().color(ink(ui)));
-}
-fn primary(ui: &mut Ui, t: &str) -> bool {
-    ui.add(
-        Button::new(
-            RichText::new(t)
-                .color(if ui.visuals().dark_mode {
-                    BG
-                } else {
-                    Color32::WHITE
-                })
-                .strong(),
-        )
-        .fill(accent(ui))
-        .min_size(vec2(ui.available_width(), 35.)),
-    )
-    .clicked()
-}
-fn val<T: eg::emath::Numeric>(
-    ui: &mut Ui,
-    v: &mut T,
-    lo: T,
-    hi: T,
-    speed: f64,
-    unit: &str,
-) -> bool {
-    ui.add(DragValue::new(v).range(lo..=hi).speed(speed).suffix(unit))
-        .changed()
-}
-fn pair(ui: &mut Ui, x: &mut i32, y: &mut i32) {
-    ui.horizontal(|ui| {
-        ui.label("X");
-        val(ui, x, -9999, 9999, 1., "");
-        ui.label("Y");
-        val(ui, y, -9999, 9999, 1., "");
-    });
 }
 #[derive(Default)]
 struct Controls {
@@ -138,6 +87,57 @@ struct Controls {
     drag: Option<(usize, usize)>,
     jump_count: usize,
 }
+/// The message in the status bar and how it should read.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum Tone {
+    Plain,
+    Done,
+    Hint,
+    Fail,
+}
+struct Status {
+    text: String,
+    tone: Tone,
+}
+impl Status {
+    fn done(text: impl Into<String>) -> Self {
+        Self {
+            text: text.into(),
+            tone: Tone::Done,
+        }
+    }
+    fn hint(text: impl Into<String>) -> Self {
+        Self {
+            text: text.into(),
+            tone: Tone::Hint,
+        }
+    }
+    fn fail(text: impl Into<String>) -> Self {
+        Self {
+            text: text.into(),
+            tone: Tone::Fail,
+        }
+    }
+}
+impl From<String> for Status {
+    fn from(text: String) -> Self {
+        Self {
+            text,
+            tone: Tone::Plain,
+        }
+    }
+}
+impl From<&str> for Status {
+    fn from(text: &str) -> Self {
+        text.to_owned().into()
+    }
+}
+impl std::ops::Deref for Status {
+    type Target = str;
+    fn deref(&self) -> &str {
+        &self.text
+    }
+}
 struct Studio {
     nav: navigator::Navigator,
     desk: Desk,
@@ -151,7 +151,7 @@ struct Studio {
     code: String,
     font: Option<Vec<u8>>,
     font_name: String,
-    status: String,
+    status: Status,
     chosen: usize,
     point: usize,
     tab: usize,
@@ -277,7 +277,7 @@ impl Studio {
     }
     fn add(&mut self, l: Result<Layer>) {
         match l {
-            Err(e) => self.status = format!("無法加入 · {e:#}"),
+            Err(e) => self.status = Status::fail(format!("無法加入 · {e:#}")),
             Ok(mut l) => {
                 self.desk.multi.clear();
                 if !self.p.layers.is_empty() && l.source.is_some() && l.recipe.is_none() {
@@ -287,7 +287,7 @@ impl Studio {
                 self.chosen = self.p.layers.len();
                 self.ctl.overwrite = false;
                 self.point = 0;
-                self.status = format!("已加入 {}   {}", l.name, l.note);
+                self.status = Status::done(format!("已加入 {}   {}", l.name, l.note));
                 self.desk.design = if l.original.is_some() {
                     3
                 } else if l.recipe.is_some() {
@@ -306,8 +306,8 @@ impl Studio {
     }
     fn notify(&mut self, result: Result<()>, msg: &str) {
         self.status = match result {
-            Ok(()) => msg.into(),
-            Err(e) => format!("操作未完成 · {e:#}"),
+            Ok(()) => Status::done(msg),
+            Err(e) => Status::fail(format!("操作未完成 · {e:#}")),
         }
     }
     fn save(&mut self, template: bool) {
@@ -369,17 +369,16 @@ impl Studio {
             0
         };
         TopBottomPanel::top("bar")
-            .frame(
-                Frame::new()
-                    .fill(ctx.style().visuals.panel_fill)
-                    .inner_margin(Margin::symmetric(16, 11)),
-            )
+            .frame(bar(ctx, 16, 10))
             .show(ctx, |ui| {
                 ui.horizontal(|ui| {
                     ui.add(svg(ui, "logo", 28., accent(ui)));
                     ui.label(RichText::new("Stitch Design").size(19.).strong());
-                    ui.separator();
-                    ui.menu_button("檔案", |ui| {
+                    ui.add_space(6.);
+                    let menu = Button::new(("檔案", svg(ui, "down", 13., muted(ui))))
+                        .frame_when_inactive(false)
+                        .min_size(vec2(0., 34.));
+                    eg::containers::menu::MenuButton::from_button(menu).ui(ui, |ui| {
                         ui.set_min_width(190.);
                         for (i, (name, key)) in [
                             ("新建作品", "N"),
@@ -393,14 +392,7 @@ impl Studio {
                             let shortcut = if key.is_empty() {
                                 String::new()
                             } else {
-                                format!(
-                                    "{} + {key}",
-                                    if cfg!(target_os = "macos") {
-                                        "⌘"
-                                    } else {
-                                        "Ctrl"
-                                    }
-                                )
+                                keys(key)
                             };
                             if ui.add(Button::new(*name).shortcut_text(shortcut)).clicked() {
                                 command = i + 1;
@@ -410,14 +402,17 @@ impl Studio {
                         ui.separator();
                         self.recovery_controls(ui);
                     });
-                    if symbol(ui, "folder", "開啟專案").clicked() {
+                    if symbol(ui, "folder", &format!("開啟專案 · {}", keys("O"))).clicked() {
                         command = 2;
                     }
-                    if symbol(ui, "save", "另存作品").clicked() {
+                    if symbol(ui, "save", &format!("另存作品 · {}", keys("S"))).clicked() {
                         command = 3;
                     }
+                    ui.separator();
                     if ui
-                        .add_enabled_ui(!self.history.is_empty(), |ui| symbol(ui, "undo", "復原"))
+                        .add_enabled_ui(!self.history.is_empty(), |ui| {
+                            symbol(ui, "undo", &format!("復原 · {}", keys("Z")))
+                        })
                         .inner
                         .clicked()
                         || (!self.history.is_empty() && key(Key::Z))
@@ -428,7 +423,9 @@ impl Studio {
                         self.confirmed = false;
                     }
                     if ui
-                        .add_enabled_ui(!self.redo.is_empty(), |ui| symbol(ui, "redo", "重做"))
+                        .add_enabled_ui(!self.redo.is_empty(), |ui| {
+                            symbol(ui, "redo", &format!("重做 · {}", keys("Y")))
+                        })
                         .inner
                         .clicked()
                         || (!self.redo.is_empty() && key(Key::Y))
@@ -446,22 +443,8 @@ impl Studio {
                         } else {
                             "檢查與輸出"
                         };
-                        let fg = if ui.visuals().dark_mode {
-                            BG
-                        } else {
-                            Color32::WHITE
-                        };
-                        if ui
-                            .add(
-                                Button::image_and_text(
-                                    svg(ui, if self.ctl.review { "left" } else { "out" }, 18., fg),
-                                    RichText::new(label).color(fg).strong(),
-                                )
-                                .fill(accent(ui))
-                                .min_size(vec2(128., 36.)),
-                            )
-                            .clicked()
-                        {
+                        let icon = if self.ctl.review { "left" } else { "out" };
+                        if action(ui, icon, label).clicked() {
                             self.ctl.preview = None;
                             self.ctl.review = !self.ctl.review;
                             self.confirmed = false;
@@ -585,9 +568,9 @@ impl Studio {
                             1
                         };
                     }
-                    self.status = "已載入專案，另存將升級為第 4 版。請保留原稿。".into()
+                    self.status = Status::done("已載入專案，另存將升級為第 4 版。請保留原稿。")
                 }
-                Err(e) => self.status = format!("讀取失敗 · {e}"),
+                Err(e) => self.status = Status::fail(format!("讀取失敗 · {e}")),
             }
         }
         if command == 3 {
@@ -631,7 +614,7 @@ impl Studio {
                         self.font_name = path.file_name().unwrap().to_string_lossy().into_owned();
                         self.p.custom = true;
                     } else {
-                        self.status = "無法讀取字型".into()
+                        self.status = Status::fail("無法讀取字型")
                     }
                 }
                 if ui.button("內建").clicked() {
@@ -775,7 +758,7 @@ impl Studio {
             });
             ui.checkbox(&mut s.underlay, "底針");
             ui.label("文字位置 · 0.1 mm");
-            pair(ui, &mut s.x, &mut s.y);
+            pair(ui, "座標", &mut s.x, &mut s.y);
         });
         let editing = self
             .p
@@ -818,10 +801,10 @@ impl Studio {
                 return;
             }
             if replace && l.locked {
-                self.status = "請先解鎖物件".into()
+                self.status = Status::hint("請先解鎖物件")
             } else if replace {
                 if (l.modified || changed_font) && !self.ctl.overwrite {
-                    self.status = "請確認是否取代手改針跡".into()
+                    self.status = Status::hint("請確認是否取代手改針跡")
                 } else {
                     match self
                         .font()
@@ -831,9 +814,9 @@ impl Studio {
                             self.checkpoint();
                             self.p.layers[self.chosen] = v;
                             self.ctl.overwrite = false;
-                            self.status = "已重排選取文字，其餘物件維持不變".into()
+                            self.status = Status::done("已重排選取文字，其餘物件維持不變")
                         }
-                        Err(e) => self.status = e.to_string(),
+                        Err(e) => self.status = Status::fail(e.to_string()),
                     }
                 }
             }
@@ -923,7 +906,7 @@ impl Studio {
                         )
                     }
                 }
-                Err(e) => self.status = e.to_string(),
+                Err(e) => self.status = Status::fail(e.to_string()),
             }
         }
     }
@@ -947,7 +930,7 @@ impl Studio {
                 }
             }
             ui.small("位移 · 0.1 mm");
-            pair(ui, &mut l.x, &mut l.y);
+            pair(ui, "座標", &mut l.x, &mut l.y);
             if i > 0
                 && ui.checkbox(&mut l.color, "此物件前換色").changed()
                 && l.color
@@ -983,8 +966,8 @@ impl Studio {
                 && let Some(path) = FileDialog::new().set_file_name("COPY.DST").save_file()
             {
                 self.status = match save_new(&path, b) {
-                    Ok(()) => "已保留原始位元組".into(),
-                    Err(e) => e.to_string(),
+                    Ok(()) => Status::done("已保留原始位元組"),
+                    Err(e) => Status::fail(e.to_string()),
                 }
             }
         };
@@ -1014,7 +997,7 @@ impl Studio {
                     });
                     if p.op != Kind::Trim {
                         let old = *p;
-                        pair(ui, &mut p.x, &mut p.y);
+                        pair(ui, "座標", &mut p.x, &mut p.y);
                         if old != *p {
                             l.modified = true;
                             l.reusable = false;
@@ -1149,8 +1132,8 @@ impl Studio {
                     stitch_design::transfer::verify_copy(&self.p, &self.code, &std::fs::read(file)?)
                 })();
                 self.status = match check {
-                    Ok(t) => format!("檔案相符 · {t}"),
-                    Err(e) => e.to_string(),
+                    Ok(t) => Status::done(format!("檔案相符 · {t}")),
+                    Err(e) => Status::fail(e.to_string()),
                 };
             }
         } else {
@@ -1257,9 +1240,12 @@ impl Studio {
                         .output(&self.code)
                         .and_then(|bytes| Folder(&dir).deliver(&self.code, &bytes));
                     self.status = match result {
-                        Ok(true) => format!("{}.DST 已寫入並回讀，請上機走框核對", self.code),
+                        Ok(true) => Status::done(format!(
+                            "{}.DST 已寫入並回讀，請上機走框核對",
+                            self.code
+                        )),
                         Ok(false) => "已有相同檔案，未重複寫入".into(),
-                        Err(e) => e.to_string(),
+                        Err(e) => Status::fail(e.to_string()),
                     };
                 }
             }
@@ -1287,44 +1273,52 @@ impl Studio {
             && !self.ctl.review
             && self.p.layers.is_empty()
             && self.row_view.is_none();
-        ui.horizontal_wrapped(|ui| {
-            ui.strong(if ink.is_some() {
-                "描圖預覽"
-            } else if self.row_view.is_some() {
-                "名單試排"
-            } else if demo {
-                "範例預覽 · 尚未加入作品"
-            } else {
-                "針跡預覽"
-            });
-            ui.checkbox(&mut self.jumps, "移框");
-            ui.checkbox(&mut self.ctl.draw_grid, "格線");
-            let fabric = ui
-                .button(if light { "淺底" } else { "深底" })
-                .on_hover_text("切換預覽布色，右鍵恢復自動")
-                .on_hover_cursor(CursorIcon::PointingHand);
-            if fabric.clicked() {
-                self.ctl.light = Some(!light);
+        let name = if ink.is_some() {
+            "描圖預覽"
+        } else if self.row_view.is_some() {
+            "名單試排"
+        } else if demo {
+            "範例預覽 · 尚未加入作品"
+        } else {
+            ""
+        };
+        let tight = ui.available_width() < 440.;
+        floating(ui, |ui| {
+            ui.spacing_mut().item_spacing.x = if tight { 5. } else { 10. };
+            if !name.is_empty() {
+                ui.strong(name);
+                ui.separator();
             }
-            if fabric.secondary_clicked() {
-                self.ctl.light = None;
+            check(ui, &mut self.jumps, "移框");
+            check(ui, &mut self.ctl.draw_grid, "格線");
+            for (pale, label) in [(false, "深底"), (true, "淺底")] {
+                let tip = format!("{label} · 切換預覽布色，右鍵恢復自動");
+                let res = chip(ui, fabric(pale), light == pale, label, 26.).on_hover_text(tip);
+                if res.clicked() {
+                    self.ctl.light = Some(pale);
+                }
+                if res.secondary_clicked() {
+                    self.ctl.light = None;
+                }
             }
+            ui.spacing_mut().item_spacing.x = 2.;
             if symbol(ui, "minus", "縮小預覽").clicked() {
-                self.zoom = (self.zoom / 1.2).max(0.2)
+                (self.pan, self.zoom) = zoom_at(self.pan, self.zoom, 1. / 1.2, Vec2::ZERO);
             }
+            let zoom = Label::new(format!("{:.0}%", self.zoom * 100.));
+            ui.add_sized([46., 30.], zoom);
             if symbol(ui, "plus", "放大預覽").clicked() {
-                self.zoom = (self.zoom * 1.2).min(20.)
+                (self.pan, self.zoom) = zoom_at(self.pan, self.zoom, 1.2, Vec2::ZERO);
             }
             if symbol(ui, "fit", "還原預覽").clicked() {
                 self.pan = Vec2::ZERO;
                 self.zoom = 1.;
             }
-            ui.small(format!("{:.0}%", self.zoom * 100.));
         });
         let (r, res) = ui.allocate_exact_size(
             vec2(
                 ui.available_width(),
-                (ui.available_height() - 50.).max(150.),
+                (ui.available_height() - 58.).max(150.),
             ),
             Sense::click_and_drag(),
         );
@@ -1336,9 +1330,11 @@ impl Studio {
         {
             self.pan += res.drag_delta()
         }
-        if res.hovered() {
-            self.zoom =
-                (self.zoom * ui.input(|i| (i.smooth_scroll_delta.y * 0.003).exp())).clamp(0.2, 20.)
+        if let Some(cursor) = res.hover_pos() {
+            let by = ui.input(|i| (i.smooth_scroll_delta.y * 0.003).exp());
+            if by != 1. {
+                (self.pan, self.zoom) = zoom_at(self.pan, self.zoom, by, cursor - r.center());
+            }
         }
         let painter = ui.painter_at(r);
         let mid = r.center() + self.pan;
@@ -1352,15 +1348,7 @@ impl Studio {
             ) * k
                 / 10.;
         let area = Rect::from_center_size(center, vec2(w * k, h * k));
-        painter.rect_filled(
-            area,
-            5.,
-            if light {
-                Color32::from_rgb(243, 238, 224)
-            } else {
-                Color32::from_rgb(25, 38, 52)
-            },
-        );
+        painter.rect_filled(area, 5., fabric(light));
         if self.ctl.draw_grid {
             for i in -100..=100 {
                 let d = i as f32 * 10. * k;
@@ -1399,7 +1387,7 @@ impl Studio {
                     ""
                 }
             ),
-            FontId::proportional(13.),
+            FontId::proportional(14.),
             muted(ui),
         );
         let safe = area.shrink(frame.inset * k);
@@ -1462,7 +1450,7 @@ impl Studio {
                             self.status =
                                 "文字試排 · 按「加入文字物件」後即可調整尺寸與方向".into();
                         }
-                        Err(e) => self.status = format!("試排未完成 · {e:#}"),
+                        Err(e) => self.status = Status::fail(format!("試排未完成 · {e:#}")),
                     }
                 } else {
                     self.status = "輸入文字或從「物件」匯入圖案".into();
@@ -1605,7 +1593,19 @@ impl Studio {
         if n < v.len() {
             painter.circle_filled(prev, 4., FG);
         }
-        ui.horizontal(|ui| {
+        let mut bands = vec![];
+        let mut start = 0;
+        for (i, p) in v.iter().enumerate() {
+            if p.op == Kind::Color || i + 1 == v.len() {
+                let col = ink
+                    .and_then(|v| v.get(bands.len()))
+                    .map(|s| Color32::from_rgb(s.rgb[0], s.rgb[1], s.rgb[2]))
+                    .unwrap_or_else(|| self.thread_color(bands.len()));
+                bands.push((start, i + 1, col));
+                start = i + 1;
+            }
+        }
+        player(ui, |ui| {
             if tool(
                 ui,
                 if self.play { "pause" } else { "play" },
@@ -1624,18 +1624,14 @@ impl Studio {
                 }
             }
             if self.tab == 2 {
-                ui.add(
-                    DragValue::new(&mut self.desk.speed)
-                        .range(1..=3000)
-                        .suffix(" 針/秒"),
-                );
-                ui.checkbox(&mut self.desk.pause, "換色停");
+                let speed = DragValue::new(&mut self.desk.speed)
+                    .range(1..=3000)
+                    .suffix(" 針/秒");
+                field(ui, speed, 92.);
+                check(ui, &mut self.desk.pause, "換色停");
             }
-            ui.spacing_mut().slider_width = (ui.available_width() - 125.).max(50.);
-            if ui
-                .add(Slider::new(&mut self.progress, 0.0..=1.0).show_value(false))
-                .changed()
-            {
+            let width = (ui.available_width() - 118.).max(50.);
+            if track(ui, &mut self.progress, &bands, width).changed() {
                 self.play = false;
                 if self.tab == 2 && !self.ctl.review && !v.is_empty() {
                     let pos = (self.progress * v.len() as f32).round() as usize;
@@ -1646,7 +1642,9 @@ impl Studio {
                     }
                 }
             }
-            ui.label(format!("{n} / {}", v.len()));
+            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                ui.label(format!("{n} / {}", v.len()));
+            });
         });
         if self.play {
             let rate = if self.tab == 2 {
@@ -1673,6 +1671,58 @@ impl Studio {
             ui.ctx().request_repaint()
         }
     }
+}
+impl Studio {
+    fn status_bar(&self, ctx: &eg::Context) {
+        TopBottomPanel::bottom("status")
+            .exact_height(36.)
+            .frame(bar(ctx, 16, 0))
+            .show(ctx, |ui| {
+                ui.horizontal_centered(|ui| {
+                    small(ui, concat!(env!("CARGO_PKG_VERSION"), " 試繡版"));
+                    ui.separator();
+                    let l = look(ui);
+                    let (icon, col) = match self.status.tone {
+                        Tone::Plain => ("", l.ink),
+                        Tone::Done => ("check", l.key),
+                        Tone::Hint => ("warn", l.warn),
+                        Tone::Fail => ("x", l.err),
+                    };
+                    if !icon.is_empty() {
+                        ui.add(svg(ui, icon, 16., col));
+                    }
+                    let text = RichText::new(&*self.status).color(col);
+                    ui.add(Label::new(text).truncate().show_tooltip_when_elided(false))
+                        .on_hover_text(&*self.status);
+                });
+            });
+    }
+}
+/// Zooms by `by` while the point at `d` from the canvas centre stays in place.
+fn zoom_at(pan: Vec2, zoom: f32, by: f32, d: Vec2) -> (Vec2, f32) {
+    let next = (zoom * by).clamp(0.2, 20.);
+    (d - (d - pan) * (next / zoom), next)
+}
+#[test]
+fn zoom_keeps_the_point_under_the_cursor() {
+    let d = vec2(120., -80.);
+    let (mut pan, mut zoom) = (vec2(14., 9.), 1.);
+    let mark = (d - pan) / zoom;
+    for by in [1.1; 60].into_iter().chain([0.9; 120]) {
+        (pan, zoom) = zoom_at(pan, zoom, by, d);
+        assert!(((d - pan) / zoom - mark).length() < 0.01, "{pan} {zoom}");
+    }
+    assert_eq!(zoom, 0.2);
+    assert_eq!(zoom_at(pan, zoom, 0.5, d), (pan, zoom));
+}
+#[test]
+fn status_keeps_message_and_tone() {
+    let mut app = Studio::new();
+    app.notify(Ok(()), "已另存新檔");
+    assert_eq!((&*app.status, app.status.tone), ("已另存新檔", Tone::Done));
+    app.notify(Err(anyhow::anyhow!("唯讀")), "");
+    assert_eq!(&*app.status, "操作未完成 · 唯讀");
+    assert_eq!(app.status.tone, Tone::Fail);
 }
 impl eframe::App for Studio {
     fn update(&mut self, ctx: &eg::Context, _: &mut eframe::Frame) {
@@ -1740,20 +1790,7 @@ impl eframe::App for Studio {
             self.ctl.drag = None;
             self.play = false;
         }
-        TopBottomPanel::bottom("status")
-            .frame(
-                Frame::new()
-                    .fill(ctx.style().visuals.panel_fill)
-                    .inner_margin(Margin::symmetric(16, 7)),
-            )
-            .show(ctx, |ui| {
-                ui.horizontal_wrapped(|ui| {
-                    ui.colored_label(accent(ui), concat!(env!("CARGO_PKG_VERSION"), "   試繡版"));
-                    ui.separator();
-                    ui.add(Label::new(&self.status).truncate())
-                        .on_hover_text(&self.status);
-                });
-            });
+        self.status_bar(ctx);
         self.workspace(ctx);
         self.desk_dialogs(ctx);
         self.finder(ctx);

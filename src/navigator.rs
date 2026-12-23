@@ -63,7 +63,13 @@ pub(super) struct Navigator {
 impl Studio {
     pub(super) fn quick_tools(&mut self, ui: &mut Ui, key: bool) {
         let nav = &mut self.nav;
-        if tool(ui, "find", "找功能")
+        let find = Button::image_and_text(svg(ui, "find", 18., ink(ui)), "找功能")
+            .shortcut_text(keys("K").replace(" + ", " "))
+            .fill(look(ui).field)
+            .min_size(vec2(148., 36.));
+        if ui
+            .add(find)
+            .on_hover_cursor(CursorIcon::PointingHand)
             .on_hover_text("搜尋功能、狀態、位置 · Ctrl / ⌘ K")
             .clicked()
             || key
@@ -175,7 +181,8 @@ impl Studio {
                 && (self.desk.patch.is_some() || self.desk.edit_line.is_some())
                 && !matches!(e.kind, "line" | "info")
             {
-                self.status = format!("先完成或取消目前的走線替換，再前往「{}」", e.title);
+                self.status =
+                    Status::hint(format!("先完成或取消目前的走線替換，再前往「{}」", e.title));
                 return;
             }
             if e.kind != "info" {
@@ -212,7 +219,8 @@ impl Studio {
                 e.title,
                 e.state,
                 if e.kind == "info" { e.detail } else { e.route }
-            );
+            )
+            .into();
         }
     }
 }

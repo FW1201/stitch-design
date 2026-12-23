@@ -6,23 +6,21 @@ impl Studio {
         self.theme(ctx);
         let review = self.ctl.review;
         let focus = self.nav.focus && self.tab == 0 && !review;
-        let surface = ctx.style().visuals.panel_fill;
-        let frame = || frame(surface);
+        let l = tone(ctx.style().visuals.dark_mode);
+        let frame = || Frame::new().fill(l.panel);
         if review || self.tab == 3 {
             SidePanel::left("navigator")
                 .exact_width(if review { 286. } else { 322. })
                 .resizable(false)
                 .frame(frame())
                 .show(ctx, |ui| {
-                    ScrollArea::vertical()
-                        .id_salt(("nav", self.tab, review))
-                        .show(ui, |ui| {
-                            if review {
-                                self.machine(ui)
-                            } else {
-                                self.color_list(ui)
-                            }
-                        });
+                    body(ui, ("nav", self.tab, review), |ui| {
+                        if review {
+                            self.machine(ui)
+                        } else {
+                            self.color_list(ui)
+                        }
+                    });
                 });
         }
         self.p.sync_colors();
@@ -44,142 +42,32 @@ impl Studio {
                 .resizable(false)
                 .frame(frame())
                 .show(ctx, |ui| {
-                    ScrollArea::vertical()
-                        .id_salt((
-                            "inspect",
-                            self.tab,
-                            self.ctl.review,
-                            self.nav.files,
-                            self.desk.design,
-                            self.nav.records,
-                        ))
-                        .show(ui, |ui| {
-                            if self.ctl.review {
-                                self.output(ui, &points);
-                            } else {
-                                match self.tab {
-                                    0 => {
-                                        if self.nav.files {
-                                            self.files(ui);
-                                            return;
-                                        }
-                                        let repair =
-                                            self.p.layers.get(self.chosen).is_some_and(|l| {
-                                                l.source.is_none()
-                                                    && (l.original.is_some() || l.modified)
-                                                    && !l.locked
-                                            });
-                                        if repair {
-                                            ui.horizontal(|ui| {
-                                                ui.selectable_value(
-                                                    &mut self.desk.design,
-                                                    1,
-                                                    "尺寸與方向",
-                                                );
-                                                ui.selectable_value(
-                                                    &mut self.desk.design,
-                                                    3,
-                                                    "重建 DST",
-                                                );
-                                            });
-                                        } else if self.desk.design == 3 {
-                                            self.desk.design = 1;
-                                        }
-                                        if self.desk.design == 0 {
-                                            self.tools(ui)
-                                        } else {
-                                            if self.desk.design == 1 {
-                                                self.properties(ui);
-                                            }
-                                            if self.desk.design == 1 {
-                                                ui.collapsing(
-                                                    "輪廓、節點與特殊工法",
-                                                    |ui| self.workshop(ui),
-                                                );
-                                            } else {
-                                                self.workshop(ui);
-                                            }
-                                            if self.desk.design == 1
-                                                && self
-                                                    .p
-                                                    .layers
-                                                    .get(self.chosen)
-                                                    .is_some_and(|l| !l.locked)
-                                            {
-                                                self.nodes(ui);
-                                            }
-                                        }
-                                    }
-                                    1 => self.batch_panel(ui),
-                                    4 => {
-                                        ui.horizontal(|ui| {
-                                            ui.selectable_value(
-                                                &mut self.nav.connections,
-                                                false,
-                                                "手畫走線",
-                                            );
-                                            ui.selectable_value(
-                                                &mut self.nav.connections,
-                                                true,
-                                                "物件間接線",
-                                            );
-                                        });
-                                        if self.nav.connections {
-                                            self.route_list(ui)
-                                        } else {
-                                            self.line_editor(ui)
-                                        }
-                                    }
-                                    _ => {
-                                        ui.horizontal(|ui| {
-                                            ui.selectable_value(
-                                                &mut self.nav.records,
-                                                false,
-                                                "定位與修整",
-                                            );
-                                            ui.selectable_value(
-                                                &mut self.nav.records,
-                                                true,
-                                                "指令清單",
-                                            );
-                                        });
-                                        if self.nav.records {
-                                            self.records(ui)
-                                        } else {
-                                            self.inspect(ui, points.as_deref().unwrap_or_default())
-                                        }
-                                    }
-                                }
-                            }
-                        });
+                    let salt = (
+                        "inspect",
+                        self.tab,
+                        self.ctl.review,
+                        self.nav.files,
+                        self.desk.design,
+                        self.nav.records,
+                        self.nav.connections,
+                    );
+                    body(ui, salt, |ui| self.page(ui, &points));
                 });
         }
         if self.tab == 2 && !review {
             TopBottomPanel::bottom("sequence")
-                .frame(frame())
+                .frame(bar(ctx, 16, 10))
                 .show(ctx, |ui| {
                     self.timeline(ui, points.as_deref().unwrap_or_default());
                 });
         }
         if !focus && self.tab == 3 && !review {
             TopBottomPanel::bottom("rail")
-                .frame(frame())
+                .frame(bar(ctx, 16, 10))
                 .show(ctx, |ui| self.rail(ui, &points));
         }
         CentralPanel::default()
-            .frame(
-                Frame::new()
-                    .fill(if self.tab == 1 && !review {
-                        Color32::from_rgb(240, 246, 249)
-                    } else if self.tab == 2 && !review {
-                        BG
-                    } else if self.tab == 3 && !review {
-                        Color32::from_rgb(245, 244, 250)
-                    } else {
-                        Color32::from_rgb(239, 244, 242)
-                    })
-                    .inner_margin(16),
-            )
+            .frame(Frame::new().fill(l.stage).inner_margin(14))
             .show(ctx, |ui| {
                 if self.tab == 1 && review {
                     self.batch_review(ui)
@@ -193,6 +81,58 @@ impl Studio {
                 }
             });
         self.preview_dialogs(ctx)
+    }
+    fn page(&mut self, ui: &mut Ui, points: &Result<Vec<Point>>) {
+        if self.ctl.review {
+            self.output(ui, points);
+            return;
+        }
+        match self.tab {
+            0 if self.nav.files => self.files(ui),
+            0 => {
+                let repair = self.p.layers.get(self.chosen).is_some_and(|l| {
+                    l.source.is_none() && (l.original.is_some() || l.modified) && !l.locked
+                });
+                if repair {
+                    let pages = [(1, "尺寸與方向"), (3, "重建 DST")];
+                    card(ui, |ui| pick(ui, &mut self.desk.design, &pages));
+                } else if self.desk.design == 3 {
+                    self.desk.design = 1;
+                }
+                if self.desk.design == 0 {
+                    self.tools(ui);
+                    return;
+                }
+                if self.desk.design == 1 {
+                    self.properties(ui);
+                }
+                self.workshop(ui);
+                if self.desk.design == 1
+                    && self.p.layers.get(self.chosen).is_some_and(|l| !l.locked)
+                {
+                    self.nodes(ui);
+                }
+            }
+            1 => self.batch_panel(ui),
+            4 => {
+                let pages = [(false, "手畫走線"), (true, "物件間接線")];
+                card(ui, |ui| pick(ui, &mut self.nav.connections, &pages));
+                if self.nav.connections {
+                    self.route_list(ui)
+                } else {
+                    self.line_editor(ui)
+                }
+            }
+            _ => {
+                let pages = [(false, "定位與修整"), (true, "指令清單")];
+                card(ui, |ui| pick(ui, &mut self.nav.records, &pages));
+                if self.nav.records {
+                    self.records(ui)
+                } else {
+                    self.inspect(ui, points.as_deref().unwrap_or_default())
+                }
+            }
+        }
     }
     fn preview_dialogs(&mut self, ctx: &eg::Context) {
         if let Some((path, pages)) = self.ctl.picker.take() {
@@ -403,7 +343,7 @@ impl Studio {
         });
         if restyle || edit.is_some() {
             if (l.modified || l.recipe.is_some()) && !self.ctl.overwrite {
-                self.status = "請確認取代此物件的手改針跡及文字設定".into();
+                self.status = Status::hint("請確認取代此物件的手改針跡及文字設定");
                 return;
             }
             let result = if restyle {
@@ -428,9 +368,9 @@ impl Studio {
                     self.checkpoint();
                     self.p.layers[self.chosen] = next;
                     self.ctl.overwrite = false;
-                    self.status = "已重算選定物件，其他物件保留".into()
+                    self.status = Status::done("已重算選定物件，其他物件保留")
                 }
-                Err(e) => self.status = format!("節點編輯失敗 · {e:#}"),
+                Err(e) => self.status = Status::fail(format!("節點編輯失敗 · {e:#}")),
             }
         }
     }
@@ -532,7 +472,7 @@ impl Studio {
             self.bench.link = self.p.link_at(at);
             if let Some(i) = self.bench.link {
                 self.chosen = i;
-                self.status = format!("自動接線 → 第 {} 件 · 可直接開啟走線設計", i + 1)
+                self.status = format!("自動接線 → 第 {} 件 · 可直接開啟走線設計", i + 1).into()
             } else {
                 self.status = "結尾自動回原點".into()
             }
@@ -673,7 +613,7 @@ impl Studio {
     }
     pub(super) fn run_batch(&mut self, send: bool) {
         if self.p.custom && self.font.is_none() {
-            self.status = "請先指定外加字型".into();
+            self.status = Status::hint("請先指定外加字型");
             return;
         }
         let output = if send {
@@ -726,7 +666,15 @@ impl Studio {
                 }
                 Ok(Update::Finished(p, t)) => {
                     self.p = *p;
-                    self.status = t;
+                    self.status = t.into();
+                    self.status.tone = if self.status.starts_with("批次停止") {
+                        Tone::Fail
+                    } else if self.status.contains("異常") && !self.status.contains("異常 0 筆")
+                    {
+                        Tone::Hint
+                    } else {
+                        Tone::Done
+                    };
                     self.bench.proof = false;
                     self.ctl.job = None;
                     self.ctl.review = false;
@@ -737,7 +685,7 @@ impl Studio {
                 Err(std::sync::mpsc::TryRecvError::Empty) => break,
                 Err(_) => {
                     self.ctl.job = None;
-                    self.status = "批次意外中止，請開啟進度檔".into();
+                    self.status = Status::fail("批次意外中止，請開啟進度檔");
                     return false;
                 }
             }
@@ -749,7 +697,7 @@ impl Studio {
                 title(ui, "批次工單");
                 ui.label(format!(
                     "{}　{} / {}",
-                    self.status,
+                    self.status.text,
                     self.ctl.progress,
                     self.p.rows.len()
                 ));
@@ -773,9 +721,9 @@ impl Studio {
                 self.ctl.filter = 0;
                 self.ctl.query.clear();
                 self.ctl.preview = None;
-                self.status = "已讀取名單，請先核對欄位與前導零".into()
+                self.status = Status::done("已讀取名單，請先核對欄位與前導零")
             }
-            Err(e) => self.status = format!("{e:#}"),
+            Err(e) => self.status = Status::fail(format!("{e:#}")),
         }
     }
     fn batch_panel(&mut self, ui: &mut Ui) {
@@ -788,7 +736,7 @@ impl Studio {
             match batch::sheets(&p) {
                 Ok(v) if v.len() > 1 => self.ctl.picker = Some((p, v)),
                 Ok(_) => self.import_page(&p, 0),
-                Err(e) => self.status = e.to_string(),
+                Err(e) => self.status = Status::fail(e.to_string()),
             }
         }
         ui.checkbox(&mut self.p.print_id, "姓名後加編號");
@@ -1054,7 +1002,7 @@ impl Studio {
                 Ok(d) => self.ctl.preview = Some((i, d.points)),
                 Err(e) => {
                     self.ctl.preview = None;
-                    self.status = e.to_string();
+                    self.status = Status::fail(e.to_string());
                     if !self.p.rows[i].done {
                         self.p.rows[i].issue = format!("異常 · {e}")
                     }

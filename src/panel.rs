@@ -43,10 +43,10 @@ impl Studio {
                             Ok(z) if all.len() < 16 && !all.contains(&z) => {
                                 all.push(z);
                                 self.bench.polygon.clear();
-                                self.status = "已加入禁區，請核對輸出方向與移框".into()
+                                self.status = Status::done("已加入禁區，請核對輸出方向與移框")
                             }
-                            Ok(_) => self.status = "禁區重複或超過 16 區".into(),
-                            Err(e) => self.status = e.to_string(),
+                            Ok(_) => self.status = Status::hint("禁區重複或超過 16 區"),
+                            Err(e) => self.status = Status::fail(e.to_string()),
                         }
                     }
                     if ui.button("清空輸入").clicked() {
@@ -75,7 +75,7 @@ impl Studio {
                         l.raster=Some(stitch_design::migration::thumbnail(&std::fs::read(&path)?,self.bench.flip_thumbnail)?);
                         Ok(l)
                     })();
-                    match load {Ok(l)=>self.show_source(path,l),Err(e)=>self.status=e.to_string()}
+                    match load {Ok(l)=>self.show_source(path,l),Err(e)=>self.status=Status::fail(e.to_string())}
                 }
             });
             ui.small("另選已匯出的 DST。配對後請核對作品。");
@@ -115,7 +115,7 @@ impl Studio {
                 && let Some(second)=FileDialog::new().set_title("選擇補充字庫").add_filter("開放字庫",&["stitchfont"]).pick_file(){
                 match stitch_design::glyph::FontMerge::open(&first,&second){
                     Ok(m)=>self.bench.merge=Some((m,0)),
-                    Err(e)=>self.status=format!("字庫無法合併 · {e:#}"),
+                    Err(e)=>self.status=Status::fail(format!("字庫無法合併 · {e:#}")),
                 }
             }
             ui.small("多選已授權的單字單色 DST。");
@@ -298,11 +298,13 @@ impl Studio {
                         location + 1,
                         items.len(),
                         v.len()
-                    );
+                    )
+                    .into();
                     self.progress = 1.;
                     self.play = false;
                 } else {
-                    self.status = "找不到連續 8 針的規則包針，可指定範圍後使用原段編輯。".into();
+                    self.status =
+                        Status::hint("找不到連續 8 針的規則包針，可指定範圍後使用原段編輯。");
                 }
             }
         });
@@ -415,7 +417,7 @@ impl Studio {
             };
             line.knots.dedup();
             if line.build().is_err() {
-                self.status = "走線過短或超過畫布範圍".into();
+                self.status = Status::hint("走線過短或超過畫布範圍");
                 return;
             }
             self.desk.line = line;
@@ -453,9 +455,9 @@ impl Studio {
                                 self.checkpoint();
                                 self.p = project;
                                 self.bench.range_key = None;
-                                self.status = "已替換包針，請逐針確認".into()
+                                self.status = Status::done("已替換包針，請逐針確認")
                             }
-                            Err(e) => self.status = e.to_string(),
+                            Err(e) => self.status = Status::fail(e.to_string()),
                         }
                         return;
                     }

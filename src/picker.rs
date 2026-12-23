@@ -79,14 +79,14 @@ impl Studio {
             match d.rx.try_recv() {
                 Ok(Ok(v)) => d.data = Some(v),
                 Ok(Err(e)) => {
-                    self.status = format!("未轉入 · {e:#}");
+                    self.status = Status::fail(format!("未轉入 · {e:#}"));
                     return;
                 }
                 Err(TryRecvError::Empty) => {
                     ctx.request_repaint_after(std::time::Duration::from_millis(80))
                 }
                 Err(_) => {
-                    self.status = "比對未完成，請減少檔案數量後重試".into();
+                    self.status = Status::hint("比對未完成，請減少檔案數量後重試");
                     return;
                 }
             }

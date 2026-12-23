@@ -215,7 +215,7 @@ impl Studio {
         if self.p.layers.get(to).is_none_or(|l| l.locked)
             || self.p.layers.get(self.chosen).is_none_or(|l| l.locked)
         {
-            self.status = "請先解鎖物件".into();
+            self.status = Status::hint("請先解鎖物件");
             return;
         }
         let mut ids: Vec<_> = (0..self.p.layers.len()).collect();
@@ -354,14 +354,14 @@ impl Studio {
                     nums.push(n + 1)
                 }
                 if unique.len() > 15 {
-                    self.status = "超過 15 款繡線，請手動規劃".into()
+                    self.status = Status::hint("超過 15 款繡線，請手動規劃")
                 } else {
                     self.checkpoint();
                     for ((i, j), n) in owners.iter().copied().zip(nums) {
                         self.p.layers[i].inks[j].needle = n as u8;
                     }
                     self.p.sync_colors();
-                    self.status = "已按不同繡線分配針位，請核對面板".into();
+                    self.status = Status::done("已按不同繡線分配針位，請核對面板");
                 }
             }
             if ui.button("儲存配線表").clicked() {
@@ -391,9 +391,9 @@ impl Studio {
                             self.p.layers[i].inks[j] = thread
                         }
                         self.p.sync_colors();
-                        self.status = "已按色段套用配線表".into()
+                        self.status = Status::done("已按色段套用配線表")
                     }
-                    Err(e) => self.status = e.to_string(),
+                    Err(e) => self.status = Status::fail(e.to_string()),
                 }
             }
         });
@@ -526,9 +526,9 @@ impl Studio {
                 self.chosen = 0;
                 self.desk.multi.clear();
                 self.desk.edit_line = None;
-                self.status = format!("移框 {a:.1} → {b:.1} mm，請核對疊繡順序。");
+                self.status = format!("移框 {a:.1} → {b:.1} mm，請核對疊繡順序。").into();
             }
-            Err(e) => self.status = e.to_string(),
+            Err(e) => self.status = Status::fail(e.to_string()),
         }
     }
     pub(super) fn line_editor(&mut self, ui: &mut Ui) {
@@ -585,7 +585,7 @@ impl Studio {
                                     self.desk.edit_line = None;
                                     self.desk.line = l;
                                 }
-                                Err(e) => self.status = e.to_string(),
+                                Err(e) => self.status = Status::fail(e.to_string()),
                             }
                         }
                     }
@@ -650,10 +650,12 @@ impl Studio {
                 match line.foam() {
                     Ok(v) => {
                         *line = v;
-                        self.status =
-                            format!("已設 0.3 mm 針距，兩端各 {} 組。請先檢查材料。", line.caps)
+                        self.status = Status::done(format!(
+                            "已設 0.3 mm 針距，兩端各 {} 組。請先檢查材料。",
+                            line.caps
+                        ))
                     }
-                    Err(e) => self.status = e.to_string(),
+                    Err(e) => self.status = Status::fail(e.to_string()),
                 }
             }
             ui.small("限開放走線。請確認針距與泡棉厚度。");
@@ -688,7 +690,7 @@ impl Studio {
             });
             let [x, y] = &mut line.knots[self.desk.pick];
             ui.small("位置 · 0.1 mm");
-            pair(ui, x, y);
+            pair(ui, "座標", x, y);
             if ui.button("刪除這一點").clicked() {
                 line.knots.remove(self.desk.pick);
             }
@@ -712,7 +714,7 @@ impl Studio {
         {
             if let Some((id, range, source)) = &self.desk.patch {
                 if self.p.layers.get(*id) != Some(source) {
-                    self.status = "原物件已變更，請取消再選取".into();
+                    self.status = Status::hint("原物件已變更，請取消再選取");
                     return;
                 }
                 match source
@@ -727,10 +729,10 @@ impl Studio {
                         self.bench.range_key = None;
                         self.tab = 0;
                         self.desk.design = 3;
-                        self.status = "已替換原針段，換色與移框保留".into();
+                        self.status = Status::done("已替換原針段，換色與移框保留");
                     }
                     Err(e) => {
-                        self.status = e.to_string();
+                        self.status = Status::fail(e.to_string());
                         return;
                     }
                 }
@@ -744,7 +746,7 @@ impl Studio {
                     self.checkpoint();
                     self.p.layers[i] = l;
                 } else {
-                    self.status = "來源物件已變更，請重新選取".into();
+                    self.status = Status::hint("來源物件已變更，請重新選取");
                     return;
                 }
             } else {
@@ -902,7 +904,7 @@ impl Studio {
             });
             ui.small("框中心相對原點 · 0.1 mm");
             let [x, y] = &mut c.frame_center;
-            pair(ui, x, y);
+            pair(ui, "座標", x, y);
         });
         ui.horizontal(|ui| {
             ui.label("切線連跳");
@@ -929,7 +931,7 @@ impl Studio {
         ui.checkbox(&mut c.center, "落針範圍置中");
         ui.small("偏移 · 0.1 mm，旋轉後套用");
         let [x, y] = &mut c.offset;
-        pair(ui, x, y);
+        pair(ui, "座標", x, y);
         if ui.button("重設定位").clicked() {
             c.angle = 0;
             c.mirror_x = false;
@@ -1075,7 +1077,7 @@ impl Studio {
                     self.notify(save_new(&path, &bytes), "已另存本機資料，請妥善保存")
                 }
             }
-            Err(e) => self.status = e.to_string(),
+            Err(e) => self.status = Status::fail(e.to_string()),
         }
     }
     pub(super) fn batch_review(&mut self, ui: &mut Ui) {
@@ -1198,7 +1200,7 @@ impl Studio {
     pub(super) fn group(&mut self, clear: bool) {
         let ids = self.selected();
         if ids.iter().any(|&i| self.p.layers[i].locked) {
-            self.status = "請先解鎖群組物件".into();
+            self.status = Status::hint("請先解鎖群組物件");
             return;
         }
         if ids.len() < 2 {
@@ -1403,7 +1405,7 @@ impl Studio {
                         self.desk.chart = v;
                         self.desk.search.clear()
                     }
-                    Err(e) => self.status = e.to_string(),
+                    Err(e) => self.status = Status::fail(e.to_string()),
                 }
             }
         });
@@ -1542,12 +1544,12 @@ impl Studio {
                     .as_millis();
                 save_new(&dir.join(format!("Backup-{t}.stitch")), &bytes)?;
                 self.desk.stamp = Some(crc);
-                self.status = "已在本機另存復原副本".into();
+                self.status = Status::done("已在本機另存復原副本");
             }
             Ok(())
         })();
         if let Err(e) = save {
-            self.status = format!("自動備份失敗 · {e}");
+            self.status = Status::fail(format!("自動備份失敗 · {e}"));
         }
     }
 }
