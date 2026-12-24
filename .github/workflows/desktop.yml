@@ -83,6 +83,12 @@ jobs:
           name: studio14-${{ matrix.os }}
           path: work/Studio14/*.DST
           if-no-files-found: error
+      - run: cargo run --release --locked --example studio15
+      - uses: actions/upload-artifact@v4
+        with:
+          name: studio15-${{ matrix.os }}
+          path: work/Studio15/*.DST
+          if-no-files-found: error
       - if: runner.os == 'macOS'
         run: bash scripts/package-mac.sh
       - if: runner.os == 'Windows'
@@ -132,9 +138,15 @@ jobs:
       - uses: actions/download-artifact@v4
         with:
           pattern: studio14-*
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: studio15-*
       - run: |
           for name in BAND14 JOB1; do
             cmp "studio14-macos-latest/$name.DST" "studio14-windows-latest/$name.DST"
+          done
+          for name in TURN15 A02; do
+            cmp "studio15-macos-latest/$name.DST" "studio15-windows-latest/$name.DST"
           done
           for name in FINE13 CLEAR13 QUAD13; do
             cmp "studio13-macos-latest/$name.DST" "studio13-windows-latest/$name.DST"

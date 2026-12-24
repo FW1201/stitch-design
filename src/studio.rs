@@ -1147,7 +1147,11 @@ impl Studio {
         let Ok(scene) = std::env::var("STITCH_SCENE") else {
             return;
         };
-        if let Ok(p) = Project::load(std::path::Path::new(if scene == "BAND14" {
+        if let Ok(p) = Project::load(std::path::Path::new(if scene == "TURN15" {
+            "work/Studio15/窄框箭頭.stitch"
+        } else if matches!(scene.as_str(), "LOAD15" | "STOP15") {
+            "work/Studio15/沿用已裝線.stitch"
+        } else if scene == "BAND14" {
             "work/Studio14/跨物件筆畫.stitch"
         } else if scene == "BATCH14" {
             "work/Studio14/逐件配線.stitch"
@@ -1278,13 +1282,43 @@ impl Studio {
             }
 
             self.tab = match scene.as_str() {
-                "C" | "RACK13" | "STOP13" | "BATCH14" => 1,
+                "C" | "RACK13" | "STOP13" | "BATCH14" | "LOAD15" | "STOP15" => 1,
                 "T" | "BRAND" | "RACK9" | "RACK10" | "RACK11" | "SWAP12" => 3,
                 "R" => 4,
                 "E" | "H" => 2,
                 _ => 0,
             };
             match scene.as_str() {
+                "TURN15" => {
+                    self.desk.design = 1;
+                    self.bench.review = Some(assist::Review::angles(self.p.refine_tenths(
+                        &[0],
+                        [77., 25.],
+                        12.,
+                        4,
+                        true,
+                        true,
+                        false,
+                    )));
+                }
+                "LOAD15" | "STOP15" => {
+                    let mut d = OrderDialog::new(&self.bench);
+                    d.opts.split = true;
+                    d.opts.rules.fixed = true;
+                    d.opts.stock = Some(
+                        stitch_design::matching::rack(
+                            &std::fs::read("work/Studio15/Loaded.csv").unwrap(),
+                        )
+                        .unwrap(),
+                    );
+                    d.opts.stops = sheet::applique_stops(&self.p.layers);
+                    d.pack = Some(self.p.work_order(FONT, true, &d.opts, |_| Ok(())).unwrap());
+                    if scene == "STOP15" {
+                        d.reviewed = vec![true, true, false, false];
+                        d.current = 2;
+                    }
+                    self.bench.order = Some(d);
+                }
                 "FINE13" => {
                     self.desk.design = 1;
                     self.bench.review = Some(assist::Review::angles(self.p.search_angles(
@@ -1650,6 +1684,7 @@ fn flow_follows_every_edit() {
 
 #[derive(Default)]
 pub(super) struct OrderDialog {
+    reviewed: Vec<bool>,
     current: usize,
     cancel: std::sync::Arc<std::sync::atomic::AtomicBool>,
     pub(super) opts: batch::OrderOptions,
@@ -1716,6 +1751,7 @@ impl Studio {
                 }
                 if d.pack.is_some() && ui.button("返回調整配線與步驟").clicked() {
                     d.pack = None;
+                    d.reviewed.clear();
                     d.current = 0;
                     d.err.clear();
                 }
@@ -1769,7 +1805,14 @@ impl Studio {
                             changed |=
                                 switch(ui, &mut opts.split, "針位不足或衝突時自動分批").changed();
                             if opts.split {
-                                small(ui, "比較名單順序與同色集中排序，優先減少裝換，再減少批數。");
+                                changed |=
+                                    check(ui, &mut opts.keep_order, "維持名單順序").changed();
+                                if !opts.keep_order {
+                                    small(
+                                        ui,
+                                        "比較名單順序、同色集中、已裝線優先。先比裝換支數，再比批數。",
+                                    );
+                                }
                             }
                             changed |= num(ui, "色差上限", &mut opts.limit, 0., 100., 0.5, "");
                             acts(ui, |ui| {
@@ -1858,11 +1901,19 @@ impl Studio {
                             note(
                                 ui,
                                 format!(
-                                    "建議 {} 批裝換 {total} 支 · 原順序 {batches} 批裝換 {base} 支",
+                                    "{} · {} 批裝換 {total} 支 · 原順序 {batches} 批裝換 {base} 支",
+                                    p.arrangement,
                                     p.rounds.len()
                                 ),
                             );
-                            small(ui, "按批號依序裝線。逐批針位及順序見 Setup/Batches.csv。");
+                            small(
+                                ui,
+                                if opts.stops.is_empty() {
+                                    "按批號裝線，順序見 Setup/Batches.csv。"
+                                } else {
+                                    "裝線順序見 Setup/Batches.csv，停機順序見 StopSchedule.csv。"
+                                },
+                            );
                         }
                         if !p.skipped_rows.is_empty() {
                             ScrollArea::vertical()
@@ -1875,32 +1926,68 @@ impl Studio {
                                 });
                         }
                         if !opts.stops.is_empty() || !p.rounds.is_empty() {
-                            head(ui, "逐件核對 · 點工單查看針位及停機動作");
-                            ScrollArea::vertical()
+                            d.reviewed.resize(p.previews.len(), false);
+                            let row_height = LINE + ui.spacing().item_spacing.y;
+                            let mut offset = None;
+                            ui.horizontal(|ui| {
+                                let done = d.reviewed.iter().filter(|&&x| x).count();
+                                ui.label(format!("已核對 {done} / {}", p.count));
+                                ui.add(
+                                    ProgressBar::new(done as f32 / p.count as f32)
+                                        .desired_width(112.)
+                                        .desired_height(7.),
+                                );
+                                if ui
+                                    .add_enabled(done < p.count, Button::new("下一件未核對"))
+                                    .clicked()
+                                {
+                                    let next = (1..=p.count)
+                                        .map(|n| (d.current + n) % p.count)
+                                        .find(|&i| !d.reviewed[i])
+                                        .unwrap();
+                                    d.current = next;
+                                    offset = Some(next as f32 * row_height);
+                                }
+                            });
+                            let mut list = ScrollArea::vertical()
                                 .id_salt("jobList")
-                                .max_height(4. * LINE)
-                                .show_rows(ui, LINE, p.previews.len(), |ui, rows| {
-                                    for i in rows {
-                                        let job = &p.previews[i];
-                                        let label = format!("{}　名單第 {} 列", job.code, job.line);
-                                        let batch = job
-                                            .round
-                                            .map_or(String::new(), |n| format!("第 {n} 批 · "));
-                                        if item(
-                                            ui,
-                                            None,
-                                            &label,
-                                            &format!("{batch}{} 針", job.stitches),
-                                            d.current == i,
-                                        )
-                                        .clicked()
-                                        {
-                                            d.current = i;
-                                        }
+                                .max_height(4. * row_height);
+                            if let Some(y) = offset {
+                                list = list.vertical_scroll_offset(y);
+                            }
+                            list.show_rows(ui, LINE, p.previews.len(), |ui, rows| {
+                                for i in rows {
+                                    let job = &p.previews[i];
+                                    let label = format!(
+                                        "{}　名單第 {} 列{}",
+                                        job.code,
+                                        job.line,
+                                        if d.reviewed[i] { " · 已核對" } else { "" }
+                                    );
+                                    let batch = job
+                                        .round
+                                        .map_or(String::new(), |n| format!("第 {n} 批 · "));
+                                    if item(
+                                        ui,
+                                        None,
+                                        &label,
+                                        &format!("{batch}{} 針", job.stitches),
+                                        d.current == i,
+                                    )
+                                    .clicked()
+                                    {
+                                        d.current = i;
                                     }
-                                });
+                                }
+                            });
                             let job = &p.previews[d.current];
                             if !job.stops.is_empty() {
+                                if p.original_cost.is_none() {
+                                    small(
+                                        ui,
+                                        "整批停機順序見 StopSchedule.csv，累計針數逐件重算。",
+                                    );
+                                }
                                 head(
                                     ui,
                                     &format!("{} · 面板停機 {} 次", job.code, job.stops.len()),
@@ -1916,7 +2003,7 @@ impl Studio {
                                                 format!("針 {}", stop.needle)
                                             };
                                             ui.label(format!(
-                                                "第 {} 色段後 · {} · 累計 {} 針 · 下一支 {next} {}",
+                                                "第 {} 色段後 · {} · 累計 {} 針 · 接續 {next} {}",
                                                 stop.after,
                                                 sheet::TASKS[stop.task].0,
                                                 stop.cumulative,
@@ -1948,18 +2035,41 @@ impl Studio {
                                 .max_height(3. * LINE)
                                 .show(ui, |ui| {
                                     for s in &plan.swaps {
-                                        ui.label(format!(
-                                            "針 {:02}　{} → {} {}　{} {}",
-                                            s.needle,
-                                            s.old
-                                                .as_ref()
-                                                .map(|x| x.code.as_str())
-                                                .unwrap_or("空位"),
-                                            s.new.code,
-                                            s.new.name,
-                                            s.new.material,
-                                            s.new.weight
-                                        ));
+                                        ui.horizontal_wrapped(|ui| {
+                                            ui.label(format!("針 {:02}", s.needle));
+                                            let chip = |ui: &mut Ui, t: &Spool| {
+                                                let [r, g, b] = t.rgb;
+                                                let (rect, _) = ui.allocate_exact_size(
+                                                    vec2(16., 16.),
+                                                    Sense::hover(),
+                                                );
+                                                ui.painter().rect(
+                                                    rect,
+                                                    4,
+                                                    Color32::from_rgb(r, g, b),
+                                                    Stroke::new(1_f32, look(ui).off),
+                                                    StrokeKind::Inside,
+                                                );
+                                                ui.label(t.hex()).on_hover_text(format!(
+                                                    "{} {} {}",
+                                                    t.brand, t.code, t.name
+                                                ));
+                                            };
+                                            if let Some(old) = &s.old {
+                                                chip(ui, old);
+                                            } else {
+                                                ui.label("空位");
+                                            }
+                                            ui.label("→");
+                                            chip(ui, &s.new);
+                                            small(
+                                                ui,
+                                                format!(
+                                                    "{} {} {}",
+                                                    s.new.name, s.new.material, s.new.weight
+                                                ),
+                                            );
+                                        });
                                     }
                                 });
                         }
@@ -1969,7 +2079,18 @@ impl Studio {
                     caution(ui, &d.err);
                 }
                 dock(ui, |ui| {
-                    if d.pack.is_some() {
+                    if let Some(p) = &d.pack {
+                        if !d.reviewed.is_empty() {
+                            let job = &p.previews[d.current];
+                            check(
+                                ui,
+                                &mut d.reviewed[d.current],
+                                &format!("{} 已核對 · 僅本次試算", job.code),
+                            )
+                            .on_hover_text(
+                                "返回調整或關閉會清除勾選。這不會標記送出，也不控制機台。",
+                            );
+                        }
                         save = primary(ui, "另存工單 ZIP");
                     } else if primary(ui, "試算整批工單") {
                         if self.p.custom && self.font.is_none() {

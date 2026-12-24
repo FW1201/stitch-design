@@ -8,6 +8,8 @@ pub(super) struct Picker {
     index: usize,
     photo: Option<Photo>,
     options: PhotoOptions,
+    applied: Option<PhotoOptions>,
+    previous: Option<PhotoOptions>,
     /// The picture as drawn, for one set of options.
     shown: Option<(TextureHandle, PhotoOptions)>,
     corner: Option<Pos2>,
@@ -26,6 +28,8 @@ impl Picker {
             index: 0,
             photo: None,
             options: Default::default(),
+            applied: None,
+            previous: None,
             shown: None,
             corner: None,
             handle: None,
@@ -47,6 +51,7 @@ impl Picker {
         Self {
             photo: Some(photo),
             options,
+            applied: Some(options),
             ..Self::fixture(data)
         }
     }
@@ -104,6 +109,24 @@ impl Picker {
                         self.active = k;
                     }
                     let pt = &mut q[self.active];
+                    ui.push_id(("coordinates", self.active), |ui| {
+                        acts(ui, |ui| {
+                            for (axis, v) in ["X", "Y"].into_iter().zip(pt.iter_mut()) {
+                                let mut pct = *v * 100.;
+                                let input = DragValue::new(&mut pct)
+                                    .range(0.0..=100.0)
+                                    .speed(0.1)
+                                    .fixed_decimals(1)
+                                    .prefix(format!("{axis} "))
+                                    .suffix("%");
+                                if field(ui, input, 96.).changed() {
+                                    *v = pct / 100.;
+                                    changed = true;
+                                }
+                            }
+                            small(ui, "點數值可直接輸入百分比");
+                        })
+                    });
                     acts(ui, |ui| {
                         for (name, key, axis, step) in [
                             ("左移", Key::ArrowLeft, 0, -0.002),
@@ -118,10 +141,7 @@ impl Picker {
                                 changed = true;
                             }
                         }
-                        small(
-                            ui,
-                            format!("X {:.1}%　Y {:.1}% · 每次 0.2%", pt[0] * 100., pt[1] * 100.),
-                        );
+                        small(ui, "每次移動 0.2%");
                     });
                 }
                 changed |= num(ui, "原稿寬高比", &mut o.aspect, 0., 20., 0.05, "");
@@ -167,6 +187,8 @@ impl Picker {
                 match Photo::open(path) {
                     Ok(p) => {
                         self.photo = Some(p);
+                        self.applied = None;
+                        self.previous = None;
                         self.options = PhotoOptions {
                             dark: self.options.dark,
                             threshold: self.options.threshold,
@@ -184,6 +206,27 @@ impl Picker {
             }
             let some = self.photo.is_some();
             refresh |= ui.add_enabled(some, Button::new("重算")).clicked();
+            let restore = if self.dirty || !self.err.is_empty() {
+                self.applied
+            } else {
+                self.previous
+            };
+            if let Some(saved) = restore
+                && ui
+                    .button(if self.dirty || !self.err.is_empty() {
+                        "還原已核對設定"
+                    } else {
+                        "切換上次設定"
+                    })
+                    .clicked()
+            {
+                self.options = saved;
+                self.preview = false;
+                self.handle = None;
+                self.corner = None;
+                self.shown = None;
+                refresh = true;
+            }
             if some && self.options.crop != WHOLE && ui.button("用整張圖").clicked() {
                 self.options.crop = WHOLE;
                 refresh = true;
@@ -191,6 +234,8 @@ impl Picker {
             if ui.button("還原舊檔").clicked() {
                 data.use_original();
                 self.photo = None;
+                self.applied = None;
+                self.previous = None;
                 self.shown = None;
                 fresh = true;
             }
@@ -203,6 +248,9 @@ impl Picker {
                 self.dirty = true;
                 self.agreed = false;
             } else {
+                if self.applied != Some(self.options) {
+                    self.previous = self.applied.replace(self.options);
+                }
                 self.err.clear();
                 fresh = true;
             }

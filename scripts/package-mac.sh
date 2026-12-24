@@ -13,8 +13,8 @@ cat > "$APP/Contents/Info.plist" <<'PLIST'
 <key>CFBundleExecutable</key><string>StitchDesign</string>
 <key>CFBundleIdentifier</key><string>io.github.fw1201.stitchdesign</string>
 <key>CFBundlePackageType</key><string>APPL</string>
-<key>CFBundleShortVersionString</key><string>0.14.0</string>
-<key>CFBundleVersion</key><string>14</string>
+<key>CFBundleShortVersionString</key><string>0.15.0</string>
+<key>CFBundleVersion</key><string>15</string>
 <key>NSHighResolutionCapable</key><true/>
 </dict></plist>
 PLIST

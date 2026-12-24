@@ -518,6 +518,16 @@ pub fn close_columns(
     runs: &[Range<usize>],
     chosen: &[bool],
 ) -> Result<Vec<(usize, usize, f64)>> {
+    close_columns_at(points, runs, chosen, 2)
+}
+/// Inclusive threshold in tenths of a millimetre, in the same units as the geometry.
+pub fn close_columns_at(
+    points: &[Point],
+    runs: &[Range<usize>],
+    chosen: &[bool],
+    limit: i32,
+) -> Result<Vec<(usize, usize, f64)>> {
+    ensure!((0..=10).contains(&limit), "間距範圍為 0–1 mm");
     ensure!(runs.len() == chosen.len(), "選取段數有誤");
     fn dist(p: Point, a: Point, b: Point) -> f64 {
         let d = delta(a, b);
@@ -568,30 +578,30 @@ pub fn close_columns(
     };
     for (n, &(b, i)) in boxes.iter().enumerate() {
         for &(o, j) in &boxes[n + 1..] {
-            if o[0] > b[1] + 2 {
+            if o[0] > b[1] + limit {
                 break;
             }
             budget -= 1;
             ensure!(budget >= 0, "相鄰筆畫太多，請分批選取或以逐針模式核對");
-            if !(chosen[i] || chosen[j]) || b[3] + 2 < o[2] || o[3] + 2 < b[2] {
+            if !(chosen[i] || chosen[j]) || b[3] + limit < o[2] || o[3] + limit < b[2] {
                 continue;
             }
-            let mut near = 3.;
+            let mut near = f64::INFINITY;
             'outer: for (a, z) in edges(i) {
-                if a.x.max(z.x) + 2 < o[0]
-                    || a.x.min(z.x) > o[1] + 2
-                    || a.y.max(z.y) + 2 < o[2]
-                    || a.y.min(z.y) > o[3] + 2
+                if a.x.max(z.x) + limit < o[0]
+                    || a.x.min(z.x) > o[1] + limit
+                    || a.y.max(z.y) + limit < o[2]
+                    || a.y.min(z.y) > o[3] + limit
                 {
                     continue;
                 }
                 for (c, d) in edges(j) {
                     budget -= 1;
                     ensure!(budget >= 0, "相鄰筆畫太多，請分批選取或以逐針模式核對");
-                    if a.x.max(z.x) + 2 < c.x.min(d.x)
-                        || a.x.min(z.x) > c.x.max(d.x) + 2
-                        || a.y.max(z.y) + 2 < c.y.min(d.y)
-                        || a.y.min(z.y) > c.y.max(d.y) + 2
+                    if a.x.max(z.x) + limit < c.x.min(d.x)
+                        || a.x.min(z.x) > c.x.max(d.x) + limit
+                        || a.y.max(z.y) + limit < c.y.min(d.y)
+                        || a.y.min(z.y) > c.y.max(d.y) + limit
                     {
                         continue;
                     }
@@ -601,7 +611,7 @@ pub fn close_columns(
                     }
                 }
             }
-            if near <= 2. {
+            if near <= f64::from(limit) {
                 result.push((i.min(j), i.max(j), near / 10.));
             }
         }
@@ -629,6 +639,15 @@ impl Project {
         id: usize,
         original: &[Range<usize>],
         selected: &[bool],
+    ) -> Result<Clearance> {
+        self.column_clearance_at(id, original, selected, 2)
+    }
+    pub fn column_clearance_at(
+        &self,
+        id: usize,
+        original: &[Range<usize>],
+        selected: &[bool],
+        limit: i32,
     ) -> Result<Clearance> {
         let edited = self.layers.get(id).context("找不到試算物件")?;
         ensure!(original.len() == selected.len(), "選取段數有誤");
@@ -677,7 +696,7 @@ impl Project {
         let mut flags = selected.to_vec();
         flags.resize(runs.len(), false);
         Ok(Clearance {
-            pairs: close_columns(&points, &runs, &flags)?,
+            pairs: close_columns_at(&points, &runs, &flags, limit)?,
             neighbors,
         })
     }

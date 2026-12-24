@@ -144,6 +144,16 @@ mod ui_smoke {
         for _ in 0..500 {
             if r.visible("15 個角度可用", true).is_some() {
                 assert_eq!(r.a.p.layers[0].points, original);
+                r.click("細找 ±1° · 每 0.1°", false);
+                for _ in 0..500 {
+                    if r.visible("21 個角度可用", true).is_some() {
+                        break;
+                    }
+                    std::thread::sleep(std::time::Duration::from_millis(15));
+                }
+                assert!(r.visible("21 個角度可用", true).is_some());
+                r.click("返回上次角度清單", false);
+                assert!(r.visible("15 個角度可用", true).is_some());
                 r.click("返回上次角度清單", false);
                 assert!(r.visible(&center, true).is_some());
                 r.frame(vec![Event::Key {
@@ -199,9 +209,30 @@ mod ui_smoke {
             }
             r.click("JOB1　名單", true);
             assert!(r.reveal("JOB1 · 面板停機 1 次", true).is_some());
+            r.click("JOB1 已核對", true);
+            r.click("下一件未核對", false);
+            assert!(r.visible("已核對 1 / 3", true).is_some());
+            assert!(r.visible("JOB0 已核對", true).is_some());
             r.click("返回調整配線與步驟", false);
+            r.click("維持名單順序", false);
+            assert!(r.a.bench.order.as_ref().unwrap().opts.keep_order);
             r.click("清空步驟", false);
             assert!(r.visible("另存工單 ZIP", false).is_none());
+            r.click("試算整批工單", false);
+            for _ in 0..300 {
+                if r.visible("另存工單 ZIP", false).is_some() {
+                    break;
+                }
+                std::thread::sleep(std::time::Duration::from_millis(15));
+            }
+            assert!(r.visible("已核對 0 / 3", true).is_some());
+            assert!(r.visible("名單順序 · 3 批", true).is_some());
+            for n in 0..3 {
+                r.click(&format!("JOB{n} 已核對"), true);
+                r.click("下一件未核對", false);
+            }
+            assert!(r.visible("已核對 3 / 3", true).is_some());
+            assert!(r.visible("JOB2 已核對", true).is_some());
             assert!(r.a.p.rows.iter().all(|row| !row.done));
         }
     }
@@ -236,7 +267,29 @@ mod ui_smoke {
         r.click("左移", false);
         assert!(r.visible("X 99.8%", true).is_some());
         assert!(r.visible("請展開外部參考圖", true).is_some());
+        r.click("還原已核對設定", false);
+        assert!(r.reveal("X 100.0%", true).is_some());
+        r.click("左移", false);
         r.click("重算", false);
+        assert!(r.visible("已核對此作品", true).is_some());
+        r.click("切換上次設定", false);
+        assert!(r.reveal("X 100.0%", true).is_some());
+        r.click("切換上次設定", false);
+        assert!(r.reveal("X 99.8%", true).is_some());
+        r.click("X 99.8%", true);
+        r.frame(vec![Event::Text("0".into())]);
+        r.frame(vec![Event::Key {
+            key: Key::Enter,
+            physical_key: None,
+            pressed: true,
+            repeat: false,
+            modifiers: Default::default(),
+        }]);
+        assert!(r.visible("X 0.0%", true).is_some());
+        r.click("重算", false);
+        assert!(r.visible("已核對此作品", true).is_none());
+        r.click("還原已核對設定", false);
+        assert!(r.reveal("X 99.8%", true).is_some());
         assert!(r.visible("已核對此作品", true).is_some());
         r.click("預覽拉正", false);
         r.click("調整四角", false);
@@ -278,7 +331,11 @@ mod ui_smoke {
             r.a.p.sync_colors();
             r.a.chosen = 0;
             r.a.bench.review = Some(assist::Review::clearance_demo(&r.a.p));
+            r.click("0.5 mm", false);
+            assert!(r.visible("確認套用，可復原", false).is_none());
+            r.click("試算勾選段落", false);
             r.click("原段 1 ↔ 2", true);
+            assert!(r.reveal("青色為原段 1", true).is_some());
             r.click("重排密度", false);
             assert!(r.visible("確認套用，可復原", false).is_none());
             r.click("拆開無法重排段", false);

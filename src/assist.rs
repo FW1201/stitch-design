@@ -12,7 +12,7 @@ pub(super) struct Review {
     waiting: Option<std::sync::mpsc::Receiver<Result<(Project, String)>>>,
     search: Option<std::sync::mpsc::Receiver<Result<Vec<Fitted>>>>,
     turns: Vec<Fitted>,
-    prior: Option<(Vec<Fitted>, usize)>,
+    prior: Vec<(Vec<Fitted>, usize)>,
     /// The columns as they were found, to undo a split.
     whole: Vec<Range<usize>>,
     auto_split: Option<Vec<bool>>,
@@ -23,6 +23,7 @@ pub(super) struct Review {
     share: Vec<[f32; 2]>,
     by_width: bool,
     extra: f32,
+    gap_limit: i32,
     /// What the last step did, shown until the settings change.
     tip: String,
     swaps: Vec<Swap>,
@@ -284,6 +285,7 @@ impl Review {
             whole: ranges.clone(),
             ranges,
             extra: 0.15,
+            gap_limit: 2,
             pitch: 0.6,
             last_pitch: 1.0,
             ..Default::default()
@@ -427,7 +429,7 @@ struct Answer {
     save: Option<Vec<u8>>,
     template: bool,
     table: bool,
-    refine: Option<f64>,
+    refine: Option<(f64, bool)>,
 }
 impl Studio {
     /// Combines two stitch fonts. Returns false while no such dialog is open.
@@ -526,7 +528,7 @@ impl Studio {
         if let Some(rx) = &d.search {
             match rx.try_recv() {
                 Ok(v) => {
-                    let prior = d.prior.take();
+                    let prior = std::mem::take(&mut d.prior);
                     d = Review::angles(v);
                     d.prior = prior;
                 }
@@ -557,8 +559,8 @@ impl Studio {
                 });
                 return;
             }
-            if d.prior.is_some() && ui.button("返回上次角度清單").clicked() {
-                let (turns, index) = d.prior.take().unwrap();
+            if !d.prior.is_empty() && ui.button("返回上次角度清單").clicked() {
+                let (turns, index) = d.prior.pop().unwrap();
                 d.turns = turns;
                 d.msg.clear();
                 d.take_turn(index);
@@ -585,10 +587,14 @@ impl Studio {
             refine,
         } = answer;
         let close = close || shut;
-        if let Some(angle) = refine {
-            self.refine_fit_angle(angle);
+        if let Some((angle, tenths)) = refine {
+            self.refine_fit_angle(angle, tenths);
             if let Some(next) = &mut self.bench.review {
-                next.prior = Some((d.turns, d.index));
+                if d.prior.len() == 2 {
+                    d.prior.remove(0);
+                }
+                d.prior.push((d.turns, d.index));
+                next.prior = d.prior;
             }
         } else if let Some(p) = apply {
             self.checkpoint();
@@ -1012,19 +1018,22 @@ impl Studio {
         let id = self.chosen;
         let l = &self.p.layers[id];
         let fill = d.mode == "填繡分段重排";
+        let compact_overlay = d.pair.is_some() && ui.ctx().content_rect().height() < 700.;
         if d.ranges.is_empty() {
             card(ui, |ui| note(ui, "未找到符合的規則針段，請回到原段編輯。"));
             return;
         }
         card(ui, |ui| {
             d.select(ui);
-            note(
-                ui,
-                "勾選要重排的段落，點選範圍可比較針路。兩端固定，移框與換色保留。",
-            );
+            if !compact_overlay {
+                note(
+                    ui,
+                    "勾選要重排的段落，點選範圍可比較針路。兩端固定，移框與換色保留。",
+                );
+            }
             ScrollArea::vertical()
                 .id_salt("columns")
-                .max_height(4.4 * LINE)
+                .max_height(if compact_overlay { LINE } else { 4.4 * LINE })
                 .show_rows(ui, LINE, d.ranges.len(), |ui, rows| {
                     for i in rows {
                         range_row(ui, d, &l.points, i, fill);
@@ -1046,8 +1055,23 @@ impl Studio {
                     | switch(ui, &mut d.stagger, "隔列錯開半針").changed()
             } else if d.by_width {
                 let edited = num(ui, "每側增減", &mut d.extra, -1., 1., 0.05, " mm");
-                note(ui, "正值加寬，負值收窄。點跨物件警示可切換雙色疊圖。");
-                edited
+                let mut threshold_changed = false;
+                acts(ui, |ui| {
+                    small(ui, "間距警示");
+                    for n in [2, 3, 5, 10] {
+                        threshold_changed |= ui
+                            .selectable_value(
+                                &mut d.gap_limit,
+                                n,
+                                format!("{:.1} mm", n as f32 / 10.),
+                            )
+                            .changed();
+                    }
+                });
+                if !compact_overlay {
+                    small(ui, "正值加寬，負值收窄。點警示可查看兩段疊圖。");
+                }
+                edited || threshold_changed
             } else {
                 num(ui, "同側目標", &mut d.pitch, 0.2, 5., 0.05, " mm")
                     | switch(ui, &mut d.ramp, "漸變密度")
@@ -1174,7 +1198,7 @@ impl Studio {
             match layer.and_then(|layer| self.p.checked_patch(id, layer)) {
                 Ok(p) => {
                     d.msg.clear();
-                    if d.by_width && d.extra > 0. {
+                    if d.by_width {
                         let selected = d
                             .whole
                             .iter()
@@ -1183,7 +1207,7 @@ impl Studio {
                                 parts.get(i).is_some_and(|(r, _)| r.start < w.end)
                             })
                             .collect::<Vec<_>>();
-                        match p.column_clearance(id, &d.whole, &selected) {
+                        match p.column_clearance_at(id, &d.whole, &selected, d.gap_limit) {
                             Ok(v) => {
                                 d.near = v.pairs;
                                 d.neighbors = v.neighbors;
@@ -1243,8 +1267,9 @@ impl Studio {
                 caution(
                     ui,
                     format!(
-                        "{} 組包針相碰或距離 ≤ 0.2 mm，請減少加寬量或取消勾選。",
-                        d.near.len()
+                        "{} 組包針間距 ≤ {:.1} mm，請核對針寬與勾選範圍。",
+                        d.near.len(),
+                        d.gap_limit as f32 / 10.
                     ),
                 );
                 ScrollArea::vertical()
@@ -1254,55 +1279,48 @@ impl Studio {
                         for k in rows {
                             let (i, j, mm) = d.near[k];
                             let a = &d.whole[i];
-                            if j >= d.whole.len() {
+                            let (label, b, layer) = if j >= d.whole.len() {
                                 let other = &d.neighbors[j - d.whole.len()];
-                                let label = format!(
-                                    "原段 {} ↔ 物件 {} 第 {} 段",
-                                    i + 1,
-                                    other.layer + 1,
-                                    other.column + 1
-                                );
-                                if item(ui, None, &label, &format!("{mm:.2} mm"), d.pair == Some(k))
-                                    .on_hover_text(format!(
-                                        "{} · 指令 {}–{} ／ {}–{}",
-                                        self.p.layers[other.layer].name,
-                                        a.start + 1,
-                                        a.end,
-                                        other.range.start + 1,
-                                        other.range.end
-                                    ))
-                                    .clicked()
-                                    && let Some(idx) =
-                                        d.ranges.iter().position(|r| a.contains(&r.start))
-                                {
-                                    d.index = idx;
-                                    d.pair = if d.pair == Some(k) { None } else { Some(k) };
-                                }
-                                continue;
-                            }
-                            let b = &d.whole[j];
-                            let text = format!(
-                                "原段 {} ↔ {}　指令 {}–{} ／ {}–{}",
-                                i + 1,
-                                j + 1,
-                                a.start + 1,
-                                a.end,
-                                b.start + 1,
-                                b.end
-                            );
-                            if item(ui, None, &text, &format!("{mm:.2} mm"), false).clicked() {
-                                d.pair = None;
-                                let pos = if d.ranges[d.index].start < a.end
-                                    && d.ranges[d.index].end > a.start
+                                (
+                                    format!(
+                                        "原段 {} ↔ 物件 {} 第 {} 段",
+                                        i + 1,
+                                        other.layer + 1,
+                                        other.column + 1
+                                    ),
+                                    &other.range,
+                                    other.layer,
+                                )
+                            } else {
+                                (
+                                    format!("原段 {} ↔ {}", i + 1, j + 1),
+                                    &d.whole[j],
+                                    self.chosen,
+                                )
+                            };
+                            if item(ui, None, &label, &format!("{mm:.2} mm"), d.pair == Some(k))
+                                .on_hover_text(format!(
+                                    "{} · 指令 {}–{} ／ {}–{}",
+                                    self.p.layers[layer].name,
+                                    a.start + 1,
+                                    a.end,
+                                    b.start + 1,
+                                    b.end
+                                ))
+                                .clicked()
+                            {
+                                let span = if layer == self.chosen
+                                    && a.contains(&d.ranges[d.index].start)
                                 {
                                     b
                                 } else {
                                     a
                                 };
                                 if let Some(idx) =
-                                    d.ranges.iter().position(|r| pos.contains(&r.start))
+                                    d.ranges.iter().position(|r| span.contains(&r.start))
                                 {
                                     d.index = idx;
+                                    d.pair = (d.pair != Some(k)).then_some(k);
                                 }
                             }
                         }
@@ -1311,17 +1329,28 @@ impl Studio {
                     && let Some(p) = &d.prepared
                 {
                     let (a, b, _) = d.near[k];
-                    let other = &d.neighbors[b - d.whole.len()];
                     let left = &p.layers[self.chosen];
-                    let right = &p.layers[other.layer];
-                    small(
-                        ui,
-                        format!(
-                            "青色為加寬預覽，橘色為物件 {}「{}」",
-                            other.layer + 1,
-                            right.name
-                        ),
-                    );
+                    let (right, range, caption) = if b < d.whole.len() {
+                        (
+                            left,
+                            &d.whole[b],
+                            format!("青色為原段 {}，橘色為原段 {} · 同物件試算", a + 1, b + 1),
+                        )
+                    } else {
+                        let other = &d.neighbors[b - d.whole.len()];
+                        let right = &p.layers[other.layer];
+                        (
+                            right,
+                            &other.range,
+                            format!(
+                                "青色為{}預覽，橘色為物件 {}「{}」",
+                                if d.extra > 0. { "加寬" } else { "針寬" },
+                                other.layer + 1,
+                                right.name
+                            ),
+                        )
+                    };
+                    small(ui, caption);
                     let height = if ui.ctx().content_rect().height() < 700. {
                         62.
                     } else {
@@ -1339,7 +1368,7 @@ impl Studio {
                     };
                     let paths = [
                         points(left, d.whole[a].clone()),
-                        points(right, other.range.clone()),
+                        points(right, range.clone()),
                     ];
                     let mut bounds = Rect::NOTHING;
                     for &pt in paths.iter().flatten() {
@@ -1410,7 +1439,12 @@ impl Studio {
             let (old, new) = (preview(&self.p), preview(next));
             let names = ["原選取範圍".into(), "調整後".into()];
             let [before, after] = names;
-            versus(ui, 146., [(before, &old), (after, &new)]);
+            let height = if ui.ctx().content_rect().height() < 700. {
+                90.
+            } else {
+                146.
+            };
+            versus(ui, height, [(before, &old), (after, &new)]);
             if !a.note.is_empty() {
                 note(ui, &a.note);
             }
@@ -1440,7 +1474,11 @@ fn review_turns(ui: &mut Ui, d: &mut Review, answer: &mut Answer, radius: u8) {
         let mut take = None;
         ScrollArea::vertical()
             .id_salt("turns")
-            .max_height(5. * LINE)
+            .max_height(if ui.ctx().content_rect().height() < 700. {
+                3. * LINE
+            } else {
+                5. * LINE
+            })
             .show_rows(ui, LINE, d.turns.len(), |ui, rows| {
                 for i in rows {
                     let f = &d.turns[i];
@@ -1461,12 +1499,16 @@ fn review_turns(ui: &mut Ui, d: &mut Review, answer: &mut Answer, radius: u8) {
             d.take_turn(i);
         }
         ui.horizontal_wrapped(|ui| {
-            small(
-                ui,
-                format!("以 {:.1}° 為中心，左右各 {radius}°", d.turns[d.index].angle),
-            );
-            if ui.button("以選取角度逐度細找").clicked() {
-                answer.refine = d.turns.get(d.index).map(|f| f.angle);
+            small(ui, format!("以 {:.1}° 為中心", d.turns[d.index].angle));
+            if ui
+                .button("以選取角度逐度細找")
+                .on_hover_text(format!("左右各 {radius}°，每 1° 試算"))
+                .clicked()
+            {
+                answer.refine = Some((d.turns[d.index].angle, false));
+            }
+            if ui.button("細找 ±1° · 每 0.1°").clicked() {
+                answer.refine = Some((d.turns[d.index].angle, true));
             }
         });
     });

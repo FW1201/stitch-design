@@ -1,0 +1,41 @@
+<!doctype html><html lang="zh-Hant-TW"><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>精細角度、包針間距與工單核對 · Stitch Design 0.15</title>
+<style>
+*{box-sizing:border-box}body{font:17px/1.7 system-ui,"PingFang TC","Microsoft JhengHei",sans-serif;background:#f1f6f6;color:#143137;margin:0;overflow-wrap:anywhere}
+main{max-width:1160px;padding:28px 4%;margin:auto}header,nav{display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap}
+h1,h2{line-height:1.35;margin:.4em 0}h1{font-size:clamp(26px,4vw,38px)}h2{font-size:clamp(22px,3vw,28px)}
+a,small,header{color:#006454;font-weight:650}nav a{padding:9px 13px;background:#086454;color:white;border-radius:7px;text-decoration:none;flex:auto;text-align:center}
+nav a:hover{background:#123b35}a:focus-visible,summary:focus-visible{outline:3px solid #d47817;outline-offset:3px}
+section{margin:24px 0;padding:22px 3%;background:white;border:1px solid #c9dcd8;border-radius:14px;scroll-margin:10px}
+.two{display:grid;grid-template-columns:4fr 6fr;gap:22px;align-items:center;margin:1em 0}
+ol{margin:0;padding-left:1.55em}li{margin:.3em 0}li::marker{font-weight:700;color:#007060}
+img{display:block;width:100%;height:auto;border-radius:7px}details{background:#eef6f5;border-radius:8px;padding:9px 16px}summary{cursor:pointer;font-weight:600}
+.back{display:inline-block;margin-top:10px;font-size:.9em}footer{border-left:4px solid #ce7a23;padding-left:1em}
+@media(max-width:840px){.two{display:block}img{margin:1em 0}nav a{font-size:15px;flex:1 1 42%;padding:8px 3px}body{font-size:16px}}
+@media print{body{font-size:11pt;background:white}section{break-before:page;border:0;padding:0}.two{display:block}img{margin:auto;width:80%}nav,.back{display:none}}
+</style><main id="top"><header><b>Stitch Design　／　0.15.0</b><a href="功能清單.html#changes">查詢本版五項功能</a></header>
+<h1>精細角度、包針間距與工單核對</h1>
+<p>先完整解壓縮，在程式開啟對應的 .stitch 範例。按 ⌘K 或 Ctrl K 查功能編號，點圖可放大。</p>
+<nav><a href="#f018">018　0.1° 細找</a><a href="#f037">037　間距門檻</a><a href="#f109">109　四角座標</a><a href="#f110">110　已裝線優先</a><a href="#f113">113　核對進度</a></nav><section id="f018">
+    <small>功能 018　／　窄框箭頭</small><h2>把方向細調到 0.1°</h2>
+    <div class="two"><ol><li>開啟「窄框箭頭」，選取箭頭，進入「尺寸」，旋轉填 12°，定位選中心。</li><li>展開「放入指定範圍」，寬填 77 mm、高填 25 mm、四邊留 0 mm，細找左右設 0°。</li><li>按「逐度細找」選定 12°，再按「細找 ±1° · 每 0.1°」。</li><li>比較 11.5° 和 11.4° 的尺寸與落針數，核對後才按「確認套用，可復原」。</li></ol><a href="15-TURN.png" aria-label="放大角度清單與箭頭方向預覽"><img alt="角度清單與箭頭方向預覽" src="15-TURN.png" width="1240" height="800"></a></div>
+    <details><summary>使用條件與核對方式</summary><p>以選取角度為中心，左右各試十次，含中心最多 21 筆。按「返回上次角度清單」可逐層回到前兩次結果。實作時也可從 12 個角度開始，先逐度找再細調。每次從原作計算，沿用定位、留白、重算和加試置中設定。只列出通過的候選，仍可能略過狹窄的可用倍率。</p></details>
+    <a class="back" href="#top">回到目錄 ↑</a></section><section id="f037">
+    <small>功能 037　／　跨物件筆畫</small><h2>用間距警示檢查兩段包針</h2>
+    <div class="two"><ol><li>開啟「跨物件筆畫」，選「上筆畫」。</li><li>從「尺寸 → 重建 DST → 多段包針一起重排」選「調整針寬」，每側增減填 0.2 mm。</li><li>按「試算勾選段落」，點「原段 1 ↔ 物件 2 第 1 段」查看疊圖。</li><li>改為每側 0.1 mm 再試算，接著改選 0.3 mm 門檻重新試算，比較兩次結果。</li></ol><a href="15-BAND.png" aria-label="放大跨物件雙色疊圖與四種警示距離"><img alt="跨物件雙色疊圖與四種警示距離" src="15-BAND.png" width="1240" height="800"></a></div>
+    <details><summary>使用條件與核對方式</summary><p>警示包含等於門檻的距離，可選 0.2、0.3、0.5、1.0 mm。用「相鄰筆畫」練習同物件兩段的疊圖。點相同警示可回到段落對照。變更門檻後要重算。檢查含可見的鎖定物件，僅估算辨識出的不同包針段，不含隱藏物件、同段內部、填繡及實際線徑。計算未完成時請分批複核。</p></details>
+    <a class="back" href="#top">回到目錄 ↑</a></section><section id="f109">
+    <small>功能 109　／　圖形核對</small><h2>輸入四角座標並還原設定</h2>
+    <div class="two"><ol><li>進入「物件 → 舊檔與字庫轉入 → 舊檔與 DST 圖形核對」，選「圖形核對」內的示範檔頭與兩份 DST。</li><li>展開「外部參考圖」，選「斜拍字卡.png」，開啟「四角拉正」。</li><li>依左上、右上、右下、左下選號，點 X 與 Y 欄位輸入百分比，依序為 (25, 10)、(75, 10)、(90, 90)、(10, 90)。</li><li>寬高比填 1.5，按「預覽拉正」，核對 QUAD13 的疊圖。</li></ol><a href="15-QUAD.png" aria-label="放大四角編號與可直接編輯的百分比"><img alt="四角編號與可直接編輯的百分比" src="15-QUAD.png" width="1240" height="800"></a></div>
+    <details><summary>使用條件與核對方式</summary><p>按「調整四角」，選右上再按「左移」。可按「還原已核對設定」捨棄變更，或按「重算」後用「切換上次設定」比較兩次成功結果。調整與還原都要重新確認轉入。換圖後不沿用前圖設定。透視僅校正平面照片，不還原布面起伏或私有物件。轉入時保留原 DST 方向。</p></details>
+    <a class="back" href="#top">回到目錄 ↑</a></section><section id="f110">
+    <small>功能 110　／　沿用已裝線 ＋ Loaded.csv</small><h2>先用已裝的線，或按名單順序分批</h2>
+    <div class="two"><ol><li>開啟「沿用已裝線」，從「批次 → 樣張與報告 → 整批換線與停機表」讀取 Loaded.csv。</li><li>開啟自動分批與固定原針位，色差上限設 8，按「依貼布段落帶入」及「試算整批工單」。</li><li>確認第 4 針已裝紅線，先做 A02、A04，再換藍線做 A01、A03。</li><li>按「返回調整配線與步驟」勾選「維持名單順序」，再試算比較。</li></ol><a href="15-LOAD.png" aria-label="放大已裝線優先與名單順序的成本比較"><img alt="已裝線優先與名單順序的成本比較" src="15-LOAD.png" width="1240" height="800"></a></div>
+    <details><summary>使用條件與核對方式</summary><p>範例按名單順序需四批裝換四支，建議順序為兩批裝換一支。自動分批比較名單順序、同色集中與已裝線優先。先用符合針位和材質規則的相同 RGB 估算缺線，再按實際色差條件計算裝換。優先少裝換，其次少分批，成本相同保留原順序。每批最多 15 針，單件衝突仍需調整。無法保證全域最少。試排不改原名單。</p></details>
+    <a class="back" href="#top">回到目錄 ↑</a></section><section id="f113">
+    <small>功能 113　／　沿用已裝線 ＋ Orders.zip</small><h2>逐件核對並匯出整批停機表</h2>
+    <div class="two"><ol><li>沿用上例，取消「維持名單順序」，依貼布段落帶入停機步驟並重新試算。</li><li>核對 A02 第 73 針後放裁片、第 142 針後修剪布邊，確認下一針位與線色。</li><li>勾選「A02 已核對」，按「下一件未核對」。</li><li>完成 A04 後核對 A01 開批前的第 4 針換線，另存工單 ZIP，解壓縮後開啟 StopSchedule.csv。</li></ol><a href="15-STOP.png" aria-label="放大工單核對進度與第二批換線色塊"><img alt="工單核對進度與第二批換線色塊" src="15-STOP.png" width="1240" height="800"></a></div>
+    <details><summary>使用條件與核對方式</summary><p>四件共八次停機。StopSchedule.csv 依工單順序列出批次、原列、代碼、色段、動作、單件累計針數、下一針位與線色。未載入針位表時批次空白，未設停機時不附此表。異常略過的列只在 Index.csv 註明。核對勾選不寫入檔案，不改送出狀態，返回設定或關閉即清除。</p><p>DST 僅記錄換色。停機仍須在機台面板設定，工單無法控制附件。上機前請核對繡框、原點、方向、針序、剪線與換色，先走框並試繡。</p></details>
+    <a class="back" href="#top">回到目錄 ↑</a></section>
+<footer>本包為合成練習，請將 DST 留在電腦比對。上機前請核對繡框、方向、起點、剪線和針序，另行試繡。</footer></main></html>

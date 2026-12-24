@@ -66,6 +66,7 @@ fn main() -> Result<()> {
         },
         limit: 8.,
         split: true,
+        keep_order: false,
         stops: sheet::applique_stops(&p.layers),
     };
     let pack = p.work_order(FONT, true, &opts, |_| Ok(()))?;

@@ -384,6 +384,7 @@ impl Project {
         };
         let mut rounds = Vec::new();
         let mut original_cost = None;
+        let mut arrangement = "名單順序";
         let mut assigned = vec![None; self.rows.len()];
         let mut rejected = std::collections::HashMap::new();
         let mut sequence = Vec::new();
@@ -428,11 +429,34 @@ impl Project {
             rounds = original;
             if rounds.len() > 1 {
                 original_cost = Some(baseline);
-                // Stable sort groups identical name threads without changing the project.
-                jobs.sort_by_key(|(_, v)| v.last().map(|s| (s.rgb, s.needle)));
-                let grouped = plan_rounds(&jobs, stock, options_in, &mut tick)?;
-                if cost(&grouped) < baseline {
-                    rounds = grouped;
+                if !options_in.keep_order {
+                    // Stable ties preserve the input order within each colour.
+                    jobs.sort_by_key(|(_, v)| v.last().map(|s| (s.rgb, s.needle)));
+                    let grouped = plan_rounds(&jobs, stock, options_in, &mut tick)?;
+                    if cost(&grouped) < baseline {
+                        rounds = grouped;
+                        arrangement = "同色集中";
+                    }
+                    // Rank using exact matches only. Recompute the actual cost with
+                    // the full colour tolerance and pin constraints before choosing.
+                    let missing = |(_, slots): &(usize, Vec<Spool>)| {
+                        slots
+                            .iter()
+                            .filter(|s| {
+                                !stock
+                                    .iter()
+                                    .any(|t| s.rgb == t.rgb && options_in.rules.compatible(s, t))
+                            })
+                            .count()
+                    };
+                    if !jobs.is_sorted_by_key(missing) {
+                        jobs.sort_by_cached_key(missing);
+                        let loaded = plan_rounds(&jobs, stock, options_in, &mut tick)?;
+                        if cost(&loaded) < cost(&rounds) {
+                            rounds = loaded;
+                            arrangement = "已裝線優先";
+                        }
+                    }
                 }
             }
             let mut schedule = csv::Writer::from_writer(vec![239, 187, 191]);
@@ -608,6 +632,41 @@ impl Project {
             anyhow::bail!("沒有合格的勾選列 · {msg}");
         }
         ensure!(n > 0, "沒有勾選可產生樣張的合格列");
+        if !options_in.stops.is_empty() {
+            let mut sheet = csv::Writer::from_writer(vec![239, 187, 191]);
+            sheet.write_record([
+                "批次",
+                "列",
+                "代碼",
+                "第幾色段後",
+                "面板動作",
+                "單件累計針數",
+                "下一針位",
+                "下一線色 RGB",
+            ])?;
+            for job in &previews {
+                for stop in &job.stops {
+                    sheet.write_record([
+                        job.round.map(|r| r.to_string()).unwrap_or_default(),
+                        job.line.to_string(),
+                        job.code.clone(),
+                        stop.after.to_string(),
+                        crate::sheet::TASKS[stop.task].0.to_owned(),
+                        stop.cumulative.to_string(),
+                        if stop.needle == 0 {
+                            "未指定".to_owned()
+                        } else {
+                            stop.needle.to_string()
+                        },
+                        stop.rgb.clone(),
+                    ])?;
+                }
+            }
+            let bytes = sheet.into_inner()?;
+            ensure!(size + bytes.len() <= 192_000_000, "停機表過大，請分批");
+            z.start_file("StopSchedule.csv", options)?;
+            z.write_all(&bytes)?;
+        }
         z.start_file("Index.csv", options)?;
         z.write_all(&index.into_inner()?)?;
         Ok(OrderPack {
@@ -621,6 +680,7 @@ impl Project {
             },
             rounds,
             original_cost,
+            arrangement,
             previews,
             skipped_rows,
         })
@@ -629,6 +689,7 @@ impl Project {
 
 #[derive(Clone, Default)]
 pub struct OrderOptions {
+    pub keep_order: bool,
     pub split: bool,
     pub stock: Option<Vec<crate::production::Spool>>,
     pub rules: crate::matching::RackRules,
@@ -636,6 +697,7 @@ pub struct OrderOptions {
     pub stops: Vec<(usize, usize)>,
 }
 pub struct OrderPack {
+    pub arrangement: &'static str,
     pub rounds: Vec<Round>,
     pub original_cost: Option<(usize, usize)>,
     pub previews: Vec<OrderPreview>,
