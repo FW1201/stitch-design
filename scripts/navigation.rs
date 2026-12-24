@@ -116,6 +116,155 @@ mod ui_smoke {
         }
     }
     #[test]
+    fn full_menu_navigation_fourteen_angle_refinement() {
+        use stitch_design::production::Line;
+        let mut r = Run::new(vec2(1240., 800.));
+        r.a.p.layers = vec![
+            Line {
+                closed: true,
+                knots: vec![[-310, -40], [310, -40], [310, 40], [-310, 40]],
+                ..Default::default()
+            }
+            .build()
+            .unwrap(),
+        ];
+        r.a.p.sync_colors();
+        let original = r.a.p.layers[0].points.clone();
+        let options =
+            r.a.p
+                .search_angles(&[0], [80., 60.], 0., 4, true, false, false, None)
+                .unwrap();
+        let angle = options[1].angle;
+        let label = format!("{angle:.1}°　等比 {:.1}%", options[1].zoom * 100.);
+        r.a.bench.review = Some(assist::Review::angles(Ok(options)));
+        r.click(&label, false);
+        let center = format!("以 {angle:.1}° 為中心");
+        assert!(r.visible(&center, true).is_some());
+        r.click("以選取角度逐度細找", false);
+        for _ in 0..500 {
+            if r.visible("15 個角度可用", true).is_some() {
+                assert_eq!(r.a.p.layers[0].points, original);
+                r.click("返回上次角度清單", false);
+                assert!(r.visible(&center, true).is_some());
+                r.frame(vec![Event::Key {
+                    key: Key::Escape,
+                    physical_key: None,
+                    pressed: true,
+                    repeat: false,
+                    modifiers: Default::default(),
+                }]);
+                assert!(r.a.bench.review.is_none());
+                assert_eq!(r.a.p.layers[0].points, original);
+                return;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(20));
+        }
+        panic!("refined results did not appear");
+    }
+    #[test]
+    fn full_menu_navigation_fourteen_work_orders() {
+        use stitch_design::{matching::*, model::Row, production::Spool};
+        for size in [vec2(1000., 650.), vec2(1240., 800.)] {
+            let mut r = Run::new(size);
+            r.a.p.sync_colors();
+            r.a.p.profile.batch_change = true;
+            r.a.p.print_id = false;
+            r.a.p.batch_spool = Some(Spool {
+                needle: 4,
+                ..Spool::new(1)
+            });
+            r.a.p.rows = ["#0000FF", "#FF0000", "#0000FF"]
+                .into_iter()
+                .enumerate()
+                .map(|(i, c)| Row {
+                    code: format!("JOB{i}"),
+                    name: "山".into(),
+                    selected: true,
+                    name_rgb: c.into(),
+                    ..Default::default()
+                })
+                .collect();
+            let mut dialog = studio::OrderDialog::new(&r.a.bench);
+            dialog.opts.stock = Some(rack(THREAD_SAMPLE.as_bytes()).unwrap());
+            r.a.bench.order = Some(dialog);
+            r.click("針位不足或衝突時自動分批", false);
+            r.click("固定原針位", false);
+            r.click("第 1 色段後", false);
+            r.click("試算整批工單", false);
+            for _ in 0..300 {
+                if r.visible("另存工單 ZIP", false).is_some() {
+                    break;
+                }
+                std::thread::sleep(std::time::Duration::from_millis(15));
+            }
+            r.click("JOB1　名單", true);
+            assert!(r.reveal("JOB1 · 面板停機 1 次", true).is_some());
+            r.click("返回調整配線與步驟", false);
+            r.click("清空步驟", false);
+            assert!(r.visible("另存工單 ZIP", false).is_none());
+            assert!(r.a.p.rows.iter().all(|row| !row.done));
+        }
+    }
+    #[test]
+    fn full_menu_navigation_fourteen_photo() {
+        use stitch_design::matching::*;
+        let tmp = tempfile::tempdir().unwrap();
+        let path = |name: &str| tmp.path().join(name);
+        let mut r = Run::new(vec2(1000., 650.));
+        std::fs::write(path("demo.pxp"), b"000020 AutoStitch PXP").unwrap();
+        std::fs::write(path("demo.dst"), r.a.p.output("DEMO").unwrap()).unwrap();
+        image::GrayImage::from_fn(128, 128, |x, y| {
+            image::Luma([if (30..98).contains(&x) && (20..55).contains(&y) {
+                0
+            } else {
+                255
+            }])
+        })
+        .save(path("ref.png"))
+        .unwrap();
+        let cmp = Comparison::scan(path("demo.pxp"), vec![path("demo.dst")]).unwrap();
+        let opts = PhotoOptions {
+            quad: Some([[0., 0.], [1., 0.], [1., 1.], [0., 1.]]),
+            ..Default::default()
+        };
+        r.a.bench.comparison = Some(picker::Picker::with_photo(
+            cmp,
+            Photo::open(path("ref.png")).unwrap(),
+            opts,
+        ));
+        r.click("2 右上", false);
+        r.click("左移", false);
+        assert!(r.visible("X 99.8%", true).is_some());
+        assert!(r.visible("請展開外部參考圖", true).is_some());
+        r.click("重算", false);
+        assert!(r.visible("已核對此作品", true).is_some());
+        r.click("預覽拉正", false);
+        r.click("調整四角", false);
+    }
+    #[test]
+    fn full_menu_navigation_fourteen_clearance() {
+        use stitch_design::{dst::*, model::*};
+        let mut r = Run::new(vec2(1000., 650.));
+        let mut pts = vec![Point::new(-100, 0, Kind::Jump)];
+        pts.extend((0..51).map(|i| Point::new(-100 + i * 4, 12 * (i % 2), Kind::Sew)));
+        let a = Layer::new("筆畫", pts);
+        let mut b = a.clone();
+        b.y = 16;
+        b.locked = true;
+        r.a.p.layers = vec![a, b];
+        r.a.p.sync_colors();
+        r.a.chosen = 0;
+        let before = r.a.p.clone();
+        r.a.bench.review = Some(assist::Review::clearance_demo(&r.a.p));
+        r.click("試算勾選段落", false);
+        r.click("原段 1 ↔ 物件 2", true);
+        assert!(r.reveal("青色為加寬預覽", true).is_some());
+        r.click("確認套用，可復原", false);
+        assert_ne!(r.a.p.layers[0], before.layers[0]);
+        assert_eq!(r.a.p.layers[1], before.layers[1]);
+        assert!(r.a.history.pop().unwrap() == before);
+    }
+    #[test]
     fn full_menu_navigation_thirteen() {
         use stitch_design::{dst::*, model::*};
         for size in [vec2(1000., 650.), vec2(1240., 800.)] {
@@ -266,9 +415,8 @@ mod ui_smoke {
             assert_eq!(needles, [1, 3]);
 
             // Drag a frame on the reference picture.
-            let dir = std::env::temp_dir().join(format!("stitch-nav-{}", std::process::id()));
-            std::fs::create_dir_all(&dir).unwrap();
-            let file = |s: &str| dir.join(s);
+            let dir = tempfile::tempdir().unwrap();
+            let file = |s: &str| dir.path().join(s);
             std::fs::write(file("old.pxp"), b"000020 AutoStitch PXP").unwrap();
             std::fs::write(file("a.dst"), r.a.p.output("A").unwrap()).unwrap();
             image::GrayImage::from_fn(200, 200, |x, y| {
@@ -285,12 +433,11 @@ mod ui_smoke {
                 Photo::open(file("a.png")).unwrap(),
                 PhotoOptions::default(),
             ));
-            std::fs::remove_dir_all(&dir).unwrap();
             for _ in 0..12 {
                 r.frame(vec![]);
             }
             assert!(r.visible("用整張圖", false).is_none());
-            let label = r.visible("拉正角度", false).unwrap();
+            let label = r.visible("四角拉正", false).unwrap();
             let from = pos2(size.x / 2. - 40., label.y + 60.);
             let button = |pos, pressed| Event::PointerButton {
                 pos,

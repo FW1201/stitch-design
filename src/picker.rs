@@ -12,6 +12,7 @@ pub(super) struct Picker {
     shown: Option<(TextureHandle, PhotoOptions)>,
     corner: Option<Pos2>,
     handle: Option<usize>,
+    active: usize,
     preview: bool,
     dirty: bool,
     err: String,
@@ -28,6 +29,7 @@ impl Picker {
             shown: None,
             corner: None,
             handle: None,
+            active: 0,
             preview: false,
             dirty: false,
             err: String::new(),
@@ -58,30 +60,70 @@ impl Picker {
     /// Settings for the reference picture. Applies them where that is asked for.
     fn photo_rows(&mut self, ui: &mut Ui) {
         let Some(data) = &mut self.data else { return };
-        note(
-            ui,
-            "適用缺少縮圖的 PXP 或 PFD。選圖後在圖上拖曳框選圖樣，避開工具列和雜物。",
-        );
+        if self.photo.is_none() {
+            note(ui, "選取 PNG 或 JPEG，拖曳框選圖樣，避開工具列和雜物。");
+        }
         let mut refresh = false;
         let mut fresh = false;
         let o = &mut self.options;
-        let mut changed = switch(ui, &mut o.dark, "深色底").changed();
-        changed |= num(ui, "閾值", &mut o.threshold, 1, 254, 1., "");
+        let mut changed = false;
         if self.photo.is_some() {
             let mut quad = o.quad.is_some();
             if switch(ui, &mut quad, "四角拉正").changed() {
                 let [x, y, u, v] = o.crop;
                 o.quad = quad.then_some([[x, y], [u, y], [u, v], [x, v]]);
                 o.crop = WHOLE;
+                self.active = 0;
                 self.handle = None;
                 self.corner = None;
                 self.preview = false;
                 self.shown = None;
                 refresh = true;
             }
-            changed |= num(ui, "拉正角度", &mut o.turn, -45., 45., 0.5, "°");
+            refresh |= frame_photo(
+                ui,
+                self.photo.as_ref(),
+                o,
+                &mut self.shown,
+                &mut self.corner,
+                &mut self.handle,
+                &mut self.active,
+                self.preview,
+            );
             if quad {
-                note(ui, "拖曳四個橘點對準原稿四角。寬高比填 0 自動估算。");
+                small(ui, "拖曳編號點或用方向鍵微調。寬高比填 0 自動估算。");
+                if !self.preview
+                    && let Some(q) = &mut o.quad
+                {
+                    if let Some(k) = strip(
+                        ui,
+                        Some(self.active),
+                        &["1 左上", "2 右上", "3 右下", "4 左下"],
+                        ui.available_width(),
+                    ) {
+                        self.active = k;
+                    }
+                    let pt = &mut q[self.active];
+                    acts(ui, |ui| {
+                        for (name, key, axis, step) in [
+                            ("左移", Key::ArrowLeft, 0, -0.002),
+                            ("右移", Key::ArrowRight, 0, 0.002),
+                            ("上移", Key::ArrowUp, 1, -0.002),
+                            ("下移", Key::ArrowDown, 1, 0.002),
+                        ] {
+                            let arrow = ui.memory(|m| m.focused().is_none())
+                                && ui.input_mut(|i| i.consume_key(Modifiers::NONE, key));
+                            if ui.button(name).clicked() || arrow {
+                                pt[axis] = (pt[axis] + step).clamp(0., 1.);
+                                changed = true;
+                            }
+                        }
+                        small(
+                            ui,
+                            format!("X {:.1}%　Y {:.1}% · 每次 0.2%", pt[0] * 100., pt[1] * 100.),
+                        );
+                    });
+                }
                 changed |= num(ui, "原稿寬高比", &mut o.aspect, 0., 20., 0.05, "");
                 acts(ui, |ui| {
                     if ui
@@ -105,17 +147,13 @@ impl Picker {
                     }
                 });
             }
-            refresh |= frame_photo(
-                ui,
-                self.photo.as_ref(),
-                o,
-                &mut self.shown,
-                &mut self.corner,
-                &mut self.handle,
-                self.preview,
-            );
+            changed |= num(ui, "拉正角度", &mut o.turn, -45., 45., 0.5, "°");
             changed |= self.handle.is_some();
         }
+        ui.columns(2, |cols| {
+            changed |= switch(&mut cols[0], &mut o.dark, "深色底").changed();
+            changed |= num(&mut cols[1], "閾值", &mut o.threshold, 1, 254, 1., "");
+        });
         if changed {
             self.dirty = self.photo.is_some();
             self.agreed = false;
@@ -135,6 +173,7 @@ impl Picker {
                             ..Default::default()
                         };
                         self.preview = false;
+                        self.active = 0;
                         self.handle = None;
                         self.corner = None;
                         self.shown = None;
@@ -157,12 +196,15 @@ impl Picker {
             }
         });
         if refresh && let Some(photo) = &self.photo {
-            fresh = true;
             if let Err(e) = data.apply_photo(photo, &self.options) {
-                self.err = format!("沒有套用新參考圖 · {e}");
-                data.use_original();
+                self.preview = false;
+                self.shown = None;
+                self.err = format!("沒有套用新設定，請調整後重算 · {e}");
+                self.dirty = true;
+                self.agreed = false;
             } else {
                 self.err.clear();
+                fresh = true;
             }
         } else if fresh {
             self.err.clear();
@@ -179,6 +221,7 @@ impl Picker {
 }
 /// The straightened picture with its outline in colour. Dragging marks the area
 /// to use. Returns true once a new area is marked.
+#[allow(clippy::too_many_arguments)]
 fn frame_photo(
     ui: &mut Ui,
     photo: Option<&Photo>,
@@ -186,6 +229,7 @@ fn frame_photo(
     shown: &mut Option<(TextureHandle, PhotoOptions)>,
     corner: &mut Option<Pos2>,
     handle: &mut Option<usize>,
+    active: &mut usize,
     preview: bool,
 ) -> bool {
     let Some(photo) = photo else { return false };
@@ -227,7 +271,14 @@ fn frame_photo(
     let real = texture.size_vec2();
     let mut marked = false;
     pad(ui, |ui| {
-        let room = vec2(ui.available_width(), 188.);
+        let room = vec2(
+            ui.available_width(),
+            if ui.ctx().content_rect().height() < 700. {
+                148.
+            } else {
+                188.
+            },
+        );
         let k = (room.x / real.x).min(room.y / real.y);
         let (area, r) = ui.allocate_exact_size(room, Sense::drag());
         let rect = Rect::from_center_size(area.center(), real * k);
@@ -252,6 +303,7 @@ fn frame_photo(
                     .map(|(i, _)| i);
             }
             if let Some(i) = *handle {
+                *active = i;
                 if let Some(pos) = r.interact_pointer_pos() {
                     let pt = (rect.clamp(pos) - rect.min) / rect.size();
                     q[i] = [pt.x, pt.y];
@@ -265,8 +317,19 @@ fn frame_photo(
                 let pos = |i: usize| at(q[i][0], q[i][1]);
                 let a = pos(i);
                 p.line_segment([a, pos((i + 1) % 4)], Stroke::new(1.8_f32, ORANGE));
-                p.circle_filled(a, 6., ORANGE);
+                p.circle_filled(a, 6., if *active == i { CYAN } else { ORANGE });
                 p.circle_stroke(a, 6., Stroke::new(1_f32, BG));
+                let label = area
+                    .shrink(10.)
+                    .clamp(a + (rect.center() - a).normalized() * 17.);
+                p.circle_filled(label, 9., BG);
+                p.text(
+                    label,
+                    Align2::CENTER_CENTER,
+                    (i + 1).to_string(),
+                    FontId::proportional(13.),
+                    if *active == i { CYAN } else { ORANGE },
+                );
             }
             r.on_hover_cursor(CursorIcon::Grab);
             return;
@@ -322,7 +385,9 @@ impl Picker {
             return false;
         }
         card(ui, |ui| {
-            if let Some(data) = &self.data {
+            if self.photo.is_none()
+                && let Some(data) = &self.data
+            {
                 let head = format!("{} 份候選　·　略過 {} 份", data.choices.len(), data.skipped);
                 pad(ui, |ui| {
                     ui.add(Label::new(data.source.to_string()).truncate())
@@ -340,7 +405,9 @@ impl Picker {
                 |ui| self.photo_rows(ui),
             );
             let Some(data) = &self.data else { return };
-            if let Some(name) = data.photo_name() {
+            if self.dirty || !self.err.is_empty() {
+                caution(ui, "下方為上次結果，重算成功後才能確認。");
+            } else if let Some(name) = data.photo_name() {
                 note(ui, format!("已套用外圖 · {name}"));
             }
         });

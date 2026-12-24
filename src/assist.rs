@@ -12,10 +12,13 @@ pub(super) struct Review {
     waiting: Option<std::sync::mpsc::Receiver<Result<(Project, String)>>>,
     search: Option<std::sync::mpsc::Receiver<Result<Vec<Fitted>>>>,
     turns: Vec<Fitted>,
+    prior: Option<(Vec<Fitted>, usize)>,
     /// The columns as they were found, to undo a split.
     whole: Vec<Range<usize>>,
     auto_split: Option<Vec<bool>>,
     near: Vec<(usize, usize, f64)>,
+    neighbors: Vec<repair::Neighbor>,
+    pair: Option<usize>,
     /// Which part of its original column each range covers.
     share: Vec<[f32; 2]>,
     by_width: bool,
@@ -167,8 +170,12 @@ impl Review {
             .map(|r| (r.clone(), [0., 1.]))
             .collect::<Vec<_>>();
         let q = l.refit_parts(&parts, Recipe::Width(d.extra)).unwrap();
-        d.near = repair::close_columns(&q.points, &d.ranges, &d.selected).unwrap();
-        d.prepared = Some(p.checked_patch(0, q).unwrap());
+        let next = p.checked_patch(0, q).unwrap();
+        let scan = next.column_clearance(0, &d.ranges, &d.selected).unwrap();
+        d.near = scan.pairs;
+        d.neighbors = scan.neighbors;
+        d.pair = d.near.iter().position(|t| t.1 >= d.whole.len());
+        d.prepared = Some(next);
         d
     }
     pub(super) fn split_demo(l: &Layer) -> Self {
@@ -220,6 +227,7 @@ impl Review {
         self.selected = selected.clone();
         self.share = vec![[0., 1.]; self.ranges.len()];
         self.near.clear();
+        self.pair = None;
         let whole = |i: &Self, k: usize| {
             let [a, b] = i.share[k];
             move |[from, to]: [f32; 2]| [a + (b - a) * from, a + (b - a) * to]
@@ -341,6 +349,7 @@ impl Review {
     /// A setting changed, so the last trial no longer counts.
     fn stale(&mut self) {
         self.near.clear();
+        self.pair = None;
         self.tip.clear();
         self.prepared = None;
         self.msg.clear();
@@ -418,6 +427,7 @@ struct Answer {
     save: Option<Vec<u8>>,
     template: bool,
     table: bool,
+    refine: Option<f64>,
 }
 impl Studio {
     /// Combines two stitch fonts. Returns false while no such dialog is open.
@@ -515,7 +525,11 @@ impl Studio {
         }
         if let Some(rx) = &d.search {
             match rx.try_recv() {
-                Ok(v) => d = Review::angles(v),
+                Ok(v) => {
+                    let prior = d.prior.take();
+                    d = Review::angles(v);
+                    d.prior = prior;
+                }
                 Err(std::sync::mpsc::TryRecvError::Empty) => {
                     ctx.request_repaint_after(std::time::Duration::from_millis(60))
                 }
@@ -543,13 +557,21 @@ impl Studio {
                 });
                 return;
             }
+            if d.prior.is_some() && ui.button("返回上次角度清單").clicked() {
+                let (turns, index) = d.prior.take().unwrap();
+                d.turns = turns;
+                d.msg.clear();
+                d.take_turn(index);
+            }
             match d.mode {
                 "整件比對品牌線卡" | "機台針位配色" => {
                     self.review_colors(ui, &mut d, &mut answer)
                 }
                 "整張字樣轉字庫" => self.review_letters(ui, &mut d, &mut answer),
                 "包針分段重排" | "填繡分段重排" => self.review_ranges(ui, &mut d),
-                "角度與倍率" if !d.turns.is_empty() => review_turns(ui, &mut d),
+                "角度與倍率" if !d.turns.is_empty() => {
+                    review_turns(ui, &mut d, &mut answer, self.fit_radius())
+                }
                 _ => {}
             }
             self.review_result(ui, &mut d, &mut answer);
@@ -560,9 +582,15 @@ impl Studio {
             save,
             template,
             table,
+            refine,
         } = answer;
         let close = close || shut;
-        if let Some(p) = apply {
+        if let Some(angle) = refine {
+            self.refine_fit_angle(angle);
+            if let Some(next) = &mut self.bench.review {
+                next.prior = Some((d.turns, d.index));
+            }
+        } else if let Some(p) = apply {
             self.checkpoint();
             if d.cut.is_some() {
                 let ids = self.selected();
@@ -1018,10 +1046,7 @@ impl Studio {
                     | switch(ui, &mut d.stagger, "隔列錯開半針").changed()
             } else if d.by_width {
                 let edited = num(ui, "每側增減", &mut d.extra, -1., 1., 0.05, " mm");
-                note(
-                    ui,
-                    "正值加寬，負值收窄。針數與兩端落針不變，用來補償布料收縮。",
-                );
+                note(ui, "正值加寬，負值收窄。點跨物件警示可切換雙色疊圖。");
                 edited
             } else {
                 num(ui, "同側目標", &mut d.pitch, 0.2, 5., 0.05, " mm")
@@ -1048,40 +1073,42 @@ impl Studio {
                 small(ui, "已開啟自動重拆。修改參數後請核對勾選範圍。");
             }
         });
-        let pts = &l.points[d.ranges[d.index].clone()];
-        let preview = if fill {
-            Rows::detect(pts).and_then(|r| r.rebuild(d.pitch, d.step, d.stagger))
-        } else {
-            d.recipe(d.index).apply(pts)
-        };
-        card(ui, |ui| {
-            let mut after = String::new();
-            let mut next = vec![];
-            match preview {
-                Ok(v) => {
-                    after = if fill {
-                        let mean = Rows::detect(&v).map_or(0., |r| r.pitch);
-                        format!("試算 · {} 針　平均 {mean:.2} mm", v.len())
-                    } else if d.by_width {
-                        let (a, b) = (mean_width(pts), mean_width(&v));
-                        format!("試算 · 平均寬 {a:.2} → {b:.2} mm")
-                    } else {
-                        let mean = repair::rails(&v).unwrap_or_default();
-                        format!("試算 · {} 針　平均 {mean:.2} mm", v.len())
-                    };
-                    next = v;
+        if d.pair.is_none() {
+            let pts = &l.points[d.ranges[d.index].clone()];
+            let preview = if fill {
+                Rows::detect(pts).and_then(|r| r.rebuild(d.pitch, d.step, d.stagger))
+            } else {
+                d.recipe(d.index).apply(pts)
+            };
+            card(ui, |ui| {
+                let mut after = String::new();
+                let mut next = vec![];
+                match preview {
+                    Ok(v) => {
+                        after = if fill {
+                            let mean = Rows::detect(&v).map_or(0., |r| r.pitch);
+                            format!("試算 · {} 針　平均 {mean:.2} mm", v.len())
+                        } else if d.by_width {
+                            let (a, b) = (mean_width(pts), mean_width(&v));
+                            format!("試算 · 平均寬 {a:.2} → {b:.2} mm")
+                        } else {
+                            let mean = repair::rails(&v).unwrap_or_default();
+                            format!("試算 · {} 針　平均 {mean:.2} mm", v.len())
+                        };
+                        next = v;
+                    }
+                    Err(e) => alert(ui, e.to_string()),
                 }
-                Err(e) => alert(ui, e.to_string()),
-            }
-            versus(
-                ui,
-                98.,
-                [
-                    (format!("原段 · {} 針", pts.len()), pts),
-                    (after, next.as_slice()),
-                ],
-            );
-        });
+                versus(
+                    ui,
+                    98.,
+                    [
+                        (format!("原段 · {} 針", pts.len()), pts),
+                        (after, next.as_slice()),
+                    ],
+                );
+            });
+        }
         let trial = dock(ui, |ui| {
             ui.horizontal_wrapped(|ui| {
                 if !fill
@@ -1143,6 +1170,7 @@ impl Studio {
                 l.refit_parts(&parts, Recipe::Pitch(d.pitch, end))
             };
             d.near.clear();
+            d.pair = None;
             match layer.and_then(|layer| self.p.checked_patch(id, layer)) {
                 Ok(p) => {
                     d.msg.clear();
@@ -1155,8 +1183,11 @@ impl Studio {
                                 parts.get(i).is_some_and(|(r, _)| r.start < w.end)
                             })
                             .collect::<Vec<_>>();
-                        match repair::close_columns(&p.layers[id].points, &d.whole, &selected) {
-                            Ok(v) => d.near = v,
+                        match p.column_clearance(id, &d.whole, &selected) {
+                            Ok(v) => {
+                                d.near = v.pairs;
+                                d.neighbors = v.neighbors;
+                            }
                             Err(e) => d.msg = format!("未完成間距檢查 · {e}"),
                         }
                     }
@@ -1222,7 +1253,34 @@ impl Studio {
                     .show_rows(ui, LINE, d.near.len(), |ui, rows| {
                         for k in rows {
                             let (i, j, mm) = d.near[k];
-                            let (a, b) = (&d.whole[i], &d.whole[j]);
+                            let a = &d.whole[i];
+                            if j >= d.whole.len() {
+                                let other = &d.neighbors[j - d.whole.len()];
+                                let label = format!(
+                                    "原段 {} ↔ 物件 {} 第 {} 段",
+                                    i + 1,
+                                    other.layer + 1,
+                                    other.column + 1
+                                );
+                                if item(ui, None, &label, &format!("{mm:.2} mm"), d.pair == Some(k))
+                                    .on_hover_text(format!(
+                                        "{} · 指令 {}–{} ／ {}–{}",
+                                        self.p.layers[other.layer].name,
+                                        a.start + 1,
+                                        a.end,
+                                        other.range.start + 1,
+                                        other.range.end
+                                    ))
+                                    .clicked()
+                                    && let Some(idx) =
+                                        d.ranges.iter().position(|r| a.contains(&r.start))
+                                {
+                                    d.index = idx;
+                                    d.pair = if d.pair == Some(k) { None } else { Some(k) };
+                                }
+                                continue;
+                            }
+                            let b = &d.whole[j];
                             let text = format!(
                                 "原段 {} ↔ {}　指令 {}–{} ／ {}–{}",
                                 i + 1,
@@ -1233,6 +1291,7 @@ impl Studio {
                                 b.end
                             );
                             if item(ui, None, &text, &format!("{mm:.2} mm"), false).clicked() {
+                                d.pair = None;
                                 let pos = if d.ranges[d.index].start < a.end
                                     && d.ranges[d.index].end > a.start
                                 {
@@ -1248,6 +1307,53 @@ impl Studio {
                             }
                         }
                     });
+                if let Some(k) = d.pair
+                    && let Some(p) = &d.prepared
+                {
+                    let (a, b, _) = d.near[k];
+                    let other = &d.neighbors[b - d.whole.len()];
+                    let left = &p.layers[self.chosen];
+                    let right = &p.layers[other.layer];
+                    small(
+                        ui,
+                        format!(
+                            "青色為加寬預覽，橘色為物件 {}「{}」",
+                            other.layer + 1,
+                            right.name
+                        ),
+                    );
+                    let height = if ui.ctx().content_rect().height() < 700. {
+                        62.
+                    } else {
+                        84.
+                    };
+                    let (area, _) =
+                        ui.allocate_exact_size(vec2(ui.available_width(), height), Sense::hover());
+                    let painter = ui.painter_at(area);
+                    painter.rect_filled(area, 6., BG);
+                    let points = |l: &Layer, r: Range<usize>| {
+                        l.points[r]
+                            .iter()
+                            .map(|pt| pos2((pt.x + l.x) as f32, -((pt.y + l.y) as f32)))
+                            .collect::<Vec<_>>()
+                    };
+                    let paths = [
+                        points(left, d.whole[a].clone()),
+                        points(right, other.range.clone()),
+                    ];
+                    let mut bounds = Rect::NOTHING;
+                    for &pt in paths.iter().flatten() {
+                        bounds.extend_with(pt);
+                    }
+                    let scale =
+                        (area.shrink(8.).size() / bounds.size().max(Vec2::splat(1.))).min_elem();
+                    for (mut path, color) in paths.into_iter().zip([CYAN, ORANGE]) {
+                        for pt in &mut path {
+                            *pt = area.center() + (*pt - bounds.center()) * scale;
+                        }
+                        painter.add(Shape::line(path, Stroke::new(1.3_f32, color)));
+                    }
+                }
             });
         }
         if d.prepared.is_none() && d.msg.is_empty() && d.tip.is_empty() {
@@ -1263,7 +1369,12 @@ impl Studio {
                 done(ui, &d.tip);
             }
             if d.prepared.is_some() {
-                ui.label(total);
+                ui.horizontal_wrapped(|ui| {
+                    ui.label(total);
+                    if !d.near.is_empty() {
+                        caution(ui, format!("間距警示 {} 組 · 請核對", d.near.len()));
+                    }
+                });
                 if primary(ui, "確認套用，可復原") {
                     answer.apply = d.prepared.take();
                 }
@@ -1317,7 +1428,7 @@ impl Studio {
     }
 }
 /// The orientations that fit, largest first.
-fn review_turns(ui: &mut Ui, d: &mut Review) {
+fn review_turns(ui: &mut Ui, d: &mut Review, answer: &mut Answer, radius: u8) {
     card(ui, |ui| {
         note(
             ui,
@@ -1329,7 +1440,7 @@ fn review_turns(ui: &mut Ui, d: &mut Review) {
         let mut take = None;
         ScrollArea::vertical()
             .id_salt("turns")
-            .max_height(5.4 * LINE)
+            .max_height(5. * LINE)
             .show_rows(ui, LINE, d.turns.len(), |ui, rows| {
                 for i in rows {
                     let f = &d.turns[i];
@@ -1349,6 +1460,15 @@ fn review_turns(ui: &mut Ui, d: &mut Review) {
         if let Some(i) = take {
             d.take_turn(i);
         }
+        ui.horizontal_wrapped(|ui| {
+            small(
+                ui,
+                format!("以 {:.1}° 為中心，左右各 {radius}°", d.turns[d.index].angle),
+            );
+            if ui.button("以選取角度逐度細找").clicked() {
+                answer.refine = d.turns.get(d.index).map(|f| f.angle);
+            }
+        });
     });
 }
 /// The needles to rethread. Returns true to save the new needle table.
@@ -1428,17 +1548,16 @@ fn range_row(ui: &mut Ui, d: &mut Review, points: &[Point], i: usize, fill: bool
             repair::rails(&points[r.clone()]).map(|mm| format!("同側 {mm:.2} mm"))
         };
         let name = format!("指令 {}–{}　{} 針", r.start + 1, r.end, r.len());
-        let tail = if d
-            .near
-            .iter()
-            .any(|&(a, b, _)| d.whole[a].contains(&r.start) || d.whole[b].contains(&r.start))
-        {
+        let tail = if d.near.iter().any(|&(a, b, _)| {
+            d.whole[a].contains(&r.start) || d.whole.get(b).is_some_and(|w| w.contains(&r.start))
+        }) {
             "間距警示".into()
         } else {
             tail.unwrap_or_default()
         };
         if item(ui, None, &name, &tail, d.index == i).clicked() {
             d.index = i;
+            d.pair = None;
         }
     });
 }

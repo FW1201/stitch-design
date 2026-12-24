@@ -877,6 +877,7 @@ impl Studio {
         };
         let Some(r) = self.p.rows.get(i) else { return };
         let name = format!("{}　{}", r.code, r.name);
+        let thread = self.p.name_thread(r).ok().flatten();
         group_with(ui, "試排預覽", &name, |ui| {
             pad(ui, |ui| {
                 let (rect, _) =
@@ -890,7 +891,14 @@ impl Studio {
                 for p in &v {
                     let q = rect.center() + vec2(p.x as f32, -(p.y as f32)) * scale;
                     if p.op == Kind::Sew {
-                        paint.line_segment([last, q], Stroke::new(0.9_f32, self.thread_color(col)));
+                        let color = if col == self.p.threads.len()
+                            && let Some(t) = &thread
+                        {
+                            Color32::from_rgb(t.rgb[0], t.rgb[1], t.rgb[2])
+                        } else {
+                            self.thread_color(col)
+                        };
+                        paint.line_segment([last, q], Stroke::new(0.9_f32, color));
                     }
                     if p.op == Kind::Color {
                         col += 1
@@ -1020,7 +1028,7 @@ impl Studio {
                     } else {
                         "沒有符合的資料"
                     });
-                    small(ui, "表格第一列使用「姓名」「編號」「代碼」，後兩項可省略。");
+                    small(ui, "名單需有「姓名」，可加「編號」「代碼」「姓名線色」。");
                     ui.add_space(20.);
                 });
             }
@@ -1112,6 +1120,11 @@ impl Studio {
                     touched |= field(ui, mm(&mut s.width, 3., 500., " mm 長"), WIDE).changed();
                 }
             }
+            ui.add_enabled_ui(!r.done, |ui| {
+                touched |= line(ui, &mut r.name_rgb, "姓名線色", 94.)
+                    .on_hover_text("可填 #106659，留空沿用共用線色。有圖案時需開啟「姓名前換色」。")
+                    .changed();
+            });
             let color = if bad { l.warn } else { l.key };
             let (text, color) = if r.issue.is_empty() {
                 ("待預檢", l.sub)
@@ -1134,7 +1147,11 @@ impl Studio {
         let Ok(scene) = std::env::var("STITCH_SCENE") else {
             return;
         };
-        if let Ok(p) = Project::load(std::path::Path::new(if scene == "FINE13" {
+        if let Ok(p) = Project::load(std::path::Path::new(if scene == "BAND14" {
+            "work/Studio14/跨物件筆畫.stitch"
+        } else if scene == "BATCH14" {
+            "work/Studio14/逐件配線.stitch"
+        } else if scene == "FINE13" {
             "work/Studio13/01 方向標籤.stitch"
         } else if scene == "CLEAR13" {
             "work/Studio13/03 相鄰筆畫.stitch"
@@ -1261,7 +1278,7 @@ impl Studio {
             }
 
             self.tab = match scene.as_str() {
-                "C" | "RACK13" | "STOP13" => 1,
+                "C" | "RACK13" | "STOP13" | "BATCH14" => 1,
                 "T" | "BRAND" | "RACK9" | "RACK10" | "RACK11" | "SWAP12" => 3,
                 "R" => 4,
                 "E" | "H" => 2,
@@ -1281,7 +1298,8 @@ impl Studio {
                         Some(7),
                     )));
                 }
-                "CLEAR13" => {
+                "CLEAR13" | "BAND14" => {
+                    self.chosen = 0;
                     self.desk.design = 3;
                     self.bench.review = Some(assist::Review::clearance_demo(&self.p));
                 }
@@ -1307,10 +1325,12 @@ impl Studio {
                         },
                     ));
                 }
-                "RACK13" | "STOP13" => {
+                "RACK13" | "STOP13" | "BATCH14" => {
                     let mut d = OrderDialog::new(&self.bench);
                     d.opts.stops = sheet::applique_stops(&self.p.layers);
-                    if scene == "RACK13" {
+                    if scene == "RACK13" || scene == "BATCH14" {
+                        d.opts.split = scene == "BATCH14";
+                        d.opts.rules.fixed = d.opts.split;
                         d.opts.stock = Some(
                             stitch_design::matching::rack(
                                 stitch_design::matching::THREAD_SAMPLE.as_bytes(),
@@ -1630,6 +1650,8 @@ fn flow_follows_every_edit() {
 
 #[derive(Default)]
 pub(super) struct OrderDialog {
+    current: usize,
+    cancel: std::sync::Arc<std::sync::atomic::AtomicBool>,
     pub(super) opts: batch::OrderOptions,
     waiting: Option<std::sync::mpsc::Receiver<Result<batch::OrderPack>>>,
     pack: Option<batch::OrderPack>,
@@ -1692,122 +1714,133 @@ impl Studio {
                     note(ui, "正在核對勾選列與產生工單…");
                     return;
                 }
+                if d.pack.is_some() && ui.button("返回調整配線與步驟").clicked() {
+                    d.pack = None;
+                    d.current = 0;
+                    d.err.clear();
+                }
                 let opts = &mut d.opts;
-                let mut changed = false;
-                card(ui, |ui| {
-                    head(
-                        ui,
-                        &format!(
-                            "勾選 {} 筆 · {}",
-                            self.p.rows.iter().filter(|r| r.selected).count(),
-                            if self.strict {
-                                "異常整批暫停"
-                            } else {
-                                "略過異常"
-                            }
-                        ),
-                    );
-                    acts(ui, |ui| {
-                        if ui.button("讀取機台針位 CSV").clicked()
-                            && let Some(path) =
-                                FileDialog::new().add_filter("CSV", &["csv"]).pick_file()
-                        {
-                            let load = || -> Result<_> {
-                                anyhow::ensure!(
-                                    std::fs::metadata(&path)?.len() <= 64000,
-                                    "針位表過大"
-                                );
-                                rack(&std::fs::read(path)?)
-                            };
-                            d.pack = None;
-                            match load() {
-                                Ok(v) => {
-                                    opts.stock = Some(v);
-                                    changed = true;
-                                }
-                                Err(e) => {
-                                    opts.stock = None;
-                                    d.err = e.to_string();
-                                }
-                            }
-                        }
-                        if opts.stock.is_some() && ui.button("移除針位表").clicked() {
-                            opts.stock = None;
-                            changed = true;
-                        }
-                    });
-                    if let Some(stock) = &opts.stock {
-                        small(
+                if d.pack.is_none() {
+                    let mut changed = false;
+                    card(ui, |ui| {
+                        head(
                             ui,
-                            format!("已裝 {} 支 · 整批共用一套針位，最多 15 支", stock.len()),
+                            &format!(
+                                "勾選 {} 筆 · {}",
+                                self.p.rows.iter().filter(|r| r.selected).count(),
+                                if self.strict {
+                                    "異常整批暫停"
+                                } else {
+                                    "略過異常"
+                                }
+                            ),
                         );
-                        changed |= num(ui, "色差上限", &mut opts.limit, 0., 100., 0.5, "");
                         acts(ui, |ui| {
-                            changed |= switch(ui, &mut opts.rules.material, "同材質").changed();
-                            changed |= switch(ui, &mut opts.rules.weight, "同粗細").changed();
-                            changed |= switch(ui, &mut opts.rules.fixed, "固定原針位").changed();
-                        });
-                    } else {
-                        note(ui, "未讀取針位表時，沿用作品線色與針位。");
-                    }
-                });
-                card(ui, |ui| {
-                    head(ui, "每件停機位置");
-                    acts(ui, |ui| {
-                        if ui.button("依貼布段落帶入").clicked() {
-                            opts.stops = sheet::applique_stops(&self.p.layers);
-                            changed = true;
-                        }
-                        if ui.button("清空步驟").clicked() {
-                            opts.stops.clear();
-                            changed = true;
-                        }
-                    });
-                    let n = self
-                        .p
-                        .schedule(&self.p.layers)
-                        .len()
-                        .saturating_sub(usize::from(!self.p.profile.batch_change));
-                    if n == 0 {
-                        note(ui, "沒有可停機的換色點。");
-                    }
-                    ScrollArea::vertical()
-                        .id_salt("batchStops")
-                        .max_height(3.5 * LINE)
-                        .show_rows(ui, LINE, n, |ui, rows| {
-                            for k in rows {
-                                ui.horizontal(|ui| {
-                                    let i = k + 1;
-                                    let mut on = opts.stops.iter().any(|s| s.0 == i);
-                                    if check(ui, &mut on, &format!("第 {i} 色段後")).changed() {
-                                        opts.stops.retain(|s| s.0 != i);
-                                        if on {
-                                            opts.stops.push((i, 0));
-                                            opts.stops.sort_unstable();
-                                        }
+                            if ui.button("讀取機台針位 CSV").clicked()
+                                && let Some(path) =
+                                    FileDialog::new().add_filter("CSV", &["csv"]).pick_file()
+                            {
+                                let load = || -> Result<_> {
+                                    anyhow::ensure!(
+                                        std::fs::metadata(&path)?.len() <= 64000,
+                                        "針位表過大"
+                                    );
+                                    rack(&std::fs::read(path)?)
+                                };
+                                d.pack = None;
+                                match load() {
+                                    Ok(v) => {
+                                        opts.stock = Some(v);
                                         changed = true;
                                     }
-                                    if let Some((_, action)) =
-                                        opts.stops.iter_mut().find(|s| s.0 == i)
-                                    {
-                                        ComboBox::from_id_salt(("task", i))
-                                            .selected_text(sheet::TASKS[*action].0)
-                                            .show_ui(ui, |ui| {
-                                                for (j, t) in sheet::TASKS.iter().enumerate() {
-                                                    changed |= ui
-                                                        .selectable_value(action, j, t.0)
-                                                        .changed();
-                                                }
-                                            });
+                                    Err(e) => {
+                                        opts.stock = None;
+                                        d.err = e.to_string();
                                     }
-                                });
+                                }
+                            }
+                            if opts.stock.is_some() && ui.button("移除針位表").clicked() {
+                                opts.stock = None;
+                                changed = true;
                             }
                         });
-                    note(ui, "勾選後每件附步驟表。DST 只記錄換色，停機請在面板設定。");
-                });
-                if changed {
-                    d.pack = None;
-                    d.err.clear();
+                        if let Some(stock) = &opts.stock {
+                            small(ui, format!("已裝 {} 支 · 每批最多 15 針", stock.len()));
+                            changed |=
+                                switch(ui, &mut opts.split, "針位不足或衝突時自動分批").changed();
+                            if opts.split {
+                                small(ui, "比較名單順序與同色集中排序，優先減少裝換，再減少批數。");
+                            }
+                            changed |= num(ui, "色差上限", &mut opts.limit, 0., 100., 0.5, "");
+                            acts(ui, |ui| {
+                                changed |= check(ui, &mut opts.rules.material, "同材質").changed();
+                                changed |= check(ui, &mut opts.rules.weight, "同粗細").changed();
+                                changed |= check(ui, &mut opts.rules.fixed, "固定原針位").changed();
+                            });
+                        } else {
+                            note(ui, "未讀取針位表時，沿用作品線色與針位。");
+                        }
+                    });
+                    card(ui, |ui| {
+                        head(ui, "每件停機位置");
+                        acts(ui, |ui| {
+                            if ui.button("依貼布段落帶入").clicked() {
+                                opts.stops = sheet::applique_stops(&self.p.layers);
+                                changed = true;
+                            }
+                            if ui.button("清空步驟").clicked() {
+                                opts.stops.clear();
+                                changed = true;
+                            }
+                        });
+                        let n = self
+                            .p
+                            .schedule(&self.p.layers)
+                            .len()
+                            .saturating_sub(usize::from(!self.p.profile.batch_change));
+                        if n == 0 {
+                            note(ui, "沒有可停機的換色點。");
+                        }
+                        ScrollArea::vertical()
+                            .id_salt("batchStops")
+                            .max_height(3.5 * LINE)
+                            .show_rows(ui, LINE, n, |ui, rows| {
+                                for k in rows {
+                                    ui.horizontal(|ui| {
+                                        let i = k + 1;
+                                        let mut on = opts.stops.iter().any(|s| s.0 == i);
+                                        if check(ui, &mut on, &format!("第 {i} 色段後")).changed()
+                                        {
+                                            opts.stops.retain(|s| s.0 != i);
+                                            if on {
+                                                opts.stops.push((i, 0));
+                                                opts.stops.sort_unstable();
+                                            }
+                                            changed = true;
+                                        }
+                                        if let Some((_, action)) =
+                                            opts.stops.iter_mut().find(|s| s.0 == i)
+                                        {
+                                            ComboBox::from_id_salt(("task", i))
+                                                .selected_text(sheet::TASKS[*action].0)
+                                                .show_ui(ui, |ui| {
+                                                    for (j, t) in sheet::TASKS.iter().enumerate() {
+                                                        changed |= ui
+                                                            .selectable_value(action, j, t.0)
+                                                            .changed();
+                                                    }
+                                                });
+                                        }
+                                    });
+                                }
+                            });
+                        note(ui, "勾選後每件附步驟表。DST 只記錄換色，停機請在面板設定。");
+                    });
+                    if changed {
+                        d.pack = None;
+                        d.current = 0;
+                        d.err.clear();
+                    }
                 }
                 if let Some(p) = &d.pack {
                     card(ui, |ui| {
@@ -1820,13 +1853,98 @@ impl Studio {
                                 if opts.stops.is_empty() { 0 } else { p.count }
                             ),
                         );
-                        if let Some(plan) = &p.plan {
+                        if let Some((base, batches)) = p.original_cost {
+                            let total: usize = p.rounds.iter().map(|r| r.rack.swaps.len()).sum();
                             note(
                                 ui,
-                                format!("整批最少裝換 {} 支 · 含空針位裝線", plan.swaps.len()),
+                                format!(
+                                    "建議 {} 批裝換 {total} 支 · 原順序 {batches} 批裝換 {base} 支",
+                                    p.rounds.len()
+                                ),
+                            );
+                            small(ui, "按批號依序裝線。逐批針位及順序見 Setup/Batches.csv。");
+                        }
+                        if !p.skipped_rows.is_empty() {
+                            ScrollArea::vertical()
+                                .id_salt("failedOrders")
+                                .max_height(2. * LINE)
+                                .show(ui, |ui| {
+                                    for reason in &p.skipped_rows {
+                                        caution(ui, reason);
+                                    }
+                                });
+                        }
+                        if !opts.stops.is_empty() || !p.rounds.is_empty() {
+                            head(ui, "逐件核對 · 點工單查看針位及停機動作");
+                            ScrollArea::vertical()
+                                .id_salt("jobList")
+                                .max_height(4. * LINE)
+                                .show_rows(ui, LINE, p.previews.len(), |ui, rows| {
+                                    for i in rows {
+                                        let job = &p.previews[i];
+                                        let label = format!("{}　名單第 {} 列", job.code, job.line);
+                                        let batch = job
+                                            .round
+                                            .map_or(String::new(), |n| format!("第 {n} 批 · "));
+                                        if item(
+                                            ui,
+                                            None,
+                                            &label,
+                                            &format!("{batch}{} 針", job.stitches),
+                                            d.current == i,
+                                        )
+                                        .clicked()
+                                        {
+                                            d.current = i;
+                                        }
+                                    }
+                                });
+                            let job = &p.previews[d.current];
+                            if !job.stops.is_empty() {
+                                head(
+                                    ui,
+                                    &format!("{} · 面板停機 {} 次", job.code, job.stops.len()),
+                                );
+                                ScrollArea::vertical()
+                                    .id_salt(("jobStops", d.current))
+                                    .max_height(3. * LINE)
+                                    .show(ui, |ui| {
+                                        for stop in &job.stops {
+                                            let next = if stop.needle == 0 {
+                                                "未指定針位".into()
+                                            } else {
+                                                format!("針 {}", stop.needle)
+                                            };
+                                            ui.label(format!(
+                                                "第 {} 色段後 · {} · 累計 {} 針 · 下一支 {next} {}",
+                                                stop.after,
+                                                sheet::TASKS[stop.task].0,
+                                                stop.cumulative,
+                                                stop.rgb
+                                            ));
+                                        }
+                                    });
+                            }
+                        }
+                        let round = p.previews[d.current]
+                            .round
+                            .and_then(|k| p.rounds.get(k - 1));
+                        if let Some(plan) = p.plan.as_ref().or_else(|| round.map(|r| &r.rack)) {
+                            note(
+                                ui,
+                                if let Some(r) = round {
+                                    format!(
+                                        "第 {} 批 · {} 件 · 開批前裝換 {} 支",
+                                        p.previews[d.current].round.unwrap(),
+                                        r.rows.len(),
+                                        plan.swaps.len()
+                                    )
+                                } else {
+                                    format!("整批最少裝換 {} 支 · 含空針位裝線", plan.swaps.len())
+                                },
                             );
                             ScrollArea::vertical()
-                                .id_salt("batchSwaps")
+                                .id_salt(("batchSwaps", p.previews[d.current].round))
                                 .max_height(3. * LINE)
                                 .show(ui, |ui| {
                                     for s in &plan.swaps {
@@ -1862,6 +1980,7 @@ impl Studio {
                         let font = if p.custom { self.font.clone() } else { None };
                         let strict = self.strict;
                         let settings = opts.clone();
+                        let cancel = d.cancel.clone();
                         let (tx, rx) = channel();
                         d.waiting = Some(rx);
                         d.err.clear();
@@ -1870,11 +1989,17 @@ impl Studio {
                                 font.as_deref().unwrap_or(FONT),
                                 strict,
                                 &settings,
-                                |_| Ok(()),
+                                |_| {
+                                    anyhow::ensure!(
+                                        !cancel.load(std::sync::atomic::Ordering::Relaxed),
+                                        "已取消試算"
+                                    );
+                                    Ok(())
+                                },
                             ));
                         });
                     }
-                    small(ui, "工單含姓名，請存至私人資料夾。只產生文件，不更改專案。");
+                    small(ui, "請在面板設定停機。工單含姓名，請存至私人資料夾。");
                 });
             },
         );
@@ -1890,7 +2015,9 @@ impl Studio {
                 Err(e) => d.err = e.to_string(),
             }
         }
-        if !close {
+        if close {
+            d.cancel.store(true, std::sync::atomic::Ordering::Relaxed);
+        } else {
             self.bench.order = Some(d);
         }
         true

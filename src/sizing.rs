@@ -38,6 +38,27 @@ fn turn_angle(d: Vec2, snap: bool) -> f64 {
     (angle / unit).round() * unit
 }
 impl Studio {
+    pub(super) fn fit_radius(&self) -> u8 {
+        self.nav.sizing.radius.unwrap_or(7)
+    }
+    /// Refine a selected comparison result against the unchanged source project.
+    pub(super) fn refine_fit_angle(&mut self, angle: f64) {
+        let ids = self.selected();
+        let state = &mut self.nav.sizing;
+        if state.fit == [0.; 2] {
+            state.fit = self.p.hoop.map(f64::from);
+        }
+        let box_mm = state.fit.map(|n| n - 2. * state.inset);
+        let (middle, radius) = (state.middle, Some(*state.radius.get_or_insert(7)));
+        let (pivot, regenerate, density) =
+            (self.bench.pivot, self.bench.regenerate, self.bench.density);
+        let source = self.p.clone();
+        self.bench.review = Some(assist::Review::compare_angles(move || {
+            source.search_angles(
+                &ids, box_mm, angle, pivot, regenerate, density, middle, radius,
+            )
+        }));
+    }
     fn apply_shape(&mut self, ids: &[usize], scale: [f64; 2], angle: f64, center: bool) {
         if !center && scale == [1., 1.] && angle == 0. {
             return;

@@ -397,9 +397,15 @@ impl Photo {
         );
         for i in 0..4 {
             let [a, b, c] = [q[i], q[(i + 1) % 4], q[(i + 2) % 4]];
+            let turn = (b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0]);
+            let corner = (i + 1) % 4 + 1;
             ensure!(
-                (b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0]) > 0.002,
-                "請依左上、右上、右下、左下圍成凸四邊形，四角不可交叉或過近"
+                turn >= 0.,
+                "請檢查第 {corner} 點，四角須順時針排列，不可交叉或內凹"
+            );
+            ensure!(
+                turn > 0.002,
+                "第 {corner} 點與相鄰兩點過近或接近直線，請拉開間距"
             );
         }
         let w = (pic.width() - 1) as f64;
@@ -710,6 +716,38 @@ pub struct Rethread {
     pub threads: Vec<Spool>,
     pub delta: Vec<f64>,
 }
+fn same_thread(a: &Spool, b: &Spool, rules: RackRules) -> bool {
+    a.rgb == b.rgb
+        && (!rules.material || a.material == b.material)
+        && (!rules.weight || a.weight == b.weight)
+}
+pub(crate) fn rack_requirements(slots: &[Spool], rules: RackRules) -> Result<Vec<&Spool>> {
+    ensure!(slots.iter().all(Spool::valid), "繡線或針位無效");
+    // Pinned threads first, so an unpinned segment of the same thread joins them.
+    let pin = |s: &Spool| if rules.fixed { s.needle as usize } else { 0 };
+    let mut wanted: Vec<&Spool> = Vec::new();
+    for fixed in [true, false] {
+        for s in slots.iter().filter(|s| (pin(s) != 0) == fixed) {
+            if !wanted
+                .iter()
+                .any(|w| same_thread(w, s, rules) && (!fixed || pin(w) == pin(s)))
+            {
+                ensure!(
+                    !fixed || wanted.iter().all(|w| pin(w) != pin(s)),
+                    "針 {} 固定給兩種不同繡線，請先調整原針位",
+                    s.needle
+                );
+                wanted.push(s);
+            }
+        }
+    }
+    let n = wanted.len();
+    ensure!(
+        n <= 15,
+        "共 {n} 種繡線，超過 15 針。請合併相近線色，或按換色分檔。"
+    );
+    Ok(wanted)
+}
 /// Keep as many threaded needles as possible and list the rest to rethread.
 /// Each distinct thread gets its own needle. A needle counts as usable when
 /// it meets the rules and its colour is within the limit.
@@ -734,34 +772,9 @@ pub fn rethread(
         );
         threaded[t.needle as usize] = Some(t);
     }
-    // Pinned threads first, so an unpinned segment of the same thread joins them.
-    let same = |a: &Spool, b: &Spool| {
-        a.rgb == b.rgb
-            && (!rules.material || a.material == b.material)
-            && (!rules.weight || a.weight == b.weight)
-    };
-    let pin = |s: &Spool| if rules.fixed { s.needle as usize } else { 0 };
-    let mut wanted: Vec<&Spool> = Vec::new();
-    for fixed in [true, false] {
-        for s in slots.iter().filter(|s| (pin(s) != 0) == fixed) {
-            if !wanted
-                .iter()
-                .any(|w| same(w, s) && (!fixed || pin(w) == pin(s)))
-            {
-                ensure!(
-                    !fixed || wanted.iter().all(|w| pin(w) != pin(s)),
-                    "針 {} 固定給兩種不同繡線，請先調整原針位",
-                    s.needle
-                );
-                wanted.push(s);
-            }
-        }
-    }
+    let wanted = rack_requirements(slots, rules)?;
     let n = wanted.len();
-    ensure!(
-        n <= 15,
-        "共 {n} 種繡線，超過 15 針。請合併相近線色，或按換色分檔。"
-    );
+    let pin = |s: &Spool| if rules.fixed { s.needle as usize } else { 0 };
     let mut pinned = [false; 16];
     for w in &wanted {
         pinned[pin(w)] = true;
@@ -780,6 +793,7 @@ pub fn rethread(
     cost[0] = 0.;
     let mut back = Vec::with_capacity(n);
     for w in &wanted {
+        let prices: [_; 15] = std::array::from_fn(|i| price(w, i + 1));
         let mut next = vec![f64::INFINITY; full];
         let mut from = vec![0u8; full];
         for mask in (0..full).filter(|&m| cost[m].is_finite()) {
@@ -790,7 +804,7 @@ pub fn rethread(
             for needle in 1..=15 {
                 let bit = 1 << (needle - 1);
                 if mask & bit == 0
-                    && let Some(d) = price(w, needle)
+                    && let Some(d) = prices[needle - 1]
                     && cost[mask] + d < next[mask | bit]
                 {
                     next[mask | bit] = cost[mask] + d;
@@ -849,7 +863,7 @@ pub fn rethread(
     for s in slots {
         let i = wanted
             .iter()
-            .position(|w| same(w, s) && (pin(s) == 0 || pin(w) == pin(s)))
+            .position(|w| same_thread(w, s, rules) && (pin(s) == 0 || pin(w) == pin(s)))
             .context("色段對應有誤")?;
         let t = rack
             .iter()

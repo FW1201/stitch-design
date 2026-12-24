@@ -1998,7 +1998,13 @@ impl eframe::App for Studio {
                     let inner = full.shrink(12.);
                     let mut view = ui.new_child(UiBuilder::new().id_salt("view").max_rect(inner));
                     self.row_view = Some((i, vec![]));
-                    self.canvas(&mut view, &data);
+                    let mut inks = self.p.schedule(&self.p.layers);
+                    if let Some(row) = self.p.rows.get(i)
+                        && let Ok(Some(t)) = self.p.name_thread(row)
+                    {
+                        inks.push(t);
+                    }
+                    self.canvas_with_ink(&mut view, &data, Some(&inks));
                     ui.allocate_rect(full, Sense::hover());
                 });
             self.row_view = open.then_some((i, data));

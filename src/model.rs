@@ -419,6 +419,8 @@ pub fn combine(layers: &[Layer]) -> Result<Vec<Point>> {
 }
 #[derive(Clone, Serialize, Deserialize, PartialEq, Default)]
 pub struct Row {
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub name_rgb: String,
     #[serde(default)]
     pub layout: Option<Style>,
     #[serde(default)]

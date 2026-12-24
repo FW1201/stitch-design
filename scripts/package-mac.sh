@@ -1,6 +1,7 @@
 #!/bin/bash
 set -euo pipefail
-APP='dist/Stitch Design.app'
+OUT="${STITCH_MAC_DIST:-dist}"
+APP="$OUT/Stitch Design.app"
 mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
 cp target/release/stitch-design "$APP/Contents/MacOS/StitchDesign"
 cp -R LICENSE licenses README.md "$APP/Contents/Resources/"
@@ -12,11 +13,11 @@ cat > "$APP/Contents/Info.plist" <<'PLIST'
 <key>CFBundleExecutable</key><string>StitchDesign</string>
 <key>CFBundleIdentifier</key><string>io.github.fw1201.stitchdesign</string>
 <key>CFBundlePackageType</key><string>APPL</string>
-<key>CFBundleShortVersionString</key><string>0.13.0</string>
-<key>CFBundleVersion</key><string>13</string>
+<key>CFBundleShortVersionString</key><string>0.14.0</string>
+<key>CFBundleVersion</key><string>14</string>
 <key>NSHighResolutionCapable</key><true/>
 </dict></plist>
 PLIST
 codesign --force --sign - "$APP"
 codesign --verify --deep --strict "$APP"
-ditto -c -k --keepParent "$APP" dist/Stitch-Design-macOS.zip
+ditto -c -k --keepParent "$APP" "$OUT/Stitch-Design-macOS.zip"

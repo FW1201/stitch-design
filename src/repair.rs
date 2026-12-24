@@ -550,7 +550,7 @@ pub fn close_columns(
         let mut b = [i32::MAX, i32::MIN, i32::MAX, i32::MIN];
         for p in &points[r.clone()] {
             ensure!(
-                p.op == Kind::Sew && p.x.unsigned_abs() <= 99999 && p.y.unsigned_abs() <= 99999,
+                p.op == Kind::Sew && p.x.unsigned_abs() <= 109999 && p.y.unsigned_abs() <= 109999,
                 "請僅檢查連續落針"
             );
             b = [b[0].min(p.x), b[1].max(p.x), b[2].min(p.y), b[3].max(p.y)];
@@ -608,4 +608,77 @@ pub fn close_columns(
     }
     result.sort_by_key(|v| (v.0, v.1));
     Ok(result)
+}
+
+/// References use original instruction numbers, even after a width-only preview.
+#[derive(Debug)]
+pub struct Neighbor {
+    pub layer: usize,
+    pub column: usize,
+    pub range: Range<usize>,
+}
+#[derive(Debug, Default)]
+pub struct Clearance {
+    /// First index is local. Second indexes local columns followed by neighbors.
+    pub pairs: Vec<(usize, usize, f64)>,
+    pub neighbors: Vec<Neighbor>,
+}
+impl Project {
+    pub fn column_clearance(
+        &self,
+        id: usize,
+        original: &[Range<usize>],
+        selected: &[bool],
+    ) -> Result<Clearance> {
+        let edited = self.layers.get(id).context("找不到試算物件")?;
+        ensure!(original.len() == selected.len(), "選取段數有誤");
+        let mut points = Vec::new();
+        let mut runs = Vec::new();
+        let mut neighbors = Vec::new();
+        let mut scanned = 0usize;
+        for (i, layer) in std::iter::once((id, edited)).chain(
+            self.layers
+                .iter()
+                .enumerate()
+                .filter(|(i, l)| *i != id && !l.hidden),
+        ) {
+            scanned += layer.points.len();
+            ensure!(scanned <= 2_000_000, "可見物件針數過多，請分批核對");
+            ensure!(
+                layer.x.unsigned_abs() <= 10000 && layer.y.unsigned_abs() <= 10000,
+                "物件座標無效"
+            );
+            let found;
+            let spans = if i == id {
+                original
+            } else {
+                found = candidates(&layer.points);
+                &found
+            };
+            for (column, r) in spans.iter().enumerate() {
+                let start = points.len();
+                for pt in layer.points.get(r.clone()).context("包針範圍有誤")? {
+                    ensure!(
+                        pt.x.unsigned_abs() <= 99999 && pt.y.unsigned_abs() <= 99999,
+                        "針位座標無效"
+                    );
+                    points.push(Point::new(pt.x + layer.x, pt.y + layer.y, pt.op));
+                }
+                runs.push(start..points.len());
+                if i != id {
+                    neighbors.push(Neighbor {
+                        layer: i,
+                        column,
+                        range: r.clone(),
+                    });
+                }
+            }
+        }
+        let mut flags = selected.to_vec();
+        flags.resize(runs.len(), false);
+        Ok(Clearance {
+            pairs: close_columns(&points, &runs, &flags)?,
+            neighbors,
+        })
+    }
 }
