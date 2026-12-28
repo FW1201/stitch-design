@@ -102,7 +102,7 @@ impl Job {
 }
 
 impl Job {
-    pub fn proofs(p: Project, font: Option<Vec<u8>>, strict: bool, path: PathBuf) -> Self {
+    pub fn proofs(p: Project, font: Option<Vec<u8>>, strict: bool, picked: PathBuf) -> Self {
         let cancel = Arc::new(AtomicBool::new(false));
         let flag = cancel.clone();
         let (tx, rx) = channel();
@@ -115,7 +115,7 @@ impl Job {
                 })
                 .and_then(|(data, n, bad)| {
                     ensure!(!flag.load(Ordering::Relaxed), "已取消樣張");
-                    crate::transfer::save_new(&path, &data)?;
+                    crate::transfer::save_picked(&picked, "zip", &data)?;
                     Ok(format!("已另存 {n} 份樣張，略過 {bad} 筆。送出進度不變。"))
                 });
             let _ = tx.send(Update::Finished(

@@ -1043,7 +1043,14 @@ impl Studio {
         match data {
             Ok(bytes) => {
                 if let Some(path) = FileDialog::new().set_file_name(name).save_file() {
-                    self.notify(save_new(&path, &bytes), "已另存本機資料，請妥善保存")
+                    let ext = std::path::Path::new(name)
+                        .extension()
+                        .and_then(|e| e.to_str())
+                        .unwrap_or("dat");
+                    self.notify(
+                        save_picked(&path, ext, &bytes),
+                        "已另存本機資料，請妥善保存",
+                    )
                 }
             }
             Err(e) => self.status = Status::fail(e.to_string()),

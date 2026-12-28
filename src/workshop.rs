@@ -855,7 +855,7 @@ impl Studio {
                     None
                 },
                 self.strict,
-                p.with_extension("zip"),
+                p,
             ));
             self.status = "正在產生逐件樣張".into()
         }

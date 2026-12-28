@@ -21,7 +21,7 @@ use stitch_design::{
     batch,
     dst::*,
     model::*,
-    transfer::{Folder, Transport, save_new},
+    transfer::{Folder, Transport, save_new, save_picked, target},
 };
 use stitch_design::{production::*, sheet};
 const CYAN: Color32 = Color32::from_rgb(0, 212, 255);
@@ -143,6 +143,8 @@ struct Studio {
     revision: u64,
     ctl: Controls,
     p: Project,
+    /// The work as last saved or opened, to tell whether closing loses anything.
+    saved: Option<Project>,
     text: String,
     code: String,
     font: Option<Vec<u8>>,
@@ -177,6 +179,7 @@ impl Studio {
         let trial = vec![];
         Self {
             p,
+            saved: None,
             nav: Default::default(),
             desk: Desk::default(),
             bench: Default::default(),
@@ -311,12 +314,34 @@ impl Studio {
     fn save(&mut self, template: bool) {
         let suffix = if template { "stitchtemplate" } else { "stitch" };
         if let Some(path) = FileDialog::new()
+            .add_filter(if template { "範本" } else { "作品" }, &[suffix])
             .set_file_name(format!("Design.{suffix}"))
             .save_file()
         {
-            let r = self.p.save(&path.with_extension(suffix), template);
-            self.notify(r, "已另存新檔。範本只包含參數與已標記的共用圖案。")
+            self.save_to(&path, template)
         }
+    }
+    fn save_to(&mut self, picked: &std::path::Path, template: bool) {
+        let suffix = if template { "stitchtemplate" } else { "stitch" };
+        let r = self
+            .p
+            .package(template)
+            .and_then(|data| save_picked(picked, suffix, &data));
+        if r.is_ok() && !template {
+            self.saved = Some(self.p.clone());
+        }
+        self.notify(
+            r,
+            if template {
+                "已另存範本，只包含參數與已標記的共用圖案。"
+            } else {
+                "已儲存作品"
+            },
+        )
+    }
+    fn unsaved(&self) -> bool {
+        (!self.p.layers.is_empty() || !self.p.rows.is_empty())
+            && self.saved.as_ref() != Some(&self.p)
     }
     fn top(&mut self, ctx: &eg::Context) {
         let idle = self.bench.review.is_none() && self.bench.comparison.is_none();
@@ -472,6 +497,7 @@ impl Studio {
         if command == 1 {
             self.checkpoint();
             self.p = Project::default();
+            self.saved = None;
             self.bench = Default::default();
             self.desk = Desk {
                 chart: std::mem::take(&mut self.desk.chart),
@@ -534,6 +560,7 @@ impl Studio {
                         ..Desk::default()
                     };
                     self.p.sync_colors();
+                    self.saved = Some(self.p.clone());
                     self.text.clear();
                     self.ctl.query.clear();
                     self.ctl.filter = 0;
@@ -809,7 +836,7 @@ impl Studio {
                     if let Some(path) = FileDialog::new().set_file_name("My.stitchfont").save_file()
                     {
                         self.notify(
-                            save_new(&path.with_extension("stitchfont"), &data),
+                            save_picked(&path, "stitchfont", &data),
                             "已建立針跡字庫，請由外加字型載入",
                         )
                     }
@@ -1847,11 +1874,74 @@ fn status_keeps_message_and_tone() {
     assert_eq!(&*app.status, "操作未完成 · 唯讀");
     assert_eq!(app.status.tone, Tone::Fail);
 }
+#[test]
+fn closing_asks_only_about_unsaved_work() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("校服v1.2.stitch");
+    let mut app = Studio::new();
+    assert!(!app.unsaved());
+    app.text = "山".into();
+    app.add_text();
+    app.p.sync_colors();
+    assert!(app.unsaved());
+    app.save_to(&path, true);
+    assert!(app.unsaved(), "a template does not hold the work");
+    app.save_to(&path, false);
+    assert!(!app.unsaved(), "{}", &*app.status);
+    app.p.layers[0].x += 10;
+    assert!(app.unsaved());
+    // Same confirmed name again, as after answering "replace" in the dialog.
+    app.save_to(&path, false);
+    assert_eq!(app.status.tone, Tone::Done);
+    assert!(Project::load(&path).unwrap() == app.p);
+    app.p.sync_colors();
+    assert!(!app.unsaved());
+}
+#[test]
+fn checks_keep_undo_and_deliveries_clear_it() {
+    let dir = tempfile::tempdir().unwrap();
+    let out = dir.path().join("usb");
+    std::fs::create_dir(&out).unwrap();
+    let mut app = Studio::new();
+    app.checkpoint();
+    app.p.rows = vec![Row {
+        code: "A01".into(),
+        name: "山".into(),
+        selected: true,
+        ..Default::default()
+    }];
+    app.redo.push(app.p.clone());
+    let ctx = eg::Context::default();
+    setup(&ctx);
+    let run = |app: &mut Studio, output| {
+        app.ctl.job = Some(Job::start(app.p.clone(), None, true, output));
+        for _ in 0..1000 {
+            let _ = ctx.run(Default::default(), |ctx| {
+                app.busy(ctx);
+            });
+            if app.ctl.job.is_none() {
+                return;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+        panic!("job did not finish");
+    };
+    run(&mut app, None);
+    assert_eq!(
+        (app.history.len(), app.redo.len()),
+        (1, 1),
+        "{}",
+        &*app.status
+    );
+    run(&mut app, Some((out, dir.path().join("progress.stitch"))));
+    assert!(app.p.rows[0].done, "{}", &*app.status);
+    assert!(app.history.is_empty() && app.redo.is_empty());
+}
 impl eframe::App for Studio {
     fn update(&mut self, ctx: &eg::Context, _: &mut eframe::Frame) {
         if ctx.input(|i| i.viewport().close_requested())
             && !self.ctl.allow_close
-            && (!self.p.layers.is_empty() || !self.p.rows.is_empty() || self.ctl.job.is_some())
+            && (self.ctl.job.is_some() || self.unsaved())
         {
             ctx.send_viewport_cmd(ViewportCommand::CancelClose);
             self.ctl.close = true;

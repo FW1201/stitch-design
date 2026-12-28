@@ -58,7 +58,10 @@ fn main() -> Result<()> {
     let archive =
         stitch_design::migration::paired(&[source, root.join("BANDS08.DST")], Some(&table))?;
     let zip = zip::ZipArchive::new(std::io::Cursor::new(archive))?;
-    assert!(zip.file_names().any(|s| s.ends_with(".stitch")));
+    assert!(
+        zip.file_names()
+            .any(|s| s.is_ok_and(|s| s.ends_with(".stitch")))
+    );
     p.layers.clear();
     for i in 0..4 {
         let mut l = Line {

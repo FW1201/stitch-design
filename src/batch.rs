@@ -292,6 +292,9 @@ impl Project {
 }
 
 pub fn report(rows: &[Row], path: &Path) -> Result<()> {
+    crate::transfer::save_new(path, &report_data(rows)?)
+}
+pub fn report_data(rows: &[Row]) -> Result<Vec<u8>> {
     let mut w = csv::Writer::from_writer(vec![0xef, 0xbb, 0xbf]);
     let has_colors = rows.iter().any(|r| !r.name_rgb.is_empty());
     let mut headers = vec!["列", "代碼", "姓名", "編號", "狀態", "預檢"];
@@ -320,7 +323,7 @@ pub fn report(rows: &[Row], path: &Path) -> Result<()> {
         }
         w.write_record(record)?;
     }
-    crate::transfer::save_new(path, &w.into_inner()?)
+    Ok(w.into_inner()?)
 }
 
 impl Project {

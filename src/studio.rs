@@ -710,7 +710,7 @@ impl Studio {
             else {
                 return;
             };
-            Some((dir, path.with_extension("stitch")))
+            Some((dir, target(&path, "stitch").0))
         } else {
             None
         };
@@ -747,7 +747,15 @@ impl Studio {
                     .into();
                 }
                 Ok(Update::Finished(p, t)) => {
+                    // Undoing past a delivery would mark sent rows as unsent.
+                    // Checks and proofs deliver nothing, so their undo steps stay.
+                    let sent = p.rows.len() != self.p.rows.len()
+                        || p.rows
+                            .iter()
+                            .zip(&self.p.rows)
+                            .any(|(a, b)| a.done != b.done);
                     self.p = *p;
+                    self.pending = None;
                     self.status = t.into();
                     self.status.tone = if self.status.starts_with("批次停止") {
                         Tone::Fail
@@ -760,8 +768,10 @@ impl Studio {
                     self.bench.proof = false;
                     self.ctl.job = None;
                     self.ctl.review = false;
-                    self.history.clear();
-                    self.redo.clear();
+                    if sent {
+                        self.history.clear();
+                        self.redo.clear();
+                    }
                     return false;
                 }
                 Err(std::sync::mpsc::TryRecvError::Empty) => break,
@@ -864,10 +874,8 @@ impl Studio {
         if ui.button("另存本機檢查表").clicked()
             && let Some(p) = FileDialog::new().set_file_name("Report.csv").save_file()
         {
-            self.notify(
-                batch::report(&self.p.rows, &p.with_extension("csv")),
-                "已儲存，請妥善保管個資",
-            )
+            let saved = batch::report_data(&self.p.rows).and_then(|v| save_picked(&p, "csv", &v));
+            self.notify(saved, "已儲存，請妥善保管個資")
         }
     }
     /// The name that was tried last, drawn at hoop size.
@@ -2128,7 +2136,7 @@ impl Studio {
             && let Some(pack) = &d.pack
             && let Some(path) = FileDialog::new().set_file_name("Orders.zip").save_file()
         {
-            match save_new(&path.with_extension("zip"), &pack.zip) {
+            match save_picked(&path, "zip", &pack.zip) {
                 Ok(()) => {
                     self.status = "已另存整批工單".into();
                     return true;
