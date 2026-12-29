@@ -39,7 +39,7 @@ cargo run --locked --example tryout
 
 ## 打包與復原
 
-在 macOS 安裝兩個 Apple 目標後可執行 `bash scripts/universal.sh`。Windows x64 由 Actions 的 Windows 發行檔解壓至 `dist/windows`，以 NSIS 3 在根目錄執行 `makensis -INPUTCHARSET UTF8 scripts/windows.nsi`。安裝器針對目前使用者，無需授權鎖。保留既有軟體、原始繡檔與專案副本。移除試驗版時不要刪除作品資料夾，若需復原，回到原有軟體開啟原版副本。
+在 macOS 安裝兩個 Apple 目標後可執行 `bash scripts/universal.sh`。Windows x64 安裝 NSIS 3 後在專案根目錄以 PowerShell 執行 `./scripts/package-windows.ps1`。兩端皆從 Cargo.toml 取得版本，安裝包放在 `dist/<版本>/`，請勿使用 dist 根目錄的舊檔。安裝器針對目前使用者，無需授權鎖。保留既有軟體、原始繡檔與專案副本。移除試驗版時不要刪除作品資料夾，若需復原，回到原有軟體開啟原版副本。
 
 ## 實機驗收
 

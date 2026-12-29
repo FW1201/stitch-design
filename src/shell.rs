@@ -1,10 +1,31 @@
 //! Shared desktop navigation. Keep panel and guide state outside the project.
 use super::*;
+pub(super) fn brand_icon(ui: &Ui) -> eg::Image<'static> {
+    let id = Id::new("stitch-design-icon");
+    let texture = ui
+        .ctx()
+        .data(|d| d.get_temp::<TextureHandle>(id))
+        .unwrap_or_else(|| {
+            let icon = eframe::icon_data::from_png_bytes(include_bytes!(
+                "../assets/brand/StitchDesign-256.png"
+            ))
+            .expect("embedded application icon");
+            let image = ColorImage::from_rgba_unmultiplied(
+                [icon.width as usize, icon.height as usize],
+                &icon.rgba,
+            );
+            let texture = ui
+                .ctx()
+                .load_texture("Stitch Design", image, TextureOptions::LINEAR);
+            ui.ctx().data_mut(|d| d.insert_temp(id, texture.clone()));
+            texture
+        });
+    eg::Image::new((texture.id(), Vec2::splat(28.)))
+}
 pub(super) fn svg(ui: &Ui, name: &str, size: f32, col: Color32) -> eg::Image<'static> {
     let id = Id::new(("svg", name));
     let handle=ui.ctx().data(|d|d.get_temp::<TextureHandle>(id)).unwrap_or_else(||{
         let path=match name{
-            "logo"=>"M3 19 16 3a3 3 0 0 1 4 4L3 19Zm13-11 2-2M2 22c5-5 9-2 14-3 5-1 5-6 2-7",
             "text"=>"M4 7V4h16v3M12 4v16m-4 0h8",
             "thread"=>"M5 4h14M5 20h14M7 4v16M17 4v16M7 10l10-4M7 14l10-4M7 18l10-4m0 2q6-1 5 5",
             "layers"=>"m2 8 10-5 10 5-10 5L2 8Zm0 4 10 5 10-5M2 16l10 5 10-5",
@@ -67,14 +88,24 @@ pub(super) fn symbol(ui: &mut Ui, name: &str, label: &str) -> Response {
     let button = Button::image(svg(ui, name, 19., ink(ui)))
         .frame_when_inactive(false)
         .min_size(vec2(34., 34.));
-    ui.scope(|ui| {
-        ui.spacing_mut().button_padding = vec2(7., 7.);
-        ui.add(button)
-    })
-    .inner
-    .on_hover_text(label)
-    .on_disabled_hover_text(label)
-    .on_hover_cursor(CursorIcon::PointingHand)
+    let res = ui
+        .scope(|ui| {
+            ui.spacing_mut().button_padding = vec2(7., 7.);
+            ui.add(button)
+        })
+        .inner;
+    res.widget_info(|| WidgetInfo::labeled(WidgetType::Button, res.enabled(), label));
+    if res.has_focus() {
+        ui.painter().rect_stroke(
+            res.rect,
+            7,
+            Stroke::new(1.5_f32, accent(ui)),
+            StrokeKind::Inside,
+        );
+    }
+    res.on_hover_text(label)
+        .on_disabled_hover_text(label)
+        .on_hover_cursor(CursorIcon::PointingHand)
 }
 /// The name of a shortcut on this system.
 pub(super) fn keys(key: &str) -> String {
@@ -101,23 +132,19 @@ impl Studio {
         ctx.set_visuals(visuals(mode == 2));
     }
     pub(super) fn switch_page(&mut self, tab: usize, design: Option<usize>) {
+        if self.guard_draft() {
+            return;
+        }
+        self.work.inspect_slot = (self.tab == 3 && tab == 2).then_some(self.desk.slot);
+        self.work.return_at = None;
         if tab == 3 && self.tab != 3 {
             self.desk.slot = self.slot_of(self.chosen);
         }
         if tab == 4 && self.tab != 4 {
             self.nav.connections = self.nav.guide;
         }
-        if tab == 0
-            && design == Some(0)
-            && self.text.is_empty()
-            && let Some((t, style)) = self
-                .p
-                .layers
-                .get(self.chosen)
-                .and_then(|l| l.recipe.as_ref())
-        {
-            self.text = t.clone();
-            self.p.style = style.clone();
+        if tab == 0 && design == Some(0) {
+            self.sync_editor();
         }
         self.ctl.preview = None;
         self.ctl.review = false;
@@ -138,7 +165,7 @@ impl Studio {
             return;
         }
         SidePanel::left("tools")
-            .exact_width(76.)
+            .exact_width(workspace::TOOLS)
             .resizable(false)
             .frame(bar(ctx, 7, 8))
             .show(ctx, |ui| {
@@ -175,6 +202,16 @@ impl Studio {
                     let back = if selected { l.soft } else { l.card };
                     let over = if selected { l.soft } else { l.field };
                     ui.painter().rect_filled(r, 8, back.lerp_to_gamma(over, t));
+                    if selected {
+                        ui.painter().rect_filled(
+                            Rect::from_center_size(
+                                pos2(r.left() + 2., r.center().y),
+                                vec2(3., 24.),
+                            ),
+                            2,
+                            l.key,
+                        );
+                    }
                     svg(ui, name, 23., fg).paint_at(
                         ui,
                         Rect::from_center_size(r.center() - vec2(0., 10.), Vec2::splat(23.)),
@@ -202,6 +239,9 @@ impl Studio {
                         .on_hover_cursor(CursorIcon::PointingHand)
                         .clicked()
                     {
+                        if self.guard_draft() {
+                            continue;
+                        }
                         if tab == 1 {
                             self.nav.guide = false;
                         }
@@ -269,7 +309,9 @@ impl Studio {
                     ][step],
                 );
             });
-        if let Some(next) = go {
+        if let Some(next) = go
+            && !self.guard_draft()
+        {
             if next > 0 && self.p.layers.is_empty() {
                 self.status = Status::hint("請先加入文字或匯入圖案，範例預覽不會輸出。");
             } else if next == 4 {

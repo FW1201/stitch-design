@@ -74,9 +74,31 @@ impl Studio {
             .clicked()
             || key
         {
+            if self.work.draft {
+                self.work.ask_draft = true;
+                return;
+            }
             nav.open = true;
             nav.request = true;
             nav.query.clear();
+        }
+        if workspace::LayoutPlan::new(ui.ctx().content_rect().width()).can_pin
+            && self.tab == 0
+            && !self.ctl.review
+            && symbol(
+                ui,
+                "layers",
+                if self.work.pinned {
+                    "收合物件清單"
+                } else {
+                    "釘選物件清單"
+                },
+            )
+            .clicked()
+        {
+            self.work.pinned = !self.work.pinned;
+            nav.files = false;
+            nav.focus = false;
         }
         if !self.ctl.review
             && self.tab == 0
@@ -112,15 +134,16 @@ impl Studio {
                         response.request_focus()
                     }
                     let q = self.nav.query.trim().to_lowercase();
+                    let terms: Vec<_> = q.split_whitespace().collect();
                     let hits: Vec<_> = ENTRIES
                         .iter()
                         .filter(|e| {
-                            format!(
+                            let text = format!(
                                 "{:03} {} {} {} {} {} {}",
                                 e.id, e.flow, e.area, e.title, e.route, e.state, e.detail
                             )
-                            .to_lowercase()
-                            .contains(&q)
+                            .to_lowercase();
+                            terms.iter().all(|t| text.contains(t))
                         })
                         .collect();
                     small(
@@ -179,7 +202,7 @@ impl Studio {
             if e.kind != "info" {
                 self.nav.focus = false;
                 self.nav.guide = false;
-                self.nav.files = matches!(e.id,10..=14|27|32..=33|38|109|114);
+                self.nav.files = matches!(e.id,10..=14 | 27 | 32..=33 | 38 | 109 | 114 | 120);
                 self.nav.records = matches!(e.id, 67 | 68);
                 self.nav.connections = matches!(e.id, 61..=66);
                 self.nav.hand = None;
@@ -190,6 +213,8 @@ impl Studio {
                     "line" => 4,
                     "edit" => 2,
                     "batch" => 1,
+                    // Fonts can be compared for one text or for the whole name list.
+                    _ if e.id == 119 && self.tab == 1 && !self.p.rows.is_empty() => 1,
                     "review" if self.tab == 1 && matches!(e.id, 91..=97 | 106 | 107) => 1,
                     _ => 0,
                 };
@@ -212,15 +237,41 @@ impl Studio {
                 if e.kind == "info" { e.detail } else { e.route }
             )
             .into();
+            self.launch(e.id);
+        }
+    }
+    /// Features with their own window open directly from the finder.
+    fn launch(&mut self, id: u16) {
+        match id {
+            117 => self.library.show(None),
+            118 => self.work.proof.gallery = true,
+            119 => {
+                if self.tab == 0 {
+                    self.sync_editor();
+                }
+                self.start_font_book();
+            }
+            121..=124 => {
+                self.work.render.open = true;
+                self.work.render.mode = match id {
+                    121 => 1,
+                    123 => 3,
+                    _ => 2,
+                };
+            }
+            125 => self.quote.open = true,
+            126 => self.nest.open = true,
+            127 => self.library.about = true,
+            _ => {}
         }
     }
 }
 #[test]
 fn covers_every_feature() {
-    assert_eq!(ENTRIES.len(), 116);
+    assert_eq!(ENTRIES.len(), 128);
     let mut ids = ENTRIES.iter().map(|e| e.id).collect::<Vec<_>>();
     ids.sort();
-    assert_eq!(ids, (1..=116).collect::<Vec<_>>());
+    assert_eq!(ids, (1..=128).collect::<Vec<_>>());
     for e in ENTRIES.iter() {
         assert!(!e.title.is_empty() && !e.route.is_empty() && !e.state.is_empty());
     }

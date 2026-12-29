@@ -1,11 +1,12 @@
 [package]
 name = "stitch-design"
-version = "0.15.1"
+version = "0.18.0"
 edition = "2024"
 rust-version = "1.95"
 license = "GPL-3.0-only"
 default-run = "stitch-design"
 [dependencies]
+gif = {version = "0.14.2", default-features=false, features=["std"]}
 resvg = { version="0.50",default-features=false, features=["text","raster-images"] }
 data-url = "0.3"
 roxmltree = { version="0.21",default-features=false }

@@ -105,14 +105,14 @@ impl Default for Bench {
     }
 }
 impl Studio {
-    pub(super) fn copy_set(&mut self, cut: bool) {
+    pub(super) fn copy_set(&mut self, cut: bool) -> bool {
         let ids = self.selected();
         if ids.is_empty() {
-            return;
+            return false;
         }
         if cut && ids.iter().any(|&i| self.p.layers[i].locked) {
             self.status = Status::hint("選取範圍含鎖定物件，未剪下");
-            return;
+            return false;
         }
         self.p.sync_colors();
         self.clipboard = ids.iter().map(|&i| self.p.layers[i].clone()).collect();
@@ -129,7 +129,8 @@ impl Studio {
             "{} {} 件，可跨作品貼上",
             if cut { "已剪下" } else { "已複製" },
             ids.len()
-        ))
+        ));
+        true
     }
     pub(super) fn paste_set(&mut self) {
         if self.clipboard.is_empty() {

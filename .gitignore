@@ -21,3 +21,5 @@
 __pycache__/
 !/assets/NotoSansTC-Regular.otf
 *.stitchfont
+!/assets/examples/hills.stitch
+!/assets/examples/batch.stitch

@@ -2,8 +2,10 @@ Unicode true
 RequestExecutionLevel user
 SetCompressor /SOLID lzma
 !include "MUI2.nsh"
+!define MUI_ICON "../assets/brand/StitchDesign.ico"
+!define MUI_UNICON "../assets/brand/StitchDesign.ico"
 Name "Stitch Design 試繡版"
-OutFile "../dist/Stitch-Design-Windows-x64-Setup.exe"
+OutFile "../dist/${VERSION}/Stitch-Design-Windows-x64-Setup.exe"
 InstallDir "$LOCALAPPDATA\Programs\Stitch Design"
 !define UNKEY "Software\Microsoft\Windows\CurrentVersion\Uninstall\StitchDesign"
 !insertmacro MUI_PAGE_WELCOME
@@ -17,7 +19,7 @@ InstallDir "$LOCALAPPDATA\Programs\Stitch Design"
 Section "Stitch Design"
   SetShellVarContext current
   SetOutPath "$INSTDIR"
-  File "../dist/windows/stitch-design.exe"
+  File "../dist/${VERSION}/windows/stitch-design.exe"
   File "../README.md"
   File "../LICENSE"
   SetOutPath "$INSTDIR\licenses"
@@ -29,7 +31,7 @@ Section "Stitch Design"
   WriteUninstaller "$INSTDIR\Uninstall.exe"
   CreateShortcut "$SMPROGRAMS\Stitch Design.lnk" "$INSTDIR\stitch-design.exe"
   WriteRegStr HKCU "${UNKEY}" "DisplayName" "Stitch Design 試繡版"
-  WriteRegStr HKCU "${UNKEY}" "DisplayVersion" "0.15.1"
+  WriteRegStr HKCU "${UNKEY}" "DisplayVersion" "${VERSION}"
   WriteRegStr HKCU "${UNKEY}" "DisplayIcon" "$INSTDIR\stitch-design.exe"
   WriteRegStr HKCU "${UNKEY}" "UninstallString" '"$INSTDIR\Uninstall.exe"'
 SectionEnd

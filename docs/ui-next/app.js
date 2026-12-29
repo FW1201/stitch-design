@@ -242,7 +242,7 @@ function review() {
  <p>僅示範字寬、選列和針位檢查。沒有產生 DST，也不會寫入 USB。</p>`;
 }
 function gallery() {
-  return `<div class="overview"><div class="inline"><div class="brand">${icon("logo")} Stitch Design</div>${btn("map", "系統架構 · 116 項", "list", "border")}</div><small>工作區設計提案　 /　 01 — 05</small><h1>同一件繡樣，五種工作方式</h1><p>點選預覽即可操作。從左上角切換版本，保留本次修改。重新整理後復原範例。</p><div class="tiles">${Object.entries(
+  return `<div class="overview"><div class="inline"><div class="brand">${icon("logo")} Stitch Design</div>${btn("map", `系統架構 · ${features.length} 項`, "list", "border")}</div><small>工作區設計提案　 /　 01 — 05</small><h1>同一件繡樣，五種工作方式</h1><p>點選預覽即可操作。從左上角切換版本，保留本次修改。重新整理後復原範例。</p><div class="tiles">${Object.entries(
     versions,
   )
     .map(
@@ -347,14 +347,12 @@ function results() {
     groups
       .map(([id, area, title, _, kind, modules, input, action, fail]) => {
         if (cat && area !== cat) return "";
+        const terms = query.toLowerCase().trim().split(/\s+/);
         let hits = features.filter(
           (f) =>
             f[0] === id &&
             (!level || f[5] === level) &&
-            [area, title, ...f.slice(1)]
-              .join(" ")
-              .toLowerCase()
-              .includes(query.trim().toLowerCase()),
+            terms.every((term) => [area, title, ...f.slice(1)].join(" ").toLowerCase().includes(term)),
         );
         total += hits.length;
         if (!hits.length) return "";
@@ -371,7 +369,7 @@ function results() {
     groupCount +
     " 組　·　" +
     total +
-    " / 116 項　" +
+    ` / ${features.length} 項　` +
     btn("clear", "清除篩選") +
     btn("expand", "全部展開") +
     btn("collapse", "全部收合");

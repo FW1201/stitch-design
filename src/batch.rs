@@ -147,6 +147,24 @@ impl Project {
         let (layers, note) = self.row_layers(row, font)?;
         self.bake_row(row, &layers, note)
     }
+    /// Materialize the *editable* layers used by a single work order. Do not
+    /// copy the rest of the roster or its progress into the individual file.
+    pub fn individual_design(&self, row: &Row, font: &[u8]) -> Result<Project> {
+        let (layers, _) = self.row_layers(row, font)?;
+        let mut design = Project {
+            profile: self.profile.clone(),
+            style: row.layout.as_ref().unwrap_or(&self.style).clone(),
+            threads: self.threads.clone(),
+            layers,
+            external_font: self.external_font,
+            custom: self.custom,
+            hoop: self.hoop,
+            trim: self.trim,
+            ..Default::default()
+        };
+        design.sync_colors();
+        Ok(design)
+    }
     fn row_layers(&self, row: &Row, font: &[u8]) -> Result<(Vec<Layer>, String)> {
         ensure!(!row.hold, "請確認原始資料與前導零");
         ensure!(valid_code(&row.code), "代碼須為 1–8 碼大寫英數");

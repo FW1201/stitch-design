@@ -474,6 +474,12 @@ impl Project {
     pub fn save(&self, path: &Path, template: bool) -> Result<()> {
         crate::transfer::save_new(path, &self.package(template)?)
     }
+    /// Verify that the reader accepts the archive before replacing a working file.
+    pub fn checked_package(&self, template: bool) -> Result<Vec<u8>> {
+        let data = self.package(template)?;
+        Self::read_archive(std::io::Cursor::new(&data), template)?;
+        Ok(data)
+    }
     pub fn package(&self, template: bool) -> Result<Vec<u8>> {
         let mut clean = self.style.clone();
         clean.path.clear();
@@ -523,6 +529,10 @@ impl Project {
             path.extension()
                 .is_some_and(|e| e.eq_ignore_ascii_case("stitchtemplate")),
         )
+    }
+    /// Validate an in-memory project using the same limits as a selected file.
+    pub fn from_package(bytes: &[u8]) -> Result<Self> {
+        Self::read_archive(std::io::Cursor::new(bytes), false)
     }
     pub(crate) fn read_archive(
         source: impl std::io::Read + std::io::Seek,

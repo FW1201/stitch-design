@@ -90,12 +90,16 @@ jobs:
           path: work/Studio15/*.DST
           if-no-files-found: error
       - if: runner.os == 'macOS'
-        run: bash scripts/package-mac.sh
+        run: |
+          rustup target add x86_64-apple-darwin aarch64-apple-darwin
+          bash scripts/universal.sh
+          python3 scripts/check-release.py macOS
       - if: runner.os == 'Windows'
         run: |
-          mkdir dist
-          Copy-Item target/release/stitch-design.exe dist/
-          Copy-Item LICENSE,README.md,licenses -Recurse -Destination dist/
+          choco install nsis -y --no-progress
+          ./scripts/package-windows.ps1
+          python scripts/check-release.py Windows
+          if ($LASTEXITCODE -ne 0) { throw 'Release check failed' }
       - uses: actions/upload-artifact@v4
         with:
           name: Stitch-Design-${{ matrix.os }}

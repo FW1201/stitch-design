@@ -1,0 +1,52 @@
+<!doctype html>
+<html lang="zh-Hant">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Stitch Design · 0.17 介面提案</title>
+<style>
+*{box-sizing:border-box}html{scroll-behavior:smooth}body{margin:0;font:16px/1.75 -apple-system,"PingFang TC","Microsoft JhengHei",sans-serif;color:#102951;background:#fff}main,header,footer{max-width:1140px;padding:0 5%;margin:auto}header{display:flex;align-items:center;gap:10px;padding-top:23px;padding-bottom:22px;border-bottom:1px solid #d9e4f6}header img{width:40px}header span{margin-left:auto;color:#4a607e;font-size:14px}a{color:#1357ca;text-underline-offset:4px}h1,h2,h3{line-height:1.35;margin:10px 0 16px}h1{font-size:clamp(31px,4.3vw,50px);letter-spacing:-.045em}h2{font-size:28px}h3{font-size:19px}p{margin:0 0 16px;color:#4a607e}section{padding:42px 0;border-bottom:1px solid #d9e4f6}.eyebrow{font-size:13px;font-weight:700;letter-spacing:.1em;color:#1357ca}.flow{display:flex;flex-wrap:wrap;gap:9px 20px;margin-top:24px;font-size:15px}.flow a{font-weight:600}.diagram{margin:24px 0 15px;background:#e5eefc;border:1px solid #c6d6ef;border-radius:12px;overflow:hidden;font-size:14px}.bar,.base,.bar b,.bar span{display:flex;align-items:center;gap:12px;flex-wrap:wrap}.bar,.base{background:#fff;padding:12px 18px;justify-content:space-between}.bar b{color:#102951}.bar img{width:29px}.bar em,.cta{background:#1357ca;color:white;font-style:normal;font-weight:600;padding:6px 14px;border-radius:7px;text-align:center}.studio{display:grid;grid-template-columns:9% 65% 26%;border-block:1px solid #d9e4f6}.tools{background:white;display:grid;text-align:center;gap:4px;padding:12px 6px}.tools span{padding:4px 0}.selected{background:#e1edff;color:#1357ca;font-weight:700;border-radius:5px}.canvas{display:flex;flex-direction:column;justify-content:center;padding:6%;gap:15px}.cloth{display:grid;place-content:center;color:#fff;background:#102549;border-radius:6px;min-height:200px;aspect-ratio:5/3;position:relative}.stitch{font-weight:700;text-align:center;font-size:clamp(22px,3.8vw,45px);letter-spacing:.08em;border:1px dashed #9fcdff;padding:.08em .35em}.caption{color:#4a607e;font-size:13px}.props{display:flex;flex-direction:column;background:#f1f6fe;padding:16px;gap:12px}.props strong{font-size:16px}.props div:not(.cta){background:#fff;padding:10px;border-radius:6px}.props .cta{margin-top:auto}.base{color:#4a607e}.wide{display:grid;grid-template-columns:1fr 1fr;gap:32px;margin-top:26px}.wide article{border-top:3px solid #1357ca;padding-top:12px}figure{margin:0}.measure{display:flex;overflow:hidden;border-radius:7px;margin:9px 0 20px;background:#e5eefc}.measure div{padding:18px 0;text-align:center;line-height:1.45;font-size:14px}.measure .mid{color:#fff;background:#1357ca}.compact{background:#f1f6fe;padding:20px 24px;border-radius:10px;margin-top:20px}.compact b{display:block;margin-bottom:8px}.compact p{margin:0}.shots{display:grid;gap:22px;grid-template-columns:repeat(3,1fr);margin-top:20px}.shots img{display:block;width:100%;border:1px solid #c6d6ef;border-radius:6px;margin:0 0 8px}.shots figcaption{font-size:14px;color:#4a607e}footer{padding-top:22px;padding-bottom:42px;font-size:14px;color:#4a607e}
+@media(max-width:740px){.wide,.shots{grid-template-columns:1fr}.studio{grid-template-columns:18% 82%}.props{grid-column:1/-1;display:grid;grid-template-columns:1fr 1fr}.diagram{font-size:12px}.props strong{font-size:14px}.cloth{min-height:135px}.bar,.base{gap:10px}.measure div{font-size:12px}header{flex-wrap:wrap}header span{margin-left:0}section{padding:28px 0}}
+@media print{section,.diagram,figure{break-inside:avoid}*{print-color-adjust:exact}nav{display:none}}
+</style>
+<header><img src="../../assets/brand/StitchDesign-256.png" alt=""><strong>Stitch Design</strong><span>0.17　設計提案　／　待確認</span></header>
+<main>
+<section><div class="eyebrow">MACOS　＋　WINDOWS</div>
+<h1>看得清作品，送得對工單。</h1>
+<p>維持藍白配色與八個工具的位置。讓操作員隨時知道目前改的是哪一份、是否已儲存、這次會送出幾件。</p>
+<nav class="flow"><a href="#edit">A　工作區</a><a href="#space">B　小視窗</a><a href="#send">C　輸出核對</a><a href="#platform">平台差異</a><a href="#now">現況截圖</a></nav></section>
+<section id="edit"><div class="eyebrow">A　／　工作區</div>
+<h2>把作品狀態放在檔名旁</h2>
+<p>下圖為兩端共用的配置示意。選中既有文字時，主動作指向該物件。新建狀態則改為「加入文字物件」。</p>
+<figure>
+<div class="diagram" aria-label="工作區配置示意，僅供討論">
+<div class="bar"><b><img src="../../assets/brand/StitchDesign-256.png" alt="">檔案　另存　復原</b><span>春日名牌.stitch　● 有變更</span><span>找功能 <em>檢查單件</em></span></div>
+<div class="studio"><div class="tools"><span class="selected">文字</span><span>物件</span><span>尺寸</span><span>針法</span><span>配線</span><span>走線</span><span>逐針</span><span>批次</span></div>
+<div class="canvas"><div>設計座標　　100 × 60 mm　　 100%</div><div class="cloth"><div class="stitch">春日</div></div><div>▷　播放　　　　已選 1 件</div></div>
+<div class="props"><strong>編輯文字</strong><div>春日</div><div>字高　13.0 mm</div><div>字距　1.0 mm</div><span>›　進階設定</span><div class="cta">套用至所選物件</div></div></div>
+<div class="base">文字物件　／　修改尚未套用<span>另存後才更新作品檔案</span></div></div>
+<figcaption class="caption">提案示意，按鈕不可操作。文字僅標示構圖，不代表實際針跡或成品。</figcaption></figure>
+</section>
+<section id="space"><div class="eyebrow">B　／　小視窗</div><h2>讓窄視窗也看得清繡框與禁區</h2>
+<p>以輸出頁內容寬度 1000 點為例。保留右欄的預檢和確認，左側機器設定改由摘要展開。</p>
+<strong>目前的固定三欄</strong>
+<div class="measure"><div style="width:28.6%">機器設定<br>286 點</div><div class="mid" style="width:41.2%">中央工作區<br>412 點</div><div style="width:30.2%">預檢與確認<br>302 點</div></div>
+<strong>建議配置 · 左欄收合時</strong>
+<div class="measure"><div class="mid" style="width:69.8%">中央工作區＋設定摘要<br>698 點</div><div style="width:30.2%">預檢與確認<br>302 點</div></div>
+<p class="caption">按固定欄寬推算，未扣內距。增加的是工作區寬度，實際圖案大小仍取決於繡框比例與視窗高度。</p>
+<div class="compact"><b>機器設定　／　橢圓框 100 × 60 mm　·　禁區 1 處　·　展開設定</b><p>收合時保留摘要與警示。若錯誤來自機器設定，按「前往修正」直接打開對應欄位。</p></div></section>
+<section id="send"><div class="eyebrow">C　／　輸出核對</div><h2>讓按鈕說清楚這次會送什麼</h2>
+<div class="wide"><article><h3>單件　／　A0000001.DST</h3><p>核對代碼、方向、原點與可繡範圍。未勾選時，在按鈕旁說明還缺哪一步。</p><strong>核對完畢 → 匯出 A0000001.DST</strong></article>
+<article><h3>批次　／　已勾選 30 筆</h3><p>只看待修正的 2 筆時，仍顯示「隱藏仍勾選 28」。篩選不改變輸出範圍。</p><strong>嚴格模式 → 先修正 2 筆</strong><br><strong>允許略過 → 預計送出 28，略過 2</strong></article></div>
+<p class="caption">示例數字僅用於說明。輸出時重新預檢，寫入並回讀後才顯示結果。</p></section>
+<section id="platform"><div class="eyebrow">平台差異</div><h2>相同的工作順序，各自熟悉的操作</h2>
+<div class="wide"><article><h3>Mac</h3><p>⌘O 開啟、⌘S 另存、⌘K 找功能。保留 ⌘Y，補上 ⇧⌘Z 重做。優先驗證觸控板捏合、雙指平移和外接螢幕。</p></article>
+<article><h3>Windows</h3><p>Ctrl+O 開啟、Ctrl+S 另存、Ctrl+K 找功能。保留 Ctrl+Y，補上 Ctrl+Shift+Z。優先驗證滾輪、中鍵平移、磁碟代號和高比例縮放。</p></article></div>
+<p class="caption">操作提案。若無法區分滑鼠和觸控板，沿用現有縮放與空白拖曳，避免同一次手勢觸發兩個動作。</p></section>
+<section id="now"><div class="eyebrow">現況對照　／　V0.16.0 MAC 實際擷取</div><h2>這次提案的三個出發點</h2>
+<div class="shots">
+<figure><a href="01-start.png"><img src="01-start.png" alt="目前打版頁面，範例與加入物件按鈕分開">01　文字打版</a><figcaption>預覽與加入物件的提示分在兩處。</figcaption></figure>
+<figure><a href="02-output.png"><img src="02-output.png" alt="目前輸出頁，機器設定和預檢分占左右">02　單件輸出</a><figcaption>窄視窗仍固定兩側設定欄。</figcaption></figure>
+<figure><a href="03-batch.png"><img src="03-batch.png" alt="目前批次工單，三十筆中兩筆待修正">03　批次工單</a><figcaption>全表與可見列的勾選規則不同。</figcaption></figure>
+</div></section></main>
+<footer>Stitch Design　·　2026-12-29　·　規劃審閱用。完整操作規格與驗收條件收錄於 docs/0.17-plan.md。</footer>
+</html>

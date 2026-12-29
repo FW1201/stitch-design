@@ -22,6 +22,7 @@ mod ui_smoke {
                 a.theme(ctx);
                 a.status_bar(ctx);
                 a.workspace(ctx);
+                a.draft_dialog(ctx);
                 a.finder(ctx);
                 a.review_edits(ctx);
                 a.compare_ui(ctx);
@@ -749,6 +750,81 @@ mod ui_smoke {
         }
     }
     #[test]
+    fn full_menu_navigation_seventeen_resizes_and_confirms() {
+        let mut r = Run::new(vec2(1440., 800.));
+        r.a.work.pinned = true;
+        r.a.work.path = Some("長檔名測試.第一版.第二版.定稿.最終核對.stitch".into());
+        r.frame(vec![]);
+        assert!(r.visible("物件清單", false).is_some());
+        r.dims = vec2(1000., 650.);
+        r.frame(vec![]);
+        assert!(r.visible("物件清單", false).is_none());
+        r.click("檢查單件", false);
+        assert!(r.visible("匯出 A0000001.DST", false).is_some());
+        assert!(!r.a.confirmed);
+        r.click("機器設定", false);
+        assert!(r.a.work.machine);
+        // The close icon uses a tooltip, not a rendered text label.
+        r.frame(vec![]);
+        assert!(r.visible("矩形框", false).is_some());
+        r.frame(vec![Event::Key {
+            key: Key::Escape,
+            physical_key: None,
+            pressed: true,
+            repeat: false,
+            modifiers: Modifiers::default(),
+        }]);
+        assert!(!r.a.work.machine);
+        r.click("已核對原點與可繡範圍", false);
+        assert!(r.a.confirmed);
+        r.click("返回編輯", false);
+        assert!(!r.a.confirmed);
+        r.dims = vec2(1440., 800.);
+        r.frame(vec![]);
+        assert!(r.visible("物件清單", false).is_some());
+    }
+
+    #[test]
+    fn full_menu_navigation_seventeen_draft_and_keyboard() {
+        let mut r = Run::new(vec2(1000., 650.));
+        r.click("文字", false);
+        r.a.text = "草稿".into();
+        r.a.work.draft = true;
+        r.click("配線", false);
+        assert!(r.a.work.ask_draft);
+        r.click("繼續編輯", false);
+        assert!(r.a.work.draft && !r.a.work.ask_draft && r.a.tab == 0);
+        assert_eq!(r.a.text, "草稿");
+        r.click("配線", false);
+        r.click("捨棄草稿", false);
+        assert!(!r.a.work.draft);
+        assert_eq!(r.a.text, "山海工坊");
+        r.click("找功能", false);
+        let key = |key, shift| {
+            [true, false]
+                .into_iter()
+                .map(|pressed| Event::Key {
+                    key,
+                    pressed,
+                    repeat: false,
+                    physical_key: None,
+                    modifiers: Modifiers {
+                        shift,
+                        ..Default::default()
+                    },
+                })
+                .collect()
+        };
+        r.frame(vec![Event::Text("配線".into())]);
+        r.frame(key(Key::Tab, false));
+        r.frame(key(Key::Tab, true));
+        assert!(r.a.nav.open);
+        r.frame(key(Key::Escape, false));
+        assert!(!r.a.nav.open);
+        assert_eq!(r.a.tab, 0);
+    }
+
+    #[test]
     fn full_menu_navigation() {
         for size in [vec2(1000., 650.), vec2(1240., 800.)] {
             let mut r = Run::new(size);
@@ -785,7 +861,7 @@ mod ui_smoke {
             assert!(!r.a.ctl.review);
             r.click("結束引導", false);
             assert!(!r.a.nav.guide);
-            for id in 1..=116 {
+            for id in 1..=128 {
                 r.click("找功能", false);
                 assert!(r.a.nav.open);
                 r.frame(vec![Event::Text(format!("{id:03}"))]);
@@ -796,7 +872,7 @@ mod ui_smoke {
                     9 | 67..=76 => assert_eq!(r.a.tab, 2),
                     39..=50 | 110 => assert_eq!(r.a.tab, 3),
                     51..=66 => assert_eq!(r.a.tab, 4),
-                    77..=90 | 115 => assert_eq!(r.a.tab, 1),
+                    77..=90 | 115 | 118 => assert_eq!(r.a.tab, 1),
                     91..=107 => assert!(r.a.ctl.review),
                     108 | 116 => {
                         assert!(
@@ -804,17 +880,53 @@ mod ui_smoke {
                                 .contains(if id == 108 { "待驗" } else { "未提供" })
                         )
                     }
-                    10..=14 | 27 | 32..=33 | 38 | 109 | 114 => {
+                    10..=14 | 27 | 32..=33 | 38 | 109 | 114 | 120 => {
                         assert!(r.a.tab == 0 && r.a.nav.files)
                     }
                     15..=18 | 34..=36 | 111 | 113 => {
                         assert!(r.a.tab == 0 && !r.a.nav.files && r.a.desk.design == 1)
                     }
                     112 => assert!(r.a.tab == 0 && r.a.desk.design == 2),
-                    _ => assert_eq!(r.a.tab, 0, "id {id}"),
+                    _ if id != 128 => assert_eq!(r.a.tab, 0, "id {id}"),
+                    _ => (),
                 }
+                // Each new window opens from the finder, and only that window.
+                let a = &mut r.a;
+                let shown = [
+                    (117, a.library.open),
+                    (118, a.work.proof.gallery),
+                    (119, a.work.fonts.open),
+                    (125, a.quote.open),
+                    (126, a.nest.open),
+                    (127, a.library.about),
+                ];
+                for (own, open) in shown {
+                    assert_eq!(open, own == id, "id {id}, window {own}");
+                }
+                assert_eq!(a.work.render.open, (121..=124).contains(&id), "id {id}");
+                if a.work.render.open {
+                    assert_eq!(a.work.render.mode, [1, 2, 3, 2][id - 121]);
+                }
+                a.library.open = false;
+                a.library.about = false;
+                a.quote.open = false;
+                a.nest.open = false;
+                a.work.proof.gallery = false;
+                a.work.fonts.open = false;
+                a.work.render.open = false;
             }
-            println!("passed {size:?}: 8 tools, 5 guide stages, 116 search results");
+            r.click("找功能", false);
+            r.frame(vec![Event::Text("校稿  批次".into())]);
+            assert!(r.visible("118   ", true).is_some(), "several keywords");
+            r.frame(vec![Event::Key {
+                key: Key::Escape,
+                physical_key: None,
+                pressed: true,
+                repeat: false,
+                modifiers: Default::default(),
+            }]);
+            assert!(!r.a.nav.open);
+            println!("passed {size:?}: 8 tools, 5 guide stages, 128 search results");
         }
     }
 }

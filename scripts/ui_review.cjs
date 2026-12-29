@@ -41,7 +41,7 @@ const dest = "docs/ui-next/",
     await click("close");
     await click("map");
     await click("expand");
-    assert.equal(await p.locator("article:visible").count(), 116);
+    assert.equal(await p.locator("article:visible").count(), 128);
     await p.selectOption("#level", "限用");
     assert.equal(await p.locator("article").count(), 5);
     await p.fill("#query", "113");

@@ -25,38 +25,38 @@ const fn hex(v: u32) -> Color32 {
     Color32::from_rgb((v >> 16) as u8, (v >> 8) as u8, v as u8)
 }
 const DAY: Look = Look {
-    panel: hex(0xEFF2F1),
+    panel: hex(0xF1F6FE),
     card: hex(0xFFFFFF),
-    stage: hex(0xDFE5E3),
-    line: hex(0xD8DFDC),
-    edge: hex(0xCDD7D3),
-    field: hex(0xF1F4F3),
-    ink: hex(0x15302C),
-    sub: hex(0x536763),
-    key: hex(0x0B7058),
-    deep: hex(0x085845),
-    soft: hex(0xDCEFE8),
+    stage: hex(0xE5EEFC),
+    line: hex(0xD9E4F6),
+    edge: hex(0x7789A5),
+    field: hex(0xF2F6FC),
+    ink: hex(0x102951),
+    sub: hex(0x4A607E),
+    key: hex(0x1357CA),
+    deep: hex(0x0B3D9B),
+    soft: hex(0xE1EDFF),
     on_key: hex(0xFFFFFF),
     warn: hex(0xA13F14),
     err: hex(0xB3261E),
-    off: hex(0x7D918D),
+    off: hex(0x7185A4),
 };
 const NIGHT: Look = Look {
-    panel: hex(0x18201F),
-    card: hex(0x24302D),
-    stage: hex(0x0F1514),
-    line: hex(0x34423E),
-    edge: hex(0x40504B),
-    field: hex(0x1B2523),
-    ink: hex(0xE8EFED),
-    sub: hex(0xA2B5B1),
-    key: hex(0x7FE0C2),
-    deep: hex(0xA4EDD6),
-    soft: hex(0x2B3F39),
-    on_key: hex(0x0D1B17),
+    panel: hex(0x101D38),
+    card: hex(0x172A4A),
+    stage: hex(0x08152C),
+    line: hex(0x294165),
+    edge: hex(0x748FB6),
+    field: hex(0x11223F),
+    ink: hex(0xF2F7FF),
+    sub: hex(0xB2C5E4),
+    key: hex(0x85B9FF),
+    deep: hex(0xB7D7FF),
+    soft: hex(0x203F6A),
+    on_key: hex(0x081933),
     warn: hex(0xFF9D6B),
     err: hex(0xFF9A92),
-    off: hex(0x7F958F),
+    off: hex(0x8097BA),
 };
 /// Corner radius of cards, then of buttons and fields.
 const CARD: u8 = 12;
@@ -217,7 +217,14 @@ fn ring(ui: &Ui, r: &Response, rect: Rect) {
         );
     }
 }
-fn words(ui: &Ui, text: &str, size: f32, col: Color32, width: f32, wrap: bool) -> Galley {
+pub(super) fn words(
+    ui: &Ui,
+    text: &str,
+    size: f32,
+    col: Color32,
+    width: f32,
+    wrap: bool,
+) -> Galley {
     let mut job = eg::text::LayoutJob::simple(text.into(), FontId::proportional(size), col, width);
     if !wrap {
         job.wrap = eg::text::TextWrapping::truncate_at_width(width);
@@ -226,7 +233,7 @@ fn words(ui: &Ui, text: &str, size: f32, col: Color32, width: f32, wrap: bool) -
 }
 type Galley = std::sync::Arc<eg::Galley>;
 /// Puts a line of text on the middle of a row.
-fn put(ui: &Ui, at: Pos2, text: Galley, col: Color32) {
+pub(super) fn put(ui: &Ui, at: Pos2, text: Galley, col: Color32) {
     let y = at.y - text.size().y * 0.5;
     ui.painter().galley(pos2(at.x, y), text, col);
 }
@@ -861,7 +868,7 @@ fn solid(ui: &mut Ui, size: Vec2, icon: &str, text: &str) -> Response {
 
 /// The cloth shown behind the stitches.
 pub(super) fn fabric(light: bool) -> Color32 {
-    if light { hex(0xF3EEE0) } else { hex(0x192634) }
+    if light { hex(0xF9FBFF) } else { hex(0x102549) }
 }
 /// A colour to choose. The chosen one carries a ring.
 pub(super) fn chip(ui: &mut Ui, col: Color32, on: bool, name: &str, size: f32) -> Response {
@@ -1300,5 +1307,32 @@ mod tests {
         let r = all.iter().find(|t| t.0 == "套用").unwrap().1;
         assert!(r.bottom() < 300. && r.top() > 230., "{r:?}");
         assert_eq!(hits, 1);
+    }
+}
+
+#[test]
+fn blue_palette_contrast() {
+    let lum = |c: Color32| {
+        let chan = |x: u8| {
+            let x = x as f32 / 255.;
+            if x <= 0.04045 {
+                x / 12.92
+            } else {
+                ((x + 0.055) / 1.055).powf(2.4)
+            }
+        };
+        0.2126 * chan(c.r()) + 0.7152 * chan(c.g()) + 0.0722 * chan(c.b())
+    };
+    let ratio = |a, b| {
+        let (x, y) = (lum(a), lum(b));
+        (x.max(y) + 0.05) / (x.min(y) + 0.05)
+    };
+    for t in [&DAY, &NIGHT] {
+        for fg in [t.ink, t.sub, t.err, t.warn, t.key] {
+            assert!(ratio(fg, t.card) >= 4.5);
+        }
+        assert!(ratio(t.on_key, t.key) >= 4.5);
+        assert!(ratio(t.edge, t.field) >= 3.);
+        assert!(ratio(t.key, t.soft) >= 3.);
     }
 }

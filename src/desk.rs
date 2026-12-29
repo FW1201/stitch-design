@@ -112,95 +112,6 @@ impl Studio {
             .rposition(|(a, b)| *a < i || (*a == i && *b == 0))
             .unwrap_or(0)
     }
-    pub(super) fn film(&mut self, ui: &mut Ui) {
-        if self.p.layers.is_empty() {
-            note(ui, "新增文字或匯入圖案後，按這裡的物件編輯。");
-            return;
-        }
-        let mut slot = 0;
-        for (i, l) in self.p.layers.iter().enumerate() {
-            if l.points.is_empty() {
-                continue;
-            }
-            if i != 0 && l.color {
-                slot += 1
-            }
-            let label = format!("{:02}　{}", i + 1, l.name);
-            let state = [(l.locked, "鎖"), (l.hidden, "隱"), (l.group != 0, "組")];
-            let tail: Vec<_> = state.iter().filter(|s| s.0).map(|s| s.1).collect();
-            let r = item(
-                ui,
-                Some(self.thread_color(slot)),
-                &label,
-                &tail.join(" "),
-                self.chosen == i || self.desk.multi.contains(&i),
-            );
-            if r.clicked() {
-                if ui.input(|input| input.modifiers.shift) {
-                    if self.desk.multi.is_empty() {
-                        self.desk.multi.push(self.chosen);
-                    }
-                    if !self.desk.multi.contains(&i) {
-                        self.desk.multi.push(i);
-                    }
-                } else {
-                    self.desk.multi.clear();
-                }
-                self.bench.nodes = false;
-                self.bench.drag = None;
-                self.chosen = i;
-                self.bench.range_key = None;
-                self.bench.run = 1;
-                self.point = 0;
-                self.ctl.overwrite = false;
-                self.desk.slot = slot;
-                if self.tab == 0 {
-                    if let Some((text, s)) = &l.recipe {
-                        self.text = text.clone();
-                        self.p.style = s.clone();
-                        self.desk.design = if self.desk.multi.is_empty() { 0 } else { 1 };
-                    } else {
-                        self.desk.design = 1;
-                    }
-                }
-            }
-            slot += l.parts() - 1;
-        }
-        acts(ui, |ui| {
-            if ui
-                .button("複製")
-                .on_hover_text("複製所有選取物件並偏移 1 mm")
-                .clicked()
-            {
-                self.copy_set(false);
-                self.paste_set();
-            }
-            if ui.button("往前").clicked() && self.chosen > 0 {
-                self.swap(self.chosen - 1)
-            }
-            if ui.button("往後").clicked() && self.chosen + 1 < self.p.layers.len() {
-                self.swap(self.chosen + 1)
-            }
-        });
-    }
-    fn swap(&mut self, to: usize) {
-        if self.p.layers.get(to).is_none_or(|l| l.locked)
-            || self.p.layers.get(self.chosen).is_none_or(|l| l.locked)
-        {
-            self.status = Status::hint("請先解鎖物件");
-            return;
-        }
-        let mut ids: Vec<_> = (0..self.p.layers.len()).collect();
-        ids.swap(self.chosen, to);
-        self.checkpoint();
-        if self.p.move_order(&ids).is_ok() {
-            self.chosen = to;
-            self.desk.slot = self.slot_of(to);
-            self.desk.multi.clear();
-            self.desk.edit_line = None;
-            self.ctl.overwrite = false;
-        }
-    }
     pub(super) fn rail(&mut self, ui: &mut Ui, points: &Result<Vec<Point>>) {
         ui.horizontal(|ui| {
             if tool(ui, "thread", "換色順序").clicked() {
@@ -1284,7 +1195,7 @@ impl Studio {
                     self.desk.slot = self.slot_of(i);
                     if let Some((t, s)) = &self.p.layers[i].recipe {
                         self.text = t.clone();
-                        self.p.style = s.clone();
+                        self.work.editor = Some(s.clone());
                         self.desk.design = 0
                     } else {
                         self.desk.design = 1
@@ -1507,7 +1418,7 @@ impl Studio {
             return;
         }
         let save = (|| -> Result<()> {
-            let bytes = self.p.package(false)?;
+            let bytes = self.p.checked_package(false)?;
             let crc = crc32fast::hash(&bytes);
             if Some(crc) != self.desk.stamp {
                 let t = std::time::SystemTime::now()

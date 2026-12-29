@@ -44,9 +44,24 @@ impl Studio {
         let focus = self.nav.focus && self.tab == 0 && !review;
         let l = tone(ctx.style().visuals.dark_mode);
         let frame = || Frame::new().fill(l.panel);
-        if review || self.tab == 3 {
+        let plan = workspace::LayoutPlan::new(ctx.content_rect().width());
+        let compact_review = review && plan.compact;
+        if !review && !focus && self.tab == 0 && self.work.pinned && plan.can_pin && !self.nav.files
+        {
+            SidePanel::left("pinned")
+                .exact_width(workspace::PINNED)
+                .resizable(false)
+                .frame(frame())
+                .show(ctx, |ui| {
+                    body(ui, "pinned-list", |ui| {
+                        ui.heading("物件清單");
+                        ui.add_enabled_ui(!self.work.draft, |ui| self.film(ui));
+                    });
+                });
+        }
+        if !compact_review && (review || self.tab == 3) {
             SidePanel::left("navigator")
-                .exact_width(if review { 286. } else { 322. })
+                .exact_width(if review { workspace::MACHINE } else { 322. })
                 .resizable(false)
                 .frame(frame())
                 .show(ctx, |ui| {
@@ -61,14 +76,21 @@ impl Studio {
         }
         self.p.sync_colors();
         let points = self.flow(review);
+        if let Some(slot) = self.work.inspect_slot.take()
+            && self.tab == 2
+            && !review
+            && let Ok(v) = &*points
+        {
+            self.inspect_color(v, slot);
+        }
         if !focus && (review || self.tab != 3) {
             SidePanel::right("properties")
                 .exact_width(if review {
-                    302.
+                    workspace::OUTPUT
                 } else if self.tab == 1 {
                     (ctx.content_rect().width() * 0.33).clamp(308., 420.)
                 } else {
-                    318.
+                    workspace::INSPECTOR
                 })
                 .resizable(false)
                 .frame(frame())
@@ -100,6 +122,9 @@ impl Studio {
         CentralPanel::default()
             .frame(Frame::new().fill(l.stage).inner_margin(14))
             .show(ctx, |ui| {
+                if compact_review {
+                    self.machine_summary(ui);
+                }
                 if self.tab == 1 && review {
                     self.batch_review(ui)
                 } else if self.tab == 1 {
@@ -111,6 +136,7 @@ impl Studio {
                     self.canvas(ui, points.as_deref().unwrap_or_default());
                 }
             });
+        self.machine_dialog(ctx);
         self.preview_dialogs(ctx)
     }
     fn page(&mut self, ui: &mut Ui, points: &Result<Vec<Point>>) {
@@ -121,6 +147,7 @@ impl Studio {
         match self.tab {
             0 if self.nav.files => self.files(ui),
             0 => {
+                self.selection_summary(ui);
                 let repair = self.p.layers.get(self.chosen).is_some_and(|l| {
                     l.source.is_none() && (l.original.is_some() || l.modified) && !l.locked
                 });
@@ -142,6 +169,26 @@ impl Studio {
             }
             1 => self.batch_panel(ui),
             4 => {
+                if let Some((at, layer)) = self.work.return_at
+                    && ui.button("返回逐針定位").clicked()
+                {
+                    self.work.return_at = None;
+                    self.switch_page(2, None);
+                    self.ctl.last_tab = 2;
+                    self.jumps = false;
+                    self.ctl.drag = None;
+                    if let Ok(v) = points
+                        && at < v.len()
+                        && self.p.source_at(at).is_none()
+                        && self.p.link_at(at) == Some(layer)
+                    {
+                        self.locate(at, v.len());
+                    } else {
+                        self.clear_cursor();
+                        self.status = Status::hint("針序已變更，請重新定位");
+                    }
+                    return;
+                }
                 let pages = [(false, "手畫走線"), (true, "物件間接線")];
                 card(ui, |ui| pick(ui, &mut self.nav.connections, &pages));
                 if self.nav.connections {
@@ -506,6 +553,8 @@ impl Studio {
         self.ctl.hotspot = Some(at);
         self.bench.link = None;
         if let Some((layer, point)) = self.p.source_at(at) {
+            self.desk.multi.clear();
+            self.desk.slot = self.slot_of(layer);
             self.chosen = layer;
             self.point = point;
             self.ctl.overwrite = false;
@@ -552,6 +601,7 @@ impl Studio {
                     if acts(ui, |ui| {
                         ui.button(format!("編輯第 {} 件接線", i + 1)).clicked()
                     }) {
+                        self.work.return_at = self.ctl.hotspot.map(|at| (at, i));
                         self.chosen = i;
                         self.tab = 4;
                         self.nav.connections = true;
@@ -757,6 +807,15 @@ impl Studio {
                     self.p = *p;
                     self.pending = None;
                     self.status = t.into();
+                    self.confirmed = false;
+                    if self.status.starts_with("批次停止") {
+                        let done = self.p.rows.iter().filter(|r| r.done).count();
+                        let s = self.scope();
+                        self.status = Status::fail(format!(
+                            "{} · 已完成 {done}，待送 {}（含異常 {}）",
+                            self.status.text, s.selected, s.bad
+                        ));
+                    }
                     self.status.tone = if self.status.starts_with("批次停止") {
                         Tone::Fail
                     } else if self.status.contains("異常") && !self.status.contains("異常 0 筆")
@@ -817,6 +876,7 @@ impl Studio {
             Ok(rows) => {
                 self.checkpoint();
                 self.p.rows = rows;
+                self.work.proof = Default::default();
                 self.confirmed = false;
                 self.ctl.filter = 0;
                 self.ctl.query.clear();
@@ -849,6 +909,9 @@ impl Studio {
                 acts(ui, |ui| self.report_files(ui))
             });
         });
+        if self.work.proof.gallery {
+            self.proof_inspector(ui);
+        }
         self.row_preview(ui);
         group(ui, "共用排版", |ui| {
             fold(ui, "shared", "共用排版與字型", "", false, |ui| {
@@ -924,8 +987,7 @@ impl Studio {
         self.ctl.preview = Some((i, v));
     }
     fn table(&mut self, ui: &mut Ui) {
-        let bad = |r: &Row| r.hold || r.issue.starts_with("異常") || r.issue.starts_with("未送出");
-        let ok = |r: &Row| !bad(r) && !r.done && !r.issue.is_empty();
+        use workspace::{passed as ok, problem as bad};
         let count = |f: &dyn Fn(&Row) -> bool| self.p.rows.iter().filter(|r| f(r)).count();
         let counts = [
             self.p.rows.len(),
@@ -933,11 +995,11 @@ impl Studio {
             count(&bad),
             count(&|r| r.done),
         ];
-        let ready = count(&|r| r.selected && !r.done);
+
         ui.horizontal(|ui| {
             ui.heading("批次工單");
             ui.add_space(8.);
-            let send = format!("待送 {ready} 筆（含隱藏列）");
+            let send = format!("全表 {} 筆", counts[0]);
             let room = ui.available_width() - small_width(ui, &send) - 140.;
             let wide = room.clamp(120., 210.);
             let search = line(ui, &mut self.ctl.query, "搜尋姓名、學號、代碼", wide);
@@ -966,16 +1028,7 @@ impl Studio {
             .rows
             .iter()
             .enumerate()
-            .filter(|(_, r)| {
-                let q = &self.ctl.query;
-                (r.name.contains(q) || r.code.contains(q) || r.id.contains(q))
-                    && match self.ctl.filter {
-                        1 => ok(r),
-                        2 => bad(r),
-                        3 => r.done,
-                        _ => true,
-                    }
-            })
+            .filter(|(_, r)| self.row_visible(r))
             .map(|(i, _)| i)
             .collect();
         ui.horizontal_wrapped(|ui| {
@@ -998,7 +1051,7 @@ impl Studio {
                 }
             }
             if ui
-                .button("只選通過列")
+                .button("全表只選通過列")
                 .on_hover_text("從全表勾選最近預檢通過且未完成的列，輸出時會重新檢查")
                 .clicked()
             {
@@ -1009,51 +1062,66 @@ impl Studio {
                 }
             }
         });
-        let mut preview = None;
-        card(ui, |ui| {
-            // Text boxes share the room that the tick box and buttons leave.
-            let wide = ((ui.available_width() - 244.) / 3.).clamp(84., 170.);
-            ui.spacing_mut().item_spacing.x = 8.;
-            ui.horizontal(|ui| {
-                for (k, w) in [
-                    ("列", 64.),
-                    ("機台代碼", wide),
-                    ("姓名", wide),
-                    ("編號", wide),
-                    ("試排與欄位核對", 148.),
-                ] {
-                    let (r, _) = ui.allocate_exact_size(vec2(w, 32.), Sense::hover());
-                    let font = FontId::proportional(14.);
-                    let (at, col) = (r.left_center(), muted(ui));
-                    ui.painter().text(at, Align2::LEFT_CENTER, k, font, col);
-                }
-            });
-            if indices.is_empty() {
-                pad(ui, |ui| {
-                    ui.add_space(20.);
-                    ui.heading(if self.p.rows.is_empty() {
-                        "匯入名單或新增一列"
-                    } else {
-                        "沒有符合的資料"
-                    });
-                    small(ui, "名單需有「姓名」，可加「編號」「代碼」「姓名線色」。");
-                    ui.add_space(20.);
-                });
+        self.proof_toolbar(ui, &indices);
+        let scope = self.scope();
+        ui.horizontal_wrapped(|ui| {
+            small(ui, format!("顯示 {} 筆", indices.len()));
+            if scope.hidden > 0 {
+                caution(ui, scope.summary());
+            } else {
+                small(ui, format!("已勾選 {} 筆", scope.selected));
             }
-            ScrollArea::vertical()
-                .id_salt(("order", self.ctl.filter))
-                .auto_shrink([false, true])
-                .show_rows(ui, 76., indices.len(), |ui, range| {
-                    for i in &indices[range] {
-                        ui.push_id(i, |ui| {
-                            if self.batch_row(ui, *i, wide, bad(&self.p.rows[*i])) {
-                                preview = Some(*i);
-                            }
-                        });
+        });
+        let mut preview = None;
+        if self.work.proof.gallery {
+            preview = self.proof_gallery(ui, &indices);
+        } else {
+            card(ui, |ui| {
+                // Text boxes share the room that the tick box and buttons leave.
+                let wide = ((ui.available_width() - 244.) / 3.).clamp(84., 170.);
+                ui.spacing_mut().item_spacing.x = 8.;
+                ui.horizontal(|ui| {
+                    for (k, w) in [
+                        ("列", 64.),
+                        ("機台代碼", wide),
+                        ("姓名", wide),
+                        ("編號", wide),
+                        ("試排與欄位核對", 148.),
+                    ] {
+                        let (r, _) = ui.allocate_exact_size(vec2(w, 32.), Sense::hover());
+                        let font = FontId::proportional(14.);
+                        let (at, col) = (r.left_center(), muted(ui));
+                        ui.painter().text(at, Align2::LEFT_CENTER, k, font, col);
                     }
                 });
-        });
+                if indices.is_empty() {
+                    pad(ui, |ui| {
+                        ui.add_space(20.);
+                        ui.heading(if self.p.rows.is_empty() {
+                            "匯入名單或新增一列"
+                        } else {
+                            "沒有符合的資料"
+                        });
+                        small(ui, "名單需有「姓名」，可加「編號」「代碼」「姓名線色」。");
+                        ui.add_space(20.);
+                    });
+                }
+                ScrollArea::vertical()
+                    .id_salt(("order", self.ctl.filter))
+                    .auto_shrink([false, true])
+                    .show_rows(ui, 76., indices.len(), |ui, range| {
+                        for i in &indices[range] {
+                            ui.push_id(i, |ui| {
+                                if self.batch_row(ui, *i, wide, bad(&self.p.rows[*i])) {
+                                    preview = Some(*i);
+                                }
+                            });
+                        }
+                    });
+            });
+        }
         if let Some(i) = preview {
+            self.work.proof.active = Some(i);
             let r = &self.p.rows[i];
             match self
                 .font()
@@ -1064,7 +1132,7 @@ impl Studio {
                 Err(e) => {
                     self.ctl.preview = None;
                     self.status = Status::fail(e.to_string());
-                    if !self.p.rows[i].done {
+                    if !self.p.rows[i].done && !self.work.proof.gallery {
                         self.p.rows[i].issue = format!("異常 · {e}")
                     }
                 }
