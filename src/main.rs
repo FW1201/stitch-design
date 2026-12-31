@@ -43,6 +43,11 @@ const ORANGE: Color32 = Color32::from_rgb(255, 119, 65);
 const BG: Color32 = Color32::from_rgb(13, 17, 23);
 const FG: Color32 = Color32::from_rgb(230, 237, 243);
 const MUTED: Color32 = Color32::from_rgb(143, 166, 187);
+#[cfg(windows)]
+const DESKTOP_VERSION: &str = include_str!("windows-version.txt");
+#[cfg(not(windows))]
+const DESKTOP_VERSION: &str = env!("CARGO_PKG_VERSION");
+
 fn main() -> eframe::Result {
     #[cfg(target_os = "macos")]
     mac_open::install();
@@ -2211,7 +2216,7 @@ impl Studio {
             .frame(bar(ctx, 16, 0))
             .show(ctx, |ui| {
                 ui.horizontal_centered(|ui| {
-                    small(ui, concat!(env!("CARGO_PKG_VERSION"), " 試繡版"));
+                    small(ui, format!("{DESKTOP_VERSION} 試繡版"));
                     ui.separator();
                     let l = look(ui);
                     let (icon, col) = match self.status.tone {

@@ -8,9 +8,14 @@ import zipfile
 
 root = Path(__file__).resolve().parents[1]
 version = re.search(r'^version = "([0-9.]+)"', (root / "Cargo.toml").read_text(encoding="utf-8"), re.M)[1]
+windows = sys.argv[1:] == ["Windows"]
+if windows:
+    version = (root / "src/windows-version.txt").read_text().strip()
 out = root / "dist" / version
 readme = (root / "README.md").read_bytes()
-if f"**{version} 試繡版**".encode() not in readme:
+if windows:
+    readme = f"**{version} Windows x64**\n\n".encode() + readme
+elif f"**{version} 試繡版**".encode() not in readme:
     sys.exit("README version mismatch")
 
 

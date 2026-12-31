@@ -1,5 +1,9 @@
 name: Desktop
-on: [push, pull_request, workflow_dispatch]
+on:
+  push:
+    branches-ignore: ['qa/windows-0.18.1']
+  pull_request:
+  workflow_dispatch:
 permissions:
   contents: read
 jobs:

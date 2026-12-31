@@ -461,7 +461,7 @@ impl Studio {
                     pad(ui, |ui| {
                         ui.heading(format!(
                             "Stitch Design  {}  ·  試繡版",
-                            env!("CARGO_PKG_VERSION")
+                            DESKTOP_VERSION
                         ));
                         ui.label("打版、檢查與輸出都在本機進行。程式沒有帳號或雲端同步。作品、客戶名單與套圖請儲存到您信任的位置。");
                         ui.separator();
