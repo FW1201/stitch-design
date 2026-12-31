@@ -55,6 +55,8 @@ fn main() -> eframe::Result {
         eframe::icon_data::from_png_bytes(include_bytes!("../assets/brand/StitchDesign-256.png"))
             .expect("embedded application icon");
     let options = eframe::NativeOptions {
+        #[cfg(windows)]
+        renderer: eframe::Renderer::Wgpu,
         viewport: ViewportBuilder::default()
             .with_icon(icon)
             .with_inner_size(

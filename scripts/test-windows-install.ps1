@@ -16,7 +16,10 @@ function Assert-Clean {
         if (Test-Path -LiteralPath $item) { throw "Unexpected existing item $item" }
     }
     foreach ($ext in @('.stitch','.stitchtemplate')) {
-        if ($null -ne (Get-ItemPropertyValue "HKCU:\Software\Classes\$ext\OpenWithProgids" 'StitchDesign.Document' -ErrorAction SilentlyContinue)) { throw "Existing association $ext" }
+        $key = "HKCU:\Software\Classes\$ext\OpenWithProgids"
+        if ((Test-Path $key) -and ((Get-Item $key).GetValueNames() -contains 'StitchDesign.Document')) {
+            throw "Existing association $ext"
+        }
     }
 }
 function Invoke-Silent([string]$exe) {
@@ -42,6 +45,10 @@ try {
     if ((Get-FileHash $exe).Hash -ne (Get-FileHash $portable).Hash) { throw 'Wrong installed EXE' }
     if (!(Test-Path $link) -or (Get-ItemPropertyValue $unkey DisplayVersion) -ne $version) { throw 'Missing installation metadata' }
     if ((Get-Item "$class\shell\open\command").GetValue('') -ne ('"'+$exe+'" "%1"')) { throw 'Bad shell command' }
+    foreach ($ext in @('.stitch','.stitchtemplate')) {
+        $key = "HKCU:\Software\Classes\$ext\OpenWithProgids"
+        if ((Get-Item $key).GetValueNames() -notcontains 'StitchDesign.Document') { throw "Missing association $ext" }
+    }
     Write-Host 'PASS installation'
     Test-Launch $exe 'installed'
 } finally {

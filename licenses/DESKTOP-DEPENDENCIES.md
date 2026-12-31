@@ -12,12 +12,12 @@
 | --- | --- | ---: | ---: |
 | Mac arm64 | `aarch64-apple-darwin` | 198 | 20 |
 | Mac Intel | `x86_64-apple-darwin` | 199 | 20 |
-| Win MSVC | `x86_64-pc-windows-msvc` | 184 | 19 |
-| Win GNULLVM | `x86_64-pc-windows-gnullvm` | 184 | 19 |
+| Win MSVC | `x86_64-pc-windows-msvc` | 212 | 21 |
+| Win GNULLVM | `x86_64-pc-windows-gnullvm` | 212 | 21 |
 
 在專案根目錄執行 `python3 scripts/desktop-licenses.py` 重建，加入 `--check` 可比對現有清單。需備妥 Cargo 快取。腳本使用 `cargo tree` 與 `cargo metadata`，兩者均指定 `--locked --offline`。
 
-## 套件明細（共 231 組名稱與版本）
+## 套件明細（共 261 組名稱與版本）
 
 | 套件 | 版本 | 授權宣告 | Mac arm64 | Mac Intel | Win MSVC | Win GNULLVM | 來源 |
 | --- | --- | --- | --- | --- | --- | --- | --- |
@@ -31,6 +31,8 @@
 | `arrayvec` | 0.7.9 | `MIT OR Apache-2.0` | 一般 | 一般 | 一般 | 一般 | crates.io |
 | `atoi_simd` | 0.18.1 | `MIT OR Apache-2.0` | 一般 | 一般 | 一般 | 一般 | crates.io |
 | `base64` | 0.23.1 | `MIT OR Apache-2.0` | 一般 | 一般 | 一般 | 一般 | crates.io |
+| `bit-set` | 0.8.0 | `Apache-2.0 OR MIT` | — | — | 一般 | 一般 | crates.io |
+| `bit-vec` | 0.8.0 | `Apache-2.0 OR MIT` | — | — | 一般 | 一般 | crates.io |
 | `bitflags` | 1.3.2 | `MIT/Apache-2.0` | 一般 | 一般 | — | — | crates.io |
 | `bitflags` | 2.13.2 | `MIT OR Apache-2.0` | 一般 | 一般 | 一般 | 一般 | crates.io |
 | `block2` | 0.5.1 | `MIT` | 一般 | 一般 | — | — | crates.io |
@@ -47,6 +49,7 @@
 | `cgl` | 0.3.2 | `MIT / Apache-2.0` | 一般 | 一般 | — | — | crates.io |
 | `clipboard-win` | 5.5.0 | `BSL-1.0` | — | — | 一般 | 一般 | crates.io |
 | `codepage` | 0.1.3 | `Apache-2.0 OR MIT` | 一般 | 一般 | 一般 | 一般 | crates.io |
+| `codespan-reporting` | 0.12.0 | `Apache-2.0` | — | — | 一般 | 一般 | crates.io |
 | `color_quant` | 1.1.0 | `MIT` | 一般 | 一般 | 一般 | 一般 | crates.io |
 | `constant_time_eq` | 0.6.2 | `CC0-1.0 OR MIT-0 OR Apache-2.0` | 一般 | 一般 | 一般 | 一般 | crates.io |
 | `core-foundation` | 0.9.4 | `MIT OR Apache-2.0` | 一般 | 一般 | — | — | crates.io |
@@ -68,6 +71,7 @@
 | `ecolor` | 0.33.3 | `MIT OR Apache-2.0` | 一般 | 一般 | 一般 | 一般 | crates.io |
 | `eframe` | 0.33.3 | `MIT OR Apache-2.0` | 一般 | 一般 | 一般 | 一般 | crates.io |
 | `egui` | 0.33.3 | `MIT OR Apache-2.0` | 一般 | 一般 | 一般 | 一般 | crates.io |
+| `egui-wgpu` | 0.33.3 | `MIT OR Apache-2.0` | — | — | 一般 | 一般 | crates.io |
 | `egui-winit` | 0.33.3 | `MIT OR Apache-2.0` | 一般 | 一般 | 一般 | 一般 | crates.io |
 | `egui_glow` | 0.33.3 | `MIT OR Apache-2.0` | 一般 | 一般 | 一般 | 一般 | crates.io |
 | `emath` | 0.33.3 | `MIT OR Apache-2.0` | 一般 | 一般 | 一般 | 一般 | crates.io |
@@ -98,9 +102,12 @@
 | `glutin-winit` | 0.5.0 | `MIT` | 一般 | 一般 | 一般 | 一般 | crates.io |
 | `glutin_egl_sys` | 0.7.1 | `Apache-2.0` | — | — | 一般 | 一般 | crates.io |
 | `glutin_wgl_sys` | 0.6.1 | `Apache-2.0` | — | — | 一般 | 一般 | crates.io |
+| `gpu-allocator` | 0.27.0 | `MIT OR Apache-2.0` | — | — | 一般 | 一般 | crates.io |
 | `half` | 2.7.1 | `MIT OR Apache-2.0` | 一般 | 一般 | 一般 | 一般 | crates.io |
 | `harfrust` | 0.15.0 | `MIT` | 一般 | 一般 | 一般 | 一般 | crates.io |
+| `hashbrown` | 0.16.1 | `MIT OR Apache-2.0` | — | — | 一般 | 一般 | crates.io |
 | `hashbrown` | 0.17.2 | `MIT OR Apache-2.0` | 一般 | 一般 | 一般 | 一般 | crates.io |
+| `hexf-parse` | 0.2.1 | `CC0-1.0` | — | — | 一般 | 一般 | crates.io |
 | `i_float` | 5.0.0 | `MIT` | 一般 | 一般 | 一般 | 一般 | crates.io |
 | `i_key_sort` | 0.12.0 | `MIT` | 一般 | 一般 | 一般 | 一般 | crates.io |
 | `i_overlay` | 9.3.0 | `MIT OR Apache-2.0` | 一般 | 一般 | 一般 | 一般 | crates.io |
@@ -137,6 +144,7 @@
 | `miniz_oxide` | 0.9.1 | `MIT OR Zlib OR Apache-2.0` | 一般 | 一般 | 一般 | 一般 | crates.io |
 | `moxcms` | 0.8.2 | `BSD-3-Clause OR Apache-2.0` | 一般 | 一般 | 一般 | 一般 | crates.io |
 | `multiversion_no_op` | 1.0.0 | `Apache-2.0 OR MIT` | 巨集 | 巨集 | 巨集 | 巨集 | crates.io |
+| `naga` | 27.0.3 | `MIT OR Apache-2.0` | — | — | 一般 | 一般 | crates.io |
 | `nix` | 0.32.0 | `MIT` | 一般 | 一般 | — | — | crates.io |
 | `nohash-hasher` | 0.2.0 | `Apache-2.0 OR MIT` | 一般 | 一般 | 一般 | 一般 | crates.io |
 | `num-traits` | 0.2.19 | `MIT OR Apache-2.0` | 一般 | 一般 | 一般 | 一般 | crates.io |
@@ -151,6 +159,7 @@
 | `objc2-foundation` | 0.2.2 | `MIT` | 一般 | 一般 | — | — | crates.io |
 | `objc2-foundation` | 0.3.2 | `MIT` | 一般 | 一般 | — | — | crates.io |
 | `once_cell` | 1.21.4 | `MIT OR Apache-2.0` | 一般 | 一般 | 一般 | 一般 | crates.io |
+| `ordered-float` | 5.5.1 | `MIT` | — | — | 一般 | 一般 | crates.io |
 | `owned_ttf_parser` | 0.25.3 | `Apache-2.0` | 一般 | 一般 | 一般 | 一般 | crates.io |
 | `parking_lot` | 0.12.5 | `MIT OR Apache-2.0` | 一般 | 一般 | 一般 | 一般 | crates.io |
 | `parking_lot_core` | 0.9.12 | `MIT OR Apache-2.0` | 一般 | 一般 | 一般 | 一般 | crates.io |
@@ -158,20 +167,26 @@
 | `pico-args` | 0.5.0 | `MIT` | 一般 | 一般 | 一般 | 一般 | crates.io |
 | `pin-project-lite` | 0.2.19 | `Apache-2.0 OR MIT` | 一般 | 一般 | 一般 | 一般 | crates.io |
 | `png` | 0.18.1 | `MIT OR Apache-2.0` | 一般 | 一般 | 一般 | 一般 | crates.io |
+| `pollster` | 0.4.0 | `Apache-2.0/MIT` | — | — | 一般 | 一般 | crates.io |
 | `polycool` | 0.4.0 | `MIT OR Apache-2.0` | 一般 | 一般 | 一般 | 一般 | crates.io |
 | `potential_utf` | 0.1.6 | `Unicode-3.0` | 一般 | 一般 | 一般 | 一般 | crates.io |
+| `presser` | 0.3.1 | `MIT OR Apache-2.0` | — | — | 一般 | 一般 | crates.io |
 | `proc-macro2` | 1.0.107 | `MIT OR Apache-2.0` | 巨集 | 巨集 | 巨集 | 巨集 | crates.io |
 | `profiling` | 1.0.18 | `MIT OR Apache-2.0` | 一般 | 一般 | 一般 | 一般 | crates.io |
 | `pxfm` | 0.2.2 | `BSD-3-Clause OR Apache-2.0` | 一般 | 一般 | 一般 | 一般 | crates.io |
 | `quick-error` | 2.0.1 | `MIT/Apache-2.0` | 一般 | 一般 | 一般 | 一般 | crates.io |
 | `quick-xml` | 0.42.0 | `MIT` | 一般 | 一般 | 一般 | 一般 | crates.io |
 | `quote` | 1.0.47 | `MIT OR Apache-2.0` | 巨集 | 巨集 | 巨集 | 巨集 | crates.io |
+| `range-alloc` | 0.1.5 | `MIT OR Apache-2.0` | — | — | 一般 | 一般 | crates.io |
 | `raw-window-handle` | 0.6.2 | `MIT OR Apache-2.0 OR Zlib` | 一般 | 一般 | 一般 | 一般 | crates.io |
 | `read-fonts` | 0.46.0 | `MIT OR Apache-2.0` | 一般 | 一般 | 一般 | 一般 | crates.io |
+| `renderdoc-sys` | 1.1.0 | `MIT OR Apache-2.0` | — | — | 一般 | 一般 | crates.io |
 | `resvg` | 0.50.0 | `Apache-2.0 OR MIT` | 一般 | 一般 | 一般 | 一般 | crates.io |
 | `rfd` | 0.17.2 | `MIT` | 一般 | 一般 | 一般 | 一般 | crates.io |
 | `rgb` | 0.8.53 | `MIT` | 一般 | 一般 | 一般 | 一般 | crates.io |
 | `roxmltree` | 0.21.3 | `MIT OR Apache-2.0` | 一般 | 一般 | 一般 | 一般 | crates.io |
+| `rustc-hash` | 1.1.0 | `Apache-2.0/MIT` | — | — | 一般 | 一般 | crates.io |
+| `rustc-hash` | 2.1.5 | `Apache-2.0 OR MIT` | — | — | 一般 | 一般 | crates.io |
 | `rustix` | 1.1.6 | `Apache-2.0 WITH LLVM-exception OR Apache-2.0 OR MIT` | 一般 | 一般 | — | — | crates.io |
 | `rustversion` | 1.0.23 | `MIT OR Apache-2.0` | 巨集 | 巨集 | 巨集 | 巨集 | crates.io |
 | `ryu` | 1.0.23 | `Apache-2.0 OR BSL-1.0` | 一般 | 一般 | 一般 | 一般 | crates.io |
@@ -197,7 +212,9 @@
 | `syn` | 3.0.10 | `MIT OR Apache-2.0` | 巨集 | 巨集 | 巨集 | 巨集 | crates.io |
 | `synstructure` | 0.14.0 | `MIT` | 巨集 | 巨集 | 巨集 | 巨集 | crates.io |
 | `tempfile` | 3.27.0 | `MIT OR Apache-2.0` | 一般 | 一般 | 一般 | 一般 | crates.io |
+| `thiserror` | 1.0.69 | `MIT OR Apache-2.0` | — | — | 一般 | 一般 | crates.io |
 | `thiserror` | 2.0.21 | `MIT OR Apache-2.0` | 一般 | 一般 | 一般 | 一般 | crates.io |
+| `thiserror-impl` | 1.0.69 | `MIT OR Apache-2.0` | — | — | 巨集 | 巨集 | crates.io |
 | `thiserror-impl` | 2.0.21 | `MIT OR Apache-2.0` | 巨集 | 巨集 | 巨集 | 巨集 | crates.io |
 | `tiff` | 0.11.3 | `MIT` | 一般 | 一般 | 一般 | 一般 | crates.io |
 | `tiny-skia` | 0.12.0 | `BSD-3-Clause` | 一般 | 一般 | 一般 | 一般 | crates.io |
@@ -207,12 +224,14 @@
 | `tracing` | 0.1.45 | `MIT` | 一般 | 一般 | 一般 | 一般 | crates.io |
 | `tracing-core` | 0.1.37 | `MIT` | 一般 | 一般 | 一般 | 一般 | crates.io |
 | `ttf-parser` | 0.25.1 | `MIT OR Apache-2.0` | 一般 | 一般 | 一般 | 一般 | crates.io |
+| `type-map` | 0.5.1 | `MIT/Apache-2.0` | — | — | 一般 | 一般 | crates.io |
 | `typed-path` | 0.13.0 | `MIT OR Apache-2.0` | 一般 | 一般 | 一般 | 一般 | crates.io |
 | `unicode-bidi` | 0.3.18 | `MIT OR Apache-2.0` | 一般 | 一般 | 一般 | 一般 | crates.io |
-| `unicode-ident` | 1.0.27 | `(MIT OR Apache-2.0) AND Unicode-3.0` | 巨集 | 巨集 | 巨集 | 巨集 | crates.io |
+| `unicode-ident` | 1.0.27 | `(MIT OR Apache-2.0) AND Unicode-3.0` | 巨集 | 巨集 | 一般 | 一般 | crates.io |
 | `unicode-script` | 0.5.9 | `MIT OR Apache-2.0` | 一般 | 一般 | 一般 | 一般 | crates.io |
 | `unicode-segmentation` | 1.14.0 | `MIT OR Apache-2.0` | 一般 | 一般 | 一般 | 一般 | crates.io |
 | `unicode-vo` | 0.1.0 | `MIT/Apache-2.0` | 一般 | 一般 | 一般 | 一般 | crates.io |
+| `unicode-width` | 0.2.3 | `MIT OR Apache-2.0` | — | — | 一般 | 一般 | crates.io |
 | `url` | 2.5.9 | `MIT OR Apache-2.0` | 一般 | 一般 | 一般 | 一般 | crates.io |
 | `usvg` | 0.50.0 | `Apache-2.0 OR MIT` | 一般 | 一般 | 一般 | 一般 | crates.io |
 | `utf8_iter` | 1.1.0 | `Apache-2.0 OR MIT` | 一般 | 一般 | 一般 | 一般 | crates.io |
@@ -223,8 +242,19 @@
 | `web-time` | 1.1.0 | `MIT OR Apache-2.0` | 一般 | 一般 | 一般 | 一般 | crates.io |
 | `webbrowser` | 1.2.8 | `MIT OR Apache-2.0` | 一般 | 一般 | 一般 | 一般 | crates.io |
 | `weezl` | 0.1.12 | `MIT OR Apache-2.0` | 一般 | 一般 | 一般 | 一般 | crates.io |
+| `wgpu` | 27.0.1 | `MIT OR Apache-2.0` | — | — | 一般 | 一般 | crates.io |
+| `wgpu-core` | 27.0.3 | `MIT OR Apache-2.0` | — | — | 一般 | 一般 | crates.io |
+| `wgpu-core-deps-windows-linux-android` | 27.0.0 | `MIT OR Apache-2.0` | — | — | 一般 | 一般 | crates.io |
+| `wgpu-hal` | 27.0.4 | `MIT OR Apache-2.0` | — | — | 一般 | 一般 | crates.io |
+| `wgpu-types` | 27.0.1 | `MIT OR Apache-2.0` | — | — | 一般 | 一般 | crates.io |
+| `windows` | 0.58.0 | `MIT OR Apache-2.0` | — | — | 一般 | 一般 | crates.io |
+| `windows-core` | 0.58.0 | `MIT OR Apache-2.0` | — | — | 一般 | 一般 | crates.io |
+| `windows-implement` | 0.58.0 | `MIT OR Apache-2.0` | — | — | 巨集 | 巨集 | crates.io |
+| `windows-interface` | 0.58.0 | `MIT OR Apache-2.0` | — | — | 巨集 | 巨集 | crates.io |
 | `windows-link` | 0.101.0 | `MIT OR Apache-2.0` | — | — | 一般 | 一般 | crates.io |
 | `windows-link` | 0.2.1 | `MIT OR Apache-2.0` | — | — | 一般 | 一般 | crates.io |
+| `windows-result` | 0.2.0 | `MIT OR Apache-2.0` | — | — | 一般 | 一般 | crates.io |
+| `windows-strings` | 0.1.0 | `MIT OR Apache-2.0` | — | — | 一般 | 一般 | crates.io |
 | `windows-sys` | 0.101.0 | `MIT OR Apache-2.0` | — | — | 一般 | 一般 | crates.io |
 | `windows-sys` | 0.52.0 | `MIT OR Apache-2.0` | — | — | 一般 | 一般 | crates.io |
 | `windows-sys` | 0.61.2 | `MIT OR Apache-2.0` | — | — | 一般 | 一般 | crates.io |

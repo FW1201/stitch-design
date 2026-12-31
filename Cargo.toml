@@ -34,3 +34,7 @@ opt-level = 2
 [[bin]]
 name="audit"
 path="src/audit.rs"
+
+[target.'cfg(windows)'.dependencies]
+eframe = {version="0.33",default-features=false,features=["wgpu"]}
+wgpu = {version="27.0.1",default-features=false,features=["dx12"]}
