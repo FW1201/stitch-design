@@ -8,6 +8,7 @@ if ($version -notmatch '^\d+\.\d+\.\d+$') { throw 'Invalid version' }
 $rc = Get-ChildItem "${env:ProgramFiles(x86)}\Windows Kits\10\bin\*\x64\rc.exe" |
     Sort-Object FullName -Descending | Select-Object -First 1
 if (-not $rc) { throw 'Windows SDK rc.exe is missing' }
+New-Item -ItemType Directory -Path $meta.target_directory -Force | Out-Null
 $res = Join-Path $meta.target_directory 'stitch-icon.res'
 & $rc.FullName /nologo /fo $res scripts/app-icon.rc
 if ($LASTEXITCODE -ne 0) { throw 'Icon compilation failed' }

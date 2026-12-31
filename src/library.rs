@@ -459,10 +459,7 @@ impl Studio {
                 620.,
                 |ui| {
                     pad(ui, |ui| {
-                        ui.heading(format!(
-                            "Stitch Design  {}  ·  試繡版",
-                            DESKTOP_VERSION
-                        ));
+                        ui.heading(format!("Stitch Design  {}  ·  試繡版", DESKTOP_VERSION));
                         ui.label("打版、檢查與輸出都在本機進行。程式沒有帳號或雲端同步。作品、客戶名單與套圖請儲存到您信任的位置。");
                         ui.separator();
                         ui.label("作品庫預設僅在本次啟動記住最近檔案。收藏、字型偏好和您主動保留的最近紀錄會在此裝置存放路徑。可在作品庫清除紀錄或取消收藏。");

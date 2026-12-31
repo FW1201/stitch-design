@@ -20,6 +20,13 @@ jobs:
           name: Windows-x64
           path: dist/
           if-no-files-found: error
+  tests:
+    runs-on: windows-2025
+    steps:
+      - uses: actions/checkout@v4
+      - run: rustup update stable --no-self-update
+      - run: rustup default stable
+      - run: cargo fmt --check
       - run: cargo test --locked
   clean:
     needs: build
