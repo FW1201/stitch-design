@@ -236,3 +236,42 @@ fn batch_progress_reopen_does_not_duplicate_files() -> Result<()> {
     assert_eq!(fs::read_dir(&output)?.count(), 28);
     Ok(())
 }
+
+#[test]
+fn opening_a_batch_preserves_validation_and_starts_an_independent_history() -> Result<()> {
+    let mut app = Studio::new();
+    app.open_example(false);
+    let before = app.revision;
+    let batch = Project::from_package(include_bytes!("../assets/examples/batch.stitch"))?;
+    let reports: Vec<_> = batch.rows.iter().map(|r| r.issue.clone()).collect();
+    assert_eq!(reports.iter().filter(|s| !s.is_empty()).count(), 30);
+    app.open_loaded(Ok(batch));
+    app.finish_edits(before, false);
+    assert!(
+        !app.unsaved(),
+        "opening a validated roster must not change it"
+    );
+    assert!(app.p.rows.iter().map(|r| &r.issue).eq(reports.iter()));
+    assert!(app.history.is_empty() && app.redo.is_empty());
+    // A real edit still invalidates old checks, retaining held and completed rows.
+    let before = app.revision;
+    app.checkpoint();
+    app.p.hoop[0] += 1.;
+    app.finish_edits(before, false);
+    assert!(app.unsaved());
+    assert!(
+        app.p
+            .rows
+            .iter()
+            .zip(reports)
+            .all(|(r, s)| if r.hold || r.done {
+                r.issue == s
+            } else {
+                r.issue.is_empty()
+            })
+    );
+    assert_eq!(app.history.len(), 1);
+    app.open_loaded(Err(anyhow::anyhow!("broken")));
+    assert!(app.unsaved() && app.history.len() == 1);
+    Ok(())
+}

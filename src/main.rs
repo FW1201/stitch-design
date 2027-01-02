@@ -298,19 +298,77 @@ impl Studio {
             self.font_name = "Noto Sans TC".into()
         }
     }
-    fn checkpoint(&mut self) {
+    fn finish_edits(&mut self, revision: u64, pointer_down: bool) {
+        if self.revision == revision
+            && !pointer_down
+            && let Some(prev) = self.pending.take()
+            && prev != self.p
+        {
+            self.redo.clear();
+            self.confirmed = false;
+            if self.history.len() >= 40 {
+                self.history.remove(0);
+            }
+            self.history.push(prev);
+            self.revision += 1;
+        }
+        if self.revision != revision {
+            self.work.delivery = None;
+            self.confirmed = false;
+        }
+        if self.revision != revision
+            && let Some(prev) = self.history.last()
+            && (prev.style != self.p.style
+                || prev.profile != self.p.profile
+                || prev.batch_spool != self.p.batch_spool
+                || prev.print_id != self.p.print_id
+                || prev.external_font != self.p.external_font
+                || prev.layers != self.p.layers
+                || prev.trim != self.p.trim
+                || prev.hoop != self.p.hoop
+                || prev
+                    .rows
+                    .iter()
+                    .map(|r| &r.code)
+                    .ne(self.p.rows.iter().map(|r| &r.code)))
+        {
+            self.ctl.preview = None;
+            self.bench.stops.clear();
+            self.row_view = None;
+            for row in &mut self.p.rows {
+                if !row.done && !row.hold {
+                    row.issue.clear();
+                }
+            }
+        }
+    }
+    fn begin_change(&mut self) {
         self.pending = None;
         self.revision += 1;
         self.bench.stops.clear();
-        if self.history.len() >= 40 {
-            self.history.remove(0);
-        }
         self.ctl.preview = None;
         self.row_view = None;
         self.ctl.drag = None;
-        self.history.push(self.p.clone());
         self.confirmed = false;
         self.redo.clear();
+    }
+
+    fn start_document(&mut self) {
+        // A new or successfully opened document is a history boundary. Otherwise
+        // finish_edits compares unrelated designs and clears valid batch checks.
+        self.begin_change();
+        self.history.clear();
+        self.work = Default::default();
+        self.quote = Default::default();
+        self.nest = Default::default();
+    }
+
+    fn checkpoint(&mut self) {
+        self.begin_change();
+        if self.history.len() >= 40 {
+            self.history.remove(0);
+        }
+        self.history.push(self.p.clone());
     }
     fn font(&self) -> Result<&[u8]> {
         if self.p.custom {
@@ -399,10 +457,7 @@ impl Studio {
     fn open_loaded(&mut self, loaded: Result<Project>) {
         match loaded {
             Ok(p) => {
-                self.work = Default::default();
-                self.quote = Default::default();
-                self.nest = Default::default();
-                self.checkpoint();
+                self.start_document();
                 self.p = p;
                 self.desk = Desk {
                     chart: std::mem::take(&mut self.desk.chart),
@@ -750,10 +805,7 @@ impl Studio {
             self.library.request = None;
         }
         if command == 1 {
-            self.work = Default::default();
-            self.quote = Default::default();
-            self.nest = Default::default();
-            self.checkpoint();
+            self.start_document();
             self.p = Project::default();
             self.saved = self.p.clone();
             self.recovery.clear();
@@ -2487,48 +2539,7 @@ impl eframe::App for Studio {
                 self.bench.coverage = None
             }
         }
-        if self.revision == revision
-            && !ctx.input(|i| i.pointer.any_down())
-            && let Some(prev) = self.pending.take()
-            && prev != self.p
-        {
-            self.redo.clear();
-            self.confirmed = false;
-            if self.history.len() >= 40 {
-                self.history.remove(0);
-            }
-            self.history.push(prev);
-            self.revision += 1;
-        }
-        if self.revision != revision {
-            self.work.delivery = None;
-            self.confirmed = false;
-        }
-        if self.revision != revision
-            && let Some(prev) = self.history.last()
-            && (prev.style != self.p.style
-                || prev.profile != self.p.profile
-                || prev.batch_spool != self.p.batch_spool
-                || prev.print_id != self.p.print_id
-                || prev.external_font != self.p.external_font
-                || prev.layers != self.p.layers
-                || prev.trim != self.p.trim
-                || prev.hoop != self.p.hoop
-                || prev
-                    .rows
-                    .iter()
-                    .map(|r| &r.code)
-                    .ne(self.p.rows.iter().map(|r| &r.code)))
-        {
-            self.ctl.preview = None;
-            self.bench.stops.clear();
-            self.row_view = None;
-            for row in &mut self.p.rows {
-                if !row.done && !row.hold {
-                    row.issue.clear();
-                }
-            }
-        }
+        self.finish_edits(revision, ctx.input(|i| i.pointer.any_down()));
         if let Some((i, data)) = self.row_view.take() {
             let mut open = true;
             let line = self
