@@ -10,8 +10,8 @@ use std::{
 pub(super) struct Proof {
     pub gallery: bool,
     pub(super) active: Option<usize>,
-    reveal: bool,
-    queue: Option<Queue>,
+    pub(super) reveal: bool,
+    pub(super) queue: Option<Queue>,
     adjustment: Option<Adjustment>,
 }
 
@@ -20,7 +20,7 @@ struct Tile {
     image: OnceLock<Result<(TextureHandle, String), String>>,
 }
 
-struct Queue {
+pub(super) struct Queue {
     base: Arc<Project>,
     custom: Option<Arc<Vec<u8>>>,
     font_ready: bool,
@@ -385,40 +385,23 @@ impl Adjustment {
 
 impl Studio {
     pub(super) fn proof_toolbar(&mut self, ui: &mut Ui, indices: &[usize]) {
+        let scope = self.scope();
         let state = &mut self.work.proof;
         let visible = indices
             .iter()
             .filter(|&&i| self.p.rows[i].selected && !self.p.rows[i].done)
             .count();
         ui.horizontal_wrapped(|ui| {
-            if let Some(view) = strip(
-                ui,
-                Some(usize::from(state.gallery)),
-                &["表格", "校稿"],
-                f32::INFINITY,
-            ) {
-                state.gallery = view == 1;
-                state.reveal = true;
-                if !state.gallery {
-                    state.queue = None;
-                }
+            if scope.hidden > 0 {
+                caution(ui, scope.summary());
+            } else {
+                small(ui, format!("已勾選 {} 筆", scope.selected));
             }
-            let target = next_issue(&self.p.rows, indices, state.active);
-            if ui
-                .add_enabled(target.is_some(), Button::new("下一筆待修"))
-                .on_disabled_hover_text("顯示範圍內沒有待修列")
-                .clicked()
-            {
-                state.active = target;
-                state.reveal = true;
-                state.gallery = true;
-                self.ctl.preview = None;
-            }
-
-            if ui
-                .add_enabled(visible > 0, Button::new(format!("調整勾選列 ({visible})")))
-                .on_hover_text("只調整可見、勾選且未送出的工單")
-                .clicked()
+            if visible > 0
+                && ui
+                    .button(format!("調整這 {visible} 筆…"))
+                    .on_hover_text("字高、行長與線色。只改目前看得到、已勾選且未送出的")
+                    .clicked()
             {
                 state.adjustment = Some(Adjustment {
                     h: self.p.style.height,
@@ -426,15 +409,31 @@ impl Studio {
                     ..Default::default()
                 });
             }
+            if self.p.rows.iter().any(workspace::passed)
+                && ui
+                    .button("只勾選通過的")
+                    .on_hover_text("從全部名單勾選檢查通過且未完成的，輸出時會再檢查一次")
+                    .clicked()
+            {
+                for r in self.p.rows.iter_mut().filter(|r| !r.done) {
+                    r.selected = workspace::passed(r);
+                }
+            }
+            let target = next_issue(&self.p.rows, indices, state.active);
+            if target.is_some() && ui.button("下一筆待修").clicked() {
+                state.active = target;
+                state.reveal = true;
+                self.ctl.preview = None;
+            }
         });
         if let Some(mut edit) = state.adjustment.take() {
             let mut apply = false;
             let mut cancel = false;
             let modal = eg::Modal::new(Id::new("batch-layout")).show(ui.ctx(), |ui| {
                 ui.set_width(340.);
-                ui.heading("調整勾選列");
+                ui.heading(format!("調整 {visible} 筆"));
                 ui.label(format!(
-                    "只調整畫面篩選內的 {visible} 筆，隱藏與已送出列保持不變。"
+                    "只改目前看得到的 {visible} 筆，其他列與已送出的不變。"
                 ));
                 ui.horizontal(|ui| {
                     check(ui, &mut edit.height, "字高");
@@ -578,7 +577,7 @@ impl Studio {
         };
         let mut changed = false;
         let mut save = false;
-        let label = format!("校稿 · 第 {} 列", number(i, r));
+        let label = format!("第 {} 列", number(i, r));
         group(ui, &label, |ui| {
             if hidden {
                 caution(ui, "此列不在目前的篩選範圍內。");
@@ -605,6 +604,11 @@ impl Studio {
                     r.layout = custom.then(|| self.p.style.clone());
                     changed = true;
                 }
+                row(ui, "姓名線色", |ui| {
+                    changed |= line(ui, &mut r.name_rgb, "沿用共用線色", 148.)
+                        .on_hover_text("可填 #106659。有圖案時需開啟「姓名前換色」。")
+                        .changed();
+                });
                 if let Some(style) = &mut r.layout {
                     changed |= num(ui, "字高", &mut style.height, 3., 100., 0.1, " mm");
                     changed |= num(ui, "行長上限", &mut style.width, 3., 500., 0.1, " mm");

@@ -213,6 +213,11 @@ impl Library {
             self.save();
         }
     }
+    /// The newest works for the empty canvas.
+    pub fn latest(&self) -> Vec<PathBuf> {
+        let found = self.index.recent.iter().filter(|p| p.is_file());
+        found.take(2).cloned().collect()
+    }
     pub fn show(&mut self, folder: Option<PathBuf>) {
         self.open = true;
         if let Some(dir) = folder {

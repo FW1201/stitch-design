@@ -130,6 +130,8 @@ pub(super) fn setup(ctx: &eg::Context) {
         s.animation_time = 0.1;
         s.interaction.tooltip_delay = 0.35;
     });
+    // ⌘ with plus and minus zooms the canvas instead of the whole interface.
+    ctx.options_mut(|o| o.zoom_with_keyboard = false);
     ctx.set_visuals(visuals(false));
 }
 pub(super) fn visuals(dark: bool) -> Visuals {
@@ -825,11 +827,6 @@ pub(super) fn note(ui: &mut Ui, text: impl Into<String>) {
         .show(ui, |ui| ui.add(Label::new(text).wrap()));
 }
 /// How wide `small` text is, to leave room for it.
-pub(super) fn small_width(ui: &Ui, text: &str) -> f32 {
-    words(ui, text, HINT, Color32::BLACK, f32::INFINITY, false)
-        .size()
-        .x
-}
 /// A quiet line inside `pad` or a dialog.
 pub(super) fn small(ui: &mut Ui, text: impl Into<String>) -> Response {
     let text = RichText::new(text).size(HINT).color(look(ui).sub);
@@ -921,26 +918,130 @@ pub(super) fn chip(ui: &mut Ui, col: Color32, on: bool, name: &str, size: f32) -
     }
     res.on_hover_cursor(CursorIcon::PointingHand)
 }
-/// A card as wide as its content, centred above the canvas.
-pub(super) fn floating(ui: &mut Ui, add: impl FnOnce(&mut Ui)) {
-    let id = ui.id().with("floating");
-    let width: f32 = ui.data(|d| d.get_temp(id)).unwrap_or(400.);
-    let left = ((ui.available_width() - width) * 0.5).max(0.);
-    ui.horizontal(|ui| {
-        ui.spacing_mut().item_spacing.x = 0.;
-        ui.add_space(left);
-        let r = Frame::new()
-            .fill(look(ui).card)
-            .corner_radius(CARD)
-            .inner_margin(Margin::symmetric(10, 4))
-            .show(ui, |ui| ui.horizontal(add))
-            .response
-            .rect;
-        if (r.width() - width).abs() > 0.5 {
-            ui.data_mut(|d| d.insert_temp(id, r.width()));
-            ui.ctx().request_repaint();
+/// The open surface around the hoop, a shade away from the cloth.
+pub(super) fn surface(light: bool) -> Color32 {
+    if light { hex(0xE3ECFA) } else { hex(0x0A1834) }
+}
+/// Tools that float over the canvas in the middle of `at`, as wide as their content.
+pub(super) fn shelf(ui: &mut Ui, at: Rect, id: &str, add: impl FnOnce(&mut Ui)) {
+    let id = ui.id().with(id);
+    let size: Vec2 = ui.data(|d| d.get_temp(id)).unwrap_or(vec2(320., 42.));
+    let r = Rect::from_center_size(at.center(), size);
+    let r = r.translate(vec2((at.left() - r.left()).max(0.), 0.));
+    // Registered first, so the tools stay on top and the canvas below ignores the gaps.
+    ui.interact(r, id.with("back"), Sense::click_and_drag());
+    let l = look(ui);
+    let room = Rect::from_min_size(r.min, vec2(at.width().max(size.x), size.y));
+    let mut child = ui.new_child(UiBuilder::new().max_rect(room));
+    child.spacing_mut().item_spacing.x = 2.;
+    let now = Frame::new()
+        .fill(l.card)
+        .stroke(Stroke::new(1_f32, l.line))
+        .corner_radius(CARD)
+        .inner_margin(Margin::symmetric(6, 3))
+        .shadow(eg::Shadow {
+            offset: [0, 2],
+            blur: 10,
+            spread: 0,
+            color: Color32::from_black_alpha(28),
+        })
+        .show(&mut child, |ui| ui.horizontal(add))
+        .response
+        .rect
+        .size();
+    if (now - size).length() > 0.5 {
+        ui.data_mut(|d| d.insert_temp(id, now));
+        ui.ctx().request_repaint();
+    }
+}
+/// A short line on the drawing itself, such as the size while an object is dragged.
+pub(super) fn tag(ui: &Painter, within: Rect, at: Pos2, text: &str, strong: bool) {
+    let size = if strong { 15. } else { 13. };
+    let text = ui.layout_no_wrap(
+        text.into(),
+        FontId::proportional(size),
+        hex(if strong { 0xFFFFFF } else { 0xE4EEFF }),
+    );
+    let half = text.size() * 0.5 + vec2(9., if strong { 6. } else { 3. });
+    let area = within.shrink2(half + Vec2::splat(4.));
+    let at = if area.is_positive() {
+        area.clamp(at)
+    } else {
+        at
+    };
+    let back = Rect::from_center_size(at, half * 2.);
+    ui.rect_filled(back, 6, hex(0x1A302F).gamma_multiply(0.94));
+    ui.galley(at - text.size() * 0.5, text, Color32::WHITE);
+}
+/// Choices shown as pictures with their names. Returns the one that was clicked.
+pub(super) fn tiles(
+    ui: &mut Ui,
+    on: Option<usize>,
+    items: &[(&str, &str)],
+    columns: usize,
+) -> Option<usize> {
+    const GAP: f32 = 6.;
+    const TALL: f32 = 60.;
+    rule(ui);
+    ui.add_space(7.);
+    let l = look(ui);
+    let n = columns as f32;
+    let wide = (ui.available_width() - GAP * (n - 1.)) / n;
+    let rows = items.len().div_ceil(columns) as f32;
+    let size = vec2(ui.available_width(), rows * (TALL + GAP) - GAP);
+    let (r, area) = ui.allocate_exact_size(size, Sense::hover());
+    ui.add_space(7.);
+    let mut hit = None;
+    for (i, &(icon, label)) in items.iter().enumerate() {
+        let at = vec2(
+            (i % columns) as f32 * (wide + GAP),
+            (i / columns) as f32 * (TALL + GAP),
+        );
+        let cell = Rect::from_min_size(r.min + at, vec2(wide, TALL));
+        let res = ui.interact(cell, area.id.with(i), Sense::click());
+        let (enabled, chosen) = (ui.is_enabled(), on == Some(i));
+        res.widget_info(|| {
+            WidgetInfo::selected(WidgetType::SelectableLabel, enabled, chosen, label)
+        });
+        let (back, edge, col) = if chosen {
+            (l.soft, l.key, l.key)
+        } else if res.hovered() {
+            (l.soft, l.line, l.ink)
+        } else {
+            (l.field, l.line, l.sub)
+        };
+        let pen = Stroke::new(if chosen { 1.5_f32 } else { 1. }, edge);
+        ui.painter().rect(cell, EDGE, back, pen, StrokeKind::Inside);
+        let spot = Rect::from_center_size(cell.center() - vec2(0., 10.), Vec2::splat(25.));
+        svg(ui, icon, 25., col).paint_at(ui, spot);
+        let name = words(ui, label, 13.5, l.ink, wide - 6., false);
+        let x = cell.center().x - name.size().x * 0.5;
+        put(ui, pos2(x, cell.center().y + 18.), name, l.ink);
+        ring(ui, &res, cell);
+        if res
+            .on_hover_cursor(CursorIcon::PointingHand)
+            .on_hover_text(label)
+            .clicked()
+        {
+            hit = Some(i);
         }
-    });
+    }
+    hit
+}
+/// `tiles` bound to a value. True when the value changed.
+pub(super) fn pick_tile<T: PartialEq + Clone>(
+    ui: &mut Ui,
+    v: &mut T,
+    items: &[(T, &str, &str)],
+    columns: usize,
+) -> bool {
+    let shown: Vec<_> = items.iter().map(|i| (i.1, i.2)).collect();
+    let on = items.iter().position(|i| i.0 == *v);
+    let hit = tiles(ui, on, &shown, columns);
+    if let Some(i) = hit {
+        *v = items[i].0.clone();
+    }
+    hit.is_some() && hit != on
 }
 /// The card with the playback controls below the canvas.
 pub(super) fn player(ui: &mut Ui, add: impl FnOnce(&mut Ui)) {

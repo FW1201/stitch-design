@@ -184,7 +184,6 @@ impl Studio {
             if locked {
                 return;
             }
-            self.align_tools(ui);
             acts(ui, |ui| {
                 if tool(ui, "thread", "編輯物件線色").clicked() {
                     self.tab = 3;
@@ -509,18 +508,23 @@ impl Studio {
             }
             note(ui, "點畫布加節點，右鍵退一點。藍點為起針。");
             let line = &mut self.desk.line;
-            let kinds = [(0, "平針"), (1, "三針"), (2, "往返"), (3, "斜包針")];
-            pick(ui, &mut line.mode, &kinds);
+            let kinds = [
+                (0, "run", "平針"),
+                (1, "three", "三針"),
+                (2, "both", "往返"),
+                (3, "slant", "斜包針"),
+            ];
+            pick_tile(ui, &mut line.mode, &kinds, 4);
             num(ui, "針距", &mut line.step, 0.3, 10., 0.1, " mm");
             if line.mode == 3 {
                 num(ui, "包針寬", &mut line.width, 0.3, 10., 0.1, " mm");
-                row(ui, "轉角", |ui| {
-                    let labels = ["自動", "收尖", "分角", "斜接"];
-                    let on = Some(line.corner as usize);
-                    if let Some(n) = strip(ui, on, &labels, f32::INFINITY) {
-                        line.corner = n as u8;
-                    }
-                });
+                let corners = [
+                    (0, "auto", "自動轉角"),
+                    (1, "tip", "收尖"),
+                    (2, "miter", "分角"),
+                    (3, "bevel", "斜接"),
+                ];
+                pick_tile(ui, &mut line.corner, &corners, 4);
                 num(ui, "端部封口", &mut line.caps, 0, 6, 0.2, " 組");
                 let foam = acts(ui, |ui| {
                     ui.button("泡棉試樣 · 自動封口")
@@ -785,7 +789,7 @@ impl Studio {
 
     pub(super) fn machine(&mut self, ui: &mut Ui) {
         let before = (self.p.hoop, self.p.trim, self.p.profile.clone());
-        group_with(ui, "機器設定", "Tajima　TEMX-C1501", |ui| {
+        group_with(ui, "機台設定", "Tajima　TEMX-C1501", |ui| {
             pad(ui, |ui| {
                 small(ui, "可繡區 · 寬 × 高（mm）");
                 ui.horizontal(|ui| {
@@ -796,8 +800,8 @@ impl Studio {
                     field(ui, DragValue::new(h).range(1.0..=1000.), wide);
                 });
             });
-            let shapes = [(false, "矩形框"), (true, "橢圓框")];
-            pick(ui, &mut self.p.profile.oval, &shapes);
+            let shapes = [(false, "rect", "矩形框"), (true, "oval", "橢圓框")];
+            pick_tile(ui, &mut self.p.profile.oval, &shapes, 2);
             self.exclusion_ui(ui);
             let c = &mut self.p.profile;
             let tail = format!("{:.1} mm", c.inset);
@@ -1112,47 +1116,27 @@ impl Studio {
         }
         self.desk.multi.clear();
     }
-    fn align_tools(&mut self, ui: &mut Ui) {
-        let ids = self.selected();
-        if ids.len() < 2 {
-            head(ui, "Shift 點選多件，可一起移動及對齊。");
+    /// Aligns the selection with the object chosen last. `n` counts as in `stage::ALIGN`.
+    pub(super) fn align(&mut self, n: usize) {
+        let Some(a) = self.p.layers.get(self.chosen).and_then(bounds) else {
             return;
-        }
-        row(ui, &format!("選取 {} 件", ids.len()), |ui| {
-            if ui.button("解散").clicked() {
-                self.group(true)
-            }
-            if ui.button("群組").clicked() {
-                self.group(false)
-            }
-        });
-        acts(ui, |ui| {
-            for (n, label) in ["靠左", "靠右", "靠上", "靠下", "水平居中", "垂直居中"]
-                .iter()
-                .enumerate()
-            {
-                if ui.button(*label).clicked()
-                    && let Some(a) = bounds(&self.p.layers[self.chosen])
-                {
-                    self.checkpoint();
-                    for &i in &ids {
-                        let l = &mut self.p.layers[i];
-                        if let Some(b) = bounds(l) {
-                            match n {
-                                0 => l.x += a[0] - b[0],
-                                1 => l.x += a[2] - b[2],
-                                2 => l.y += a[3] - b[3],
-                                3 => l.y += a[1] - b[1],
-                                4 => l.x += (a[0] + a[2] - b[0] - b[2]) / 2,
-                                _ => l.y += (a[1] + a[3] - b[1] - b[3]) / 2,
-                            }
-                            l.x = l.x.clamp(-9999, 9999);
-                            l.y = l.y.clamp(-9999, 9999);
-                        }
-                    }
+        };
+        self.checkpoint();
+        for i in self.selected() {
+            let l = &mut self.p.layers[i];
+            if let Some(b) = bounds(l) {
+                match n {
+                    0 => l.x += a[0] - b[0],
+                    1 => l.x += a[2] - b[2],
+                    2 => l.y += a[3] - b[3],
+                    3 => l.y += a[1] - b[1],
+                    4 => l.x += (a[0] + a[2] - b[0] - b[2]) / 2,
+                    _ => l.y += (a[1] + a[3] - b[1] - b[3]) / 2,
                 }
+                l.x = l.x.clamp(-9999, 9999);
+                l.y = l.y.clamp(-9999, 9999);
             }
-        });
+        }
     }
     pub(super) fn select_canvas(&mut self, r: &Response, paint: &Painter, mid: Pos2, k: f32) {
         let box_for = |l: &Layer| {
@@ -1226,6 +1210,12 @@ impl Studio {
                 self.pan += r.drag_delta()
             } else if let (Some(p), Some(start)) = (r.interact_pointer_pos(), self.desk.anchor) {
                 let offset = (p - start) * 10. / k;
+                let text = format!(
+                    "X {:+.1}　Y {:+.1} mm",
+                    offset.x.round() / 10.,
+                    -offset.y.round() / 10.
+                );
+                tag(paint, r.rect, p + vec2(0., 32.), &text, true);
                 for &(i, x, y) in &self.desk.moving {
                     if let Some(l) = self.p.layers.get_mut(i) {
                         l.x = (x + offset.x.round() as i32).clamp(-9999, 9999);

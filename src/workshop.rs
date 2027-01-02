@@ -104,6 +104,31 @@ impl Default for Bench {
         }
     }
 }
+const PICTURES: [&str; 12] = [
+    "tatami", "satin", "run", "spiral", "contour", "blanket", "cross", "maze", "flower", "fade",
+    "patch", "foam",
+];
+/// The three everyday stitches first. The others open on demand, the one in use always shows.
+fn stitch_tiles(ui: &mut Ui, mode: &mut usize) {
+    let show = |ui: &mut Ui, mode: &mut usize, set: &[usize]| {
+        let items: Vec<_> = set.iter().map(|&i| (PICTURES[i], MODES[i])).collect();
+        let on = set.iter().position(|i| i == mode);
+        if let Some(n) = tiles(ui, on, &items, 3) {
+            *mode = set[n];
+        }
+    };
+    show(ui, mode, &[0, 1, 2]);
+    let id = ui.make_persistent_id("more-stitches");
+    let open =
+        eg::collapsing_header::CollapsingState::load(ui.ctx(), id).is_some_and(|s| s.is_open());
+    if *mode > 2 && !open {
+        let now = *mode;
+        show(ui, mode, &[now]);
+    }
+    fold(ui, "more-stitches", "更多針法", "9 種", false, |ui| {
+        show(ui, mode, &[3, 4, 5, 6, 7, 8, 9, 10, 11]);
+    });
+}
 impl Studio {
     pub(super) fn copy_set(&mut self, cut: bool) -> bool {
         let ids = self.selected();
@@ -182,58 +207,68 @@ impl Studio {
             self.clipboard.len()
         ));
     }
-    pub(super) fn layer_controls(&mut self, ui: &mut Ui) {
-        let Some(l) = self.p.layers.get_mut(self.chosen) else {
+    /// Hidden objects are still sewn, so this stays in view while there are any.
+    pub(super) fn hidden_note(&mut self, ui: &mut Ui) {
+        if !self.p.layers.iter().any(|l| l.hidden) {
             return;
-        };
-        switch(ui, &mut l.locked, "鎖定形狀");
-        switch(ui, &mut l.hidden, "畫布隱藏");
-        if self.p.layers.iter().any(|l| l.hidden) {
-            alert(ui, "隱藏僅影響打版畫布，仍會輸出。");
-            acts(ui, |ui| {
-                if ui.button("全部顯示").clicked() {
-                    for l in &mut self.p.layers {
-                        l.hidden = false;
-                    }
-                }
-            });
+        }
+        alert(ui, "有物件在畫布隱藏，輸出時仍會繡。");
+        if acts(ui, |ui| tool(ui, "eye", "全部顯示").clicked()) {
+            for l in &mut self.p.layers {
+                l.hidden = false;
+            }
         }
     }
     /// Ways to select several objects at once.
     pub(super) fn choose(&mut self, ui: &mut Ui) {
-        if self.p.layers.is_empty() {
+        if self.p.layers.len() < 2 {
             return;
         }
+        let mut how = 0;
         acts(ui, |ui| {
-            if ui.button("選同色").clicked() {
-                let current = self.p.layers[self.chosen].inks.first();
-                self.desk.multi = self
-                    .p
-                    .layers
-                    .iter()
+            let face = Button::image_and_text(svg(ui, "chosen", 18., ink(ui)), "選取…");
+            eg::containers::menu::MenuButton::from_button(face.min_size(vec2(0., 34.))).ui(
+                ui,
+                |ui| {
+                    ui.set_min_width(150.);
+                    for (i, (name, key)) in [
+                        ("全部", keys("A")),
+                        ("同色的", String::new()),
+                        ("反過來選", String::new()),
+                    ]
+                    .into_iter()
                     .enumerate()
-                    .filter(|(_, l)| l.inks.first() == current)
-                    .map(|(i, _)| i)
-                    .collect();
-                self.desk.design = 1;
-            }
-            if ui.button("反選").clicked() {
-                let old = self.selected();
-                self.desk.multi = (0..self.p.layers.len())
-                    .filter(|i| old.binary_search(i).is_err())
-                    .collect();
-                if let Some(&i) = self.desk.multi.first() {
-                    self.chosen = i;
-                    self.desk.design = 1
-                } else {
-                    self.status = Status::hint("沒有未選取的物件")
-                }
-            }
-            if ui.button("全選").clicked() {
-                self.desk.multi = (0..self.p.layers.len()).collect();
-                self.desk.design = 1;
-            }
+                    {
+                        if ui.add(Button::new(name).shortcut_text(key)).clicked() {
+                            how = i + 1;
+                            ui.close();
+                        }
+                    }
+                },
+            );
+            small(ui, "按住 Shift 可多選");
         });
+        let n = self.p.layers.len();
+        match how {
+            1 => self.desk.multi = (0..n).collect(),
+            2 => {
+                let current = self.p.layers[self.chosen].inks.first();
+                self.desk.multi = (0..n)
+                    .filter(|&i| self.p.layers[i].inks.first() == current)
+                    .collect();
+            }
+            3 => {
+                let old = self.selected();
+                self.desk.multi = (0..n).filter(|i| old.binary_search(i).is_err()).collect();
+                let Some(&i) = self.desk.multi.first() else {
+                    self.status = Status::hint("沒有未選取的物件");
+                    return;
+                };
+                self.chosen = i;
+            }
+            _ => return,
+        }
+        self.desk.design = 1;
     }
     /// Contour tools. On the size page they sit inside a card, elsewhere they form the page.
     pub(super) fn workshop(&mut self, ui: &mut Ui) {
@@ -436,9 +471,7 @@ impl Studio {
         group_with(ui, "針法", method, |ui| {
             self.shape_row(ui, shapes);
             let opts = &mut self.bench.ops;
-            if let Some(n) = segs(ui, Some(opts.mode), &MODES) {
-                opts.mode = n;
-            }
+            stitch_tiles(ui, &mut opts.mode);
             if opts.mode == 8 {
                 text(ui, "花樣 X,Y · 空格分點，斜線分段", &mut opts.motif, "");
                 num(ui, "重複間距", &mut opts.tile, 0.5, 50., 0.1, " mm");
@@ -488,12 +521,14 @@ impl Studio {
             let s = &mut self.p.style;
             num(ui, "間距", &mut s.spacing, 0.2, 2., 0.01, " mm");
             num(ui, "角度", &mut s.angle, -180, 180, 1., "°");
-            num(ui, "包針分割", &mut opts.split, 0., 12., 0.1, " mm");
-            num(ui, "最短針距", &mut opts.minimum, 0., 2., 0.05, " mm");
-            num(ui, "拉力補償", &mut s.pull, 0., 2., 0.01, " mm");
-            switch(ui, &mut s.underlay, "底針");
-            switch(ui, &mut opts.short, "轉角短針");
-            switch(ui, &mut opts.overlap, "移除圖形內被覆蓋的針跡");
+            fold(ui, "fine", "細部設定", "", false, |ui| {
+                num(ui, "包針分割", &mut opts.split, 0., 12., 0.1, " mm");
+                num(ui, "最短針距", &mut opts.minimum, 0., 2., 0.05, " mm");
+                num(ui, "拉力補償", &mut s.pull, 0., 2., 0.01, " mm");
+                switch(ui, &mut s.underlay, "底針");
+                switch(ui, &mut opts.short, "轉角短針");
+                switch(ui, &mut opts.overlap, "移除圖形內被覆蓋的針跡");
+            });
         });
         let l = &self.p.layers[self.chosen];
         let warn = l.modified || l.recipe.is_some();
@@ -505,7 +540,7 @@ impl Studio {
                     "同意轉輪廓，取代文字或手改針跡",
                 );
             }
-            primary(ui, "套用針法並重算")
+            primary(ui, "套用針法")
         });
         if apply {
             self.reshape_layer(1);

@@ -19,6 +19,8 @@ cat > "$APP/Contents/Info.plist" <<PLIST
 <?xml version="1.0" encoding="UTF-8"?>
 <plist version="1.0"><dict>
 <key>CFBundleDisplayName</key><string>Stitch Design</string>
+<key>CFBundleDevelopmentRegion</key><string>zh-Hant</string>
+<key>CFBundleLocalizations</key><array><string>zh-Hant</string></array>
 <key>CFBundleName</key><string>Stitch Design</string>
 <key>CFBundleExecutable</key><string>StitchDesign</string>
 <key>CFBundleIconFile</key><string>StitchDesign.icns</string>

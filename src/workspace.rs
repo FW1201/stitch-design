@@ -4,6 +4,8 @@ pub(super) const INSPECTOR: f32 = 318.;
 pub(super) const OUTPUT: f32 = 302.;
 pub(super) const MACHINE: f32 = 286.;
 pub(super) const PINNED: f32 = 216.;
+/// Smallest and largest zoom of the canvas. 1 shows the whole hoop.
+pub(super) const ZOOM: [f32; 2] = [0.05, 40.];
 
 #[derive(Clone, Copy)]
 pub(super) struct LayoutPlan {
@@ -158,7 +160,7 @@ impl Studio {
         ui.horizontal_wrapped(|ui| {
             ui.strong(format!("{kind}  {w} × {h} mm"));
             small(ui, format!("禁區 {n} 處"));
-            if ui.button("機器設定").clicked() {
+            if ui.button("機台設定").clicked() {
                 self.work.machine = true;
             }
         });
@@ -175,7 +177,7 @@ impl Studio {
         }
         let modal = eg::Modal::new(Id::new("machine-dialog")).show(ctx, |ui| {
             ui.set_width(340.);
-            let close = heading_bar(ui, "機器設定", "完成");
+            let close = heading_bar(ui, "機台設定", "完成");
             ScrollArea::vertical()
                 .max_height((ctx.content_rect().height() - 150.).max(180.))
                 .show(ui, |ui| self.machine(ui));
@@ -372,6 +374,17 @@ fn recovered_project_needs_separate_save() {
     assert!(!app.unsaved());
 }
 
+/// What a wheel or trackpad movement does to the canvas: zoom factor and shift.
+/// Two fingers move the surface, a mouse wheel and a pinch zoom at the pointer.
+pub(super) fn gesture(pinch: f32, scroll: Vec2, wheel: bool) -> (f32, Vec2) {
+    if pinch != 1. {
+        (pinch, Vec2::ZERO)
+    } else if wheel {
+        (magnification(1., scroll.y), vec2(scroll.x, 0.))
+    } else {
+        (1., scroll)
+    }
+}
 // Some drivers send both a zoom factor and a scroll delta for one gesture.
 pub(super) fn magnification(pinch: f32, scroll: f32) -> f32 {
     if pinch != 1. {
@@ -427,7 +440,7 @@ impl Studio {
                 if primary(
                     ui,
                     if editing {
-                        "套用至選取文字"
+                        "更新這段文字"
                     } else {
                         "加入文字物件"
                     },
@@ -476,6 +489,9 @@ fn pinch_and_scroll_do_not_multiply() {
     assert_eq!(magnification(1.2, 30.), 1.2);
     assert!(magnification(1., 30.) > 1.);
     assert_eq!(magnification(1., 0.), 1.);
+    assert_eq!(gesture(1.2, vec2(5., 30.), true), (1.2, Vec2::ZERO));
+    assert_eq!(gesture(1., vec2(5., 30.), false), (1., vec2(5., 30.)));
+    assert!(gesture(1., vec2(0., 30.), true).0 > 1.);
 }
 
 impl Studio {

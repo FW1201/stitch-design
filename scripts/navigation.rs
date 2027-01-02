@@ -104,6 +104,9 @@ mod ui_smoke {
                 Rect::from_min_size(Pos2::ZERO, self.dims).contains(target),
                 "{label} hidden at {target:?}"
             );
+            self.press(target);
+        }
+        fn press(&mut self, target: Pos2) {
             let event = |pressed| Event::PointerButton {
                 pos: target,
                 button: PointerButton::Primary,
@@ -526,6 +529,7 @@ mod ui_smoke {
             r.a.tab = 0;
             r.a.ctl.review = true;
             r.a.confirmed = true;
+            r.click("更多格式", false);
             r.click("按換色分檔與停機步驟", false);
             r.click("依貼布段落帶入", false);
             assert_eq!(
@@ -680,8 +684,9 @@ mod ui_smoke {
         for size in [vec2(1000., 650.), vec2(1240., 800.)] {
             let mut r = Run::new(size);
             r.click("尺寸", false);
-            r.click("固定位置 · 中心", true);
-            r.click("左上", false);
+            // The nine dots carry no text. The first one sits right above the label.
+            let label = r.reveal("固定點 · 中心", false).unwrap();
+            r.press(label + vec2(137., -25.));
             assert_eq!(r.a.bench.pivot, 0);
             r.a.p.layers = vec![
                 Line {
@@ -769,7 +774,7 @@ mod ui_smoke {
         r.click("輸出", false);
         assert!(r.visible("輸出 A0000001.DST", false).is_some());
         assert!(!r.a.confirmed);
-        r.click("機器設定", false);
+        r.click("機台設定", false);
         assert!(r.a.work.machine);
         // The close icon uses a tooltip, not a rendered text label.
         r.frame(vec![]);
@@ -782,13 +787,105 @@ mod ui_smoke {
             modifiers: Modifiers::default(),
         }]);
         assert!(!r.a.work.machine);
-        r.click("已核對原點與可繡範圍", false);
+        r.click("我已核對原點與可繡範圍", false);
         assert!(r.a.confirmed);
         r.click("返回編輯", false);
         assert!(!r.a.confirmed);
         r.dims = vec2(1440., 800.);
         r.frame(vec![]);
         assert!(r.visible("物件清單", false).is_some());
+    }
+
+    /// The view moves and zooms, the design does not. One drag is one undo step.
+    #[test]
+    fn full_menu_navigation_nineteen_open_canvas() {
+        for size in [vec2(1000., 650.), vec2(1440., 800.)] {
+            let mut r = Run::new(size);
+            r.click("物件", false);
+            r.a.p.sync_colors();
+            let saved = r.a.p.clone();
+            let steps = r.a.history.len();
+            let empty = pos2(150., r.dims.y * 0.72);
+            let wheel = |unit, y| Event::MouseWheel {
+                unit,
+                delta: vec2(0., y),
+                modifiers: Modifiers::default(),
+            };
+            // Two fingers move the surface, a mouse wheel zooms at the pointer.
+            r.frame(vec![
+                Event::PointerMoved(empty),
+                wheel(MouseWheelUnit::Point, -30.),
+            ]);
+            for _ in 0..20 {
+                r.frame(vec![]);
+            }
+            assert!(r.a.pan.y < -20. && r.a.zoom == 1., "{:?}", r.a.pan);
+            r.frame(vec![wheel(MouseWheelUnit::Line, 2.)]);
+            for _ in 0..20 {
+                r.frame(vec![]);
+            }
+            assert!(r.a.zoom > 1.);
+            r.frame(vec![Event::Zoom(0.3)]);
+            assert!(r.a.zoom < 1.);
+            // A drag on an empty spot moves the surface too, also while text is unfinished.
+            let button = |pos, pressed| Event::PointerButton {
+                pos,
+                button: PointerButton::Primary,
+                pressed,
+                modifiers: Modifiers::default(),
+            };
+            for draft in [false, true] {
+                r.a.work.draft = draft;
+                let old = r.a.pan;
+                r.frame(vec![button(empty, true)]);
+                for n in 1..=4 {
+                    r.frame(vec![Event::PointerMoved(empty + vec2(12., -6.) * n as f32)]);
+                }
+                r.frame(vec![button(empty + vec2(48., -24.), false)]);
+                assert!(!r.a.work.ask_draft, "moving the view needs no answer");
+                assert!((r.a.pan - old).length() > 20., "draft {draft}");
+            }
+            r.a.work.draft = false;
+            assert!(r.a.p == saved && r.a.history.len() == steps);
+            r.a.nav.fit = true;
+            r.frame(vec![]);
+            assert_eq!((r.a.pan, r.a.zoom), (Vec2::ZERO, 1.));
+            // Objects beside the hoop are named and can be fetched.
+            r.a.p.layers[0].x = 1500;
+            r.a.nav.fit = true;
+            r.frame(vec![]);
+            assert!(r.a.zoom < 1.);
+            assert!(r.visible("「山海工坊」超出繡框", false).is_some());
+            r.click("移回繡框內", false);
+            assert!(r.a.strays().is_empty() && r.visible("移回繡框內", false).is_none());
+            r.click("移除", false);
+            assert!(r.a.p.layers.is_empty());
+            r.a.text.clear();
+            r.click("打字", false);
+            assert!(r.a.tab == 0 && r.a.desk.design == 0);
+        }
+    }
+    /// A short list fits on a small window, ten names at once.
+    #[test]
+    fn full_menu_navigation_nineteen_batch_lines() {
+        let mut r = Run::new(vec2(1000., 650.));
+        r.a.p.rows = (0..30)
+            .map(|i| stitch_design::model::Row {
+                code: format!("B{i:07}"),
+                name: "山".into(),
+                selected: true,
+                ..Default::default()
+            })
+            .collect();
+        r.click("批次", false);
+        for i in 0..8 {
+            assert!(r.visible(&format!("B{i:07}"), false).is_some(), "line {i}");
+        }
+        // The details of a name open beside the table.
+        r.click("B0000003", false);
+        assert!(r.visible("第 5 列", false).is_some());
+        r.click("列", false);
+        assert!(r.a.p.rows.iter().all(|r| !r.selected));
     }
 
     #[test]
@@ -855,6 +952,7 @@ mod ui_smoke {
                     _ => (),
                 }
             }
+            r.click("說明", false);
             r.click("新手引導", false);
             assert!(r.a.nav.guide);
             r.click("尺寸", false);
@@ -866,6 +964,7 @@ mod ui_smoke {
             assert!(r.a.ctl.review);
             r.click("上一步", false);
             assert!(!r.a.ctl.review);
+            r.click("說明", false);
             r.click("結束引導", false);
             assert!(!r.a.nav.guide);
             for id in 1..=128 {

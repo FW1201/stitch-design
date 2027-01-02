@@ -72,6 +72,52 @@ pub(super) fn svg(ui: &Ui, name: &str, size: f32, col: Color32) -> eg::Image<'st
             "calc"=>"M5 3h14v18H5zM8 7h8v3H8zM8 14h.1M12 14h.1M16 14h.1M8 17.5h.1M12 17.5h.1M16 17.5h.1",
             "merge"=>"M4 4c0 8 8 6 8 16M20 4c0 8-8 6-8 16m-4-4 4 4 4-4",
             "needle"=>"M18 3 4 18l3 2L21 6q0-4-3-3ZM7 20 3 22M16 8l2-2",
+            "grid"=>"M3 3h18v18H3zM3 9h18M3 15h18M9 3v18M15 3v18",
+            "hop"=>"M3 19h.1M21 19h.1M4 15q8-13 15-2m.5-6v6h-6",
+            "cloth"=>"M21 12a9 9 0 1 1-18 0a9 9 0 1 1 18 0M12 3v18M12 8h7.5M12 12h9M12 16h7.5",
+            "hide"=>"M2 12q10-14 20 0q-10 14-20 0M15 12a3 3 0 1 1-6 0a3 3 0 1 1 6 0M4 3l16 18",
+            "copy"=>"M8 8h12v12H8zM16 8V4H4v12h4",
+            "fore"=>"M4 20h16M4 16h16M12 12V3m-4 4 4-4 4 4",
+            "back"=>"M4 4h16M4 8h16M12 12v9m-4-4 4 4 4-4",
+            "trash"=>"M4 7h16M9 7V4h6v3M6 7l1 14h10l1-14M10 11v6M14 11v6",
+            "group"=>"M4 4h10v10H4zM10 10h10v10H10z",
+            "ungroup"=>"M3 3h8v8H3zM13 13h8v8h-8zM15 9l5-5M4 20l5-5",
+            "chosen"=>"M3 7V3h4M17 3h4v4M21 17v4h-4M7 21H3v-4M7 12l3.5 3.5L17 9",
+            "more"=>"M5 12h.1M12 12h.1M19 12h.1",
+            "help"=>"M21 12a9 9 0 1 1-18 0a9 9 0 1 1 18 0M9 9.5q.5-3 3-3t3 2.7q0 1.8-3 3.3v1.500M12 17.5v.1",
+            "al"=>"M4 2v20M8 6h12v4H8zM8 14h7v4H8z",
+            "ar"=>"M20 2v20M4 6h12v4H4zM9 14h7v4H9z",
+            "at"=>"M2 4h20M6 8v12h4V8zM14 8v7h4V8z",
+            "ab"=>"M2 20h20M6 4v12h4V4zM14 9v7h4V9z",
+            "ach"=>"M12 2v20M5 6h14v4H5zM8 14h8v4H8z",
+            "acv"=>"M2 12h20M6 5v14h4V5zM14 8v8h4V8z",
+            "h"=>"M2 9h5v6H2zM9.5 9h5v6h-5zM17 9h5v6h-5z",
+            "v"=>"M9 2h6v5H9zM9 9.5h6v5H9zM9 17h6v5H9z",
+            "arc"=>"M2 18Q12 4 22 18M6 9 4 6M12 7V3M18 9l2-3",
+            "first"=>"M3 3v18M7 7h14M7 12h9M7 17h12",
+            "mid"=>"M5 7h14M8 12h8M6 17h12",
+            "last"=>"M21 3v18M3 7h14M8 12h9M5 17h12",
+            "rect"=>"M3 5h18v12H3zM10 17v4h4v-4",
+            "oval"=>"M21 11a9 6.5 0 1 1-18 0a9 6.5 0 1 1 18 0M10 17.5V21h4v-3.5",
+            "tatami"=>"M3 5h7M13 5h8M3 10h3M9 10h6M18 10h3M3 15h7M13 15h8M3 20h3M9 20h6M18 20h3",
+            "satin"=>"M3 19 6 5l3 14L12 5l3 14L18 5l3 14",
+            "run"=>"M2 12h4M10 12h4M18 12h4",
+            "spiral"=>"M12 12a1.5 1.5 0 0 1 3 0a4 4 0 0 1-7 2a6 6 0 0 1 10-7a8 8 0 0 1-4 14",
+            "contour"=>"M12 2l10 10-10 10L2 12zM12 8l4 4-4 4-4-4z",
+            "blanket"=>"M3 19h18M5 19V6M10 19V6M15 19V6M20 19V6",
+            "cross"=>"M4 4l6 6M10 4l-6 6M14 4l6 6M20 4l-6 6M4 14l6 6M10 14l-6 6M14 14l6 6M20 14l-6 6",
+            "maze"=>"M3 20V4h5v12h4V4h5v12h4V4",
+            "flower"=>"M12 12q-5-8 0-9q5 1 0 9q8-5 9 0q-1 5-9 0q5 8 0 9q-5-1 0-9q-8 5-9 0q1-5 9 0",
+            "fade"=>"M3 4h18M3 8h18M3 12h11M3 16h6M3 20h2M18 12h3M13 16h8M9 20h12",
+            "patch"=>"M4 4h16v16H4zM8 8h8v8H8zM4 8h4M8 4v4M16 4v4M16 8h4M4 16h4M8 16v4M16 16v4M16 16h4",
+            "foam"=>"M2 19h20M4 19q0-13 8-13t8 13M8 19V8M12 19V6M16 19V8",
+            "three"=>"M3 8h18M3 12h18M3 16h18",
+            "both"=>"M3 9h18l-4-4M21 15H3l4 4",
+            "slant"=>"M3 18 7 6v12l4-12v12l4-12v12l4-12v12",
+            "auto"=>"M5 20 12 4l7 16M8 14h8",
+            "tip"=>"M3 20 12 4l9 16M8 20l4-8 4 8",
+            "miter"=>"M4 20V4h16M4 4l8 8M12 20v-8h8",
+            "bevel"=>"M4 20v-9l7-7h9M12 20v-5l3-3h5",
             _=>unreachable!("missing icon {name}")
         };
         let src=format!(r##"<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24"><path d="{path}" fill="none" stroke="white" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round"/></svg>"##);
@@ -89,8 +135,14 @@ pub(super) fn tool(ui: &mut Ui, name: &str, label: &str) -> Response {
         .on_hover_cursor(CursorIcon::PointingHand)
 }
 pub(super) fn symbol(ui: &mut Ui, name: &str, label: &str) -> Response {
-    let button = Button::image(svg(ui, name, 19., ink(ui)))
-        .frame_when_inactive(false)
+    toggle(ui, name, false, label)
+}
+/// A picture button that stays lit while its setting is on.
+pub(super) fn toggle(ui: &mut Ui, name: &str, on: bool, label: &str) -> Response {
+    let col = if on { accent(ui) } else { ink(ui) };
+    let button = Button::image(svg(ui, name, 19., col))
+        .frame_when_inactive(on)
+        .selected(on)
         .min_size(vec2(34., 34.));
     let res = ui
         .scope(|ui| {
@@ -309,7 +361,7 @@ impl Studio {
                         "按換色順序指定線號與針位。DST 僅記錄換色。",
                         "檢查物件間的接線、剪線和起訖方向。",
                         "播放針序，查看換色與密度提示。",
-                        "核對實際繡框、方向與原點，再匯出試繡檔。",
+                        "核對實際繡框、方向與原點，再輸出試繡檔。",
                     ][step],
                 );
             });

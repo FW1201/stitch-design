@@ -54,6 +54,18 @@ pub(super) struct Navigator {
     request: bool,
     pub guide: bool,
     pub files: bool,
+    /// Show the hoop and all objects at the next frame.
+    pub fit: bool,
+    /// Shift and zoom at the last check that something is still in view.
+    pub seen: (Vec2, f32),
+    /// The last scroll came from a mouse wheel, not from a trackpad.
+    pub wheel: bool,
+    /// A command from the menu bar of a Mac, valid for one frame.
+    pub asked: usize,
+    /// The cloth on the canvas is a light one.
+    pub light: bool,
+    /// Put the cursor into the text box at the next frame.
+    pub typing: bool,
     pub theme: Option<usize>,
     pub hand: Option<sizing::Handle>,
     pub sizing: sizing::Sizing,
@@ -61,12 +73,15 @@ pub(super) struct Navigator {
     pub connections: bool,
 }
 /// Names the interface used before 0.19, so that an old habit still finds the feature.
-const RENAMED: [(&str, &str); 5] = [
+const RENAMED: [(&str, &str); 8] = [
     ("切線", "剪線"),
     ("緞面", "包針"),
     ("預檢", "檢查"),
     ("檢查單件", "輸出"),
     ("花樣底片", "物件清單"),
+    ("機器設定", "機台設定"),
+    ("機台代碼", "機台檔名"),
+    ("固定位置", "固定點"),
 ];
 /// Features that match every word, the ones named after it first.
 fn search_entries(query: &str) -> Vec<&'static Entry> {

@@ -23,22 +23,22 @@ pub(super) fn take() -> Option<PathBuf> {
 }
 
 // Use the Cocoa API without changing the Objective-C dependencies used by eframe.
-type Id = *mut c_void;
-type Sel = *const c_void;
+pub(super) type Id = *mut c_void;
+pub(super) type Sel = *const c_void;
 #[cfg(target_arch = "aarch64")]
-type ObjcBool = bool;
+pub(super) type ObjcBool = bool;
 #[cfg(not(target_arch = "aarch64"))]
-type ObjcBool = i8;
+pub(super) type ObjcBool = i8;
 
 #[link(name = "objc")]
 unsafe extern "C" {
-    fn objc_getClass(name: *const c_char) -> Id;
+    pub(super) fn objc_getClass(name: *const c_char) -> Id;
     fn objc_allocateClassPair(parent: Id, name: *const c_char, extra: usize) -> Id;
     fn objc_registerClassPair(class: Id);
     fn objc_disposeClassPair(class: Id);
     fn class_addMethod(class: Id, sel: Sel, imp: *const c_void, types: *const c_char) -> ObjcBool;
-    fn sel_registerName(name: *const c_char) -> Sel;
-    fn objc_msgSend();
+    pub(super) fn sel_registerName(name: *const c_char) -> Sel;
+    pub(super) fn objc_msgSend();
 }
 #[link(name = "AppKit", kind = "framework")]
 unsafe extern "C" {

@@ -148,7 +148,7 @@ impl Studio {
     }
 
     /// The gap one place earlier or later. A neighboring group counts as one place.
-    fn step(&self, i: usize, later: bool) -> usize {
+    pub(super) fn step(&self, i: usize, later: bool) -> usize {
         let l = &self.p.layers;
         let same = |a: usize, b: usize| l[a].group != 0 && l[a].group == l[b].group;
         if later {
@@ -167,7 +167,7 @@ impl Studio {
     }
 
     /// 'before' is a gap in the original ordering, including the last gap.
-    fn reorder(&mut self, from: usize, before: usize) {
+    pub(super) fn reorder(&mut self, from: usize, before: usize) {
         let n = self.p.layers.len();
         if from >= n || before > n || self.guard_draft() {
             return;
@@ -384,27 +384,6 @@ impl Studio {
                 }
             });
         }
-        acts(ui, |ui| {
-            if ui
-                .button("複製")
-                .on_hover_text("複製選取物件並偏移 1 mm")
-                .clicked()
-                && self.copy_set(false)
-            {
-                self.paste_set();
-            }
-            let ids = self.selected();
-            if ui.button("往前").clicked()
-                && let Some(&first) = ids.first()
-            {
-                dropped = Some((first, self.step(first, false)));
-            }
-            if ui.button("往後").clicked()
-                && let Some(&last) = ids.last()
-            {
-                dropped = Some((last, self.step(last, true)));
-            }
-        });
         if let Some((from, to)) = dropped {
             self.reorder(from, to);
         }

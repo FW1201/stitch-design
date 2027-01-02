@@ -9,6 +9,8 @@ pub(super) struct Flow {
     planned: bool,
     points: Rc<Result<Vec<Point>>>,
 }
+/// Height of a name in the batch table.
+const BATCH_ROW: f32 = 40.;
 impl Studio {
     /// The stitches in sewing order, as the machine gets them when `planned`.
     /// They are computed again only after something they depend on has changed.
@@ -874,6 +876,19 @@ impl Studio {
         ctx.request_repaint_after(std::time::Duration::from_millis(80));
         true
     }
+    pub(super) fn import_names(&mut self) {
+        let Some(p) = FileDialog::new()
+            .add_filter("名單", &["csv", "xlsx"])
+            .pick_file()
+        else {
+            return;
+        };
+        match batch::sheets(&p) {
+            Ok(v) if v.len() > 1 => self.ctl.picker = Some((p, v)),
+            Ok(_) => self.import_page(&p, 0),
+            Err(e) => self.status = Status::fail(e.to_string()),
+        }
+    }
     fn import_page(&mut self, path: &std::path::Path, page: usize) {
         match batch::import_sheet(path, page) {
             Ok(rows) => {
@@ -890,40 +905,27 @@ impl Studio {
         }
     }
     fn batch_panel(&mut self, ui: &mut Ui) {
+        if self.work.proof.active.is_some() || self.work.proof.gallery {
+            self.proof_inspector(ui);
+        }
+        self.row_preview(ui);
         group(ui, "工單設定", |ui| {
-            if acts(ui, |ui| tool(ui, "folder", "匯入 CSV 或 Excel").clicked())
-                && let Some(p) = FileDialog::new()
-                    .add_filter("名單", &["csv", "xlsx"])
-                    .pick_file()
-            {
-                match batch::sheets(&p) {
-                    Ok(v) if v.len() > 1 => self.ctl.picker = Some((p, v)),
-                    Ok(_) => self.import_page(&p, 0),
-                    Err(e) => self.status = Status::fail(e.to_string()),
-                }
+            if acts(ui, |ui| tool(ui, "folder", "匯入 CSV 或 Excel").clicked()) {
+                self.import_names();
             }
             switch(ui, &mut self.p.print_id, "姓名後加編號");
             switch(ui, &mut self.strict, "有異常就整批暫停");
             self.batch_colors(ui);
+            fold(ui, "shared", "共用排版與字型", "", false, |ui| {
+                note(ui, "共用圖案會繡在每一件，請勿留下範例姓名。");
+                self.letters(ui)
+            });
             fold(ui, "report", "樣張與報告", "", false, |ui| {
                 if tool(ui, "thread", "整批換線與停機表").clicked() {
                     self.bench.order = Some(OrderDialog::new(&self.bench));
                 }
                 acts(ui, |ui| self.report_files(ui))
             });
-        });
-        if self.work.proof.gallery {
-            self.proof_inspector(ui);
-        }
-        self.row_preview(ui);
-        group(ui, "共用排版", |ui| {
-            fold(ui, "shared", "共用排版與字型", "", false, |ui| {
-                self.letters(ui)
-            });
-            note(
-                ui,
-                "共用圖案保留，請勿將範例姓名留在工作台。個別排版可在表格中設定。",
-            );
         });
         if dock(ui, |ui| primary(ui, "檢查每一件")) {
             self.run_batch(false)
@@ -995,31 +997,41 @@ impl Studio {
             count(&|r| r.done),
         ];
 
+        let names: Vec<_> = ["全部", "通過", "待修正", "已完成"]
+            .iter()
+            .zip(counts)
+            .map(|(t, n)| format!("{t} {n}"))
+            .collect();
+        let names: Vec<_> = names.iter().map(String::as_str).collect();
         ui.horizontal(|ui| {
-            ui.heading("批次工單");
-            ui.add_space(8.);
-            let send = format!("全表 {} 筆", counts[0]);
-            let room = ui.available_width() - small_width(ui, &send) - 140.;
-            let wide = room.clamp(120., 210.);
-            let search = line(ui, &mut self.ctl.query, "搜尋姓名、學號、代碼", wide);
-            search.on_hover_text("搜尋");
-            let room = self.p.rows.len() < 10_000;
-            if ui
-                .add_enabled_ui(room, |ui| tool(ui, "plus", "新增一列"))
-                .inner
-                .clicked()
-            {
-                self.checkpoint();
-                self.p.rows.push(Row {
-                    code: format!("A{:07}", self.p.rows.len() + 1),
-                    selected: true,
-                    ..Default::default()
-                });
-                self.ctl.filter = 0;
-                self.ctl.query.clear();
+            if let Some(i) = strip(ui, Some(self.ctl.filter), &names, f32::INFINITY) {
+                self.ctl.filter = i;
             }
+            let wide = (ui.available_width() - 122.).clamp(84., 230.);
+            line(ui, &mut self.ctl.query, "搜尋", wide).on_hover_text("搜尋姓名、編號或代碼");
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                small(ui, send);
+                ui.spacing_mut().item_spacing.x = 2.;
+                let room = self.p.rows.len() < 10_000;
+                let add = ui.add_enabled_ui(room, |ui| symbol(ui, "plus", "新增一列"));
+                if add.inner.clicked() {
+                    self.checkpoint();
+                    self.p.rows.push(Row {
+                        code: format!("A{:07}", self.p.rows.len() + 1),
+                        selected: true,
+                        ..Default::default()
+                    });
+                    self.ctl.filter = 0;
+                    self.ctl.query.clear();
+                }
+                let state = &mut self.work.proof;
+                if toggle(ui, "eye", state.gallery, "縮圖校稿").clicked() {
+                    state.gallery = true;
+                    state.reveal = true;
+                }
+                if toggle(ui, "batch", !state.gallery, "表格").clicked() {
+                    state.gallery = false;
+                    state.queue = None;
+                }
             });
         });
         let indices: Vec<_> = self
@@ -1030,62 +1042,43 @@ impl Studio {
             .filter(|(_, r)| self.row_visible(r))
             .map(|(i, _)| i)
             .collect();
-        ui.horizontal_wrapped(|ui| {
-            let names: Vec<_> = ["全部", "通過", "待修正", "已完成"]
-                .iter()
-                .zip(counts)
-                .map(|(t, n)| format!("{t}   {n}"))
-                .collect();
-            let names: Vec<_> = names.iter().map(String::as_str).collect();
-            if let Some(i) = strip(ui, Some(self.ctl.filter), &names, f32::INFINITY) {
-                self.ctl.filter = i;
-            }
-            for (txt, sel) in [("勾選顯示列", true), ("取消顯示列", false)] {
-                if ui.button(txt).clicked() {
-                    for i in &indices {
-                        if !self.p.rows[*i].done {
-                            self.p.rows[*i].selected = sel
-                        }
-                    }
-                }
-            }
-            if ui
-                .button("全表只選通過列")
-                .on_hover_text("從全表勾選最近檢查通過且未完成的列，輸出時會重新檢查")
-                .clicked()
-            {
-                for r in &mut self.p.rows {
-                    if !r.done {
-                        r.selected = ok(r);
-                    }
-                }
-            }
-        });
-        self.proof_toolbar(ui, &indices);
-        let scope = self.scope();
-        ui.horizontal_wrapped(|ui| {
-            small(ui, format!("顯示 {} 筆", indices.len()));
-            if scope.hidden > 0 {
-                caution(ui, scope.summary());
-            } else {
-                small(ui, format!("已勾選 {} 筆", scope.selected));
-            }
-        });
+        if !self.p.rows.is_empty() {
+            self.proof_toolbar(ui, &indices);
+        }
         let mut preview = None;
         if self.work.proof.gallery {
             preview = self.proof_gallery(ui, &indices);
         } else {
             card(ui, |ui| {
-                // Text boxes share the room that the tick box and buttons leave.
-                let wide = ((ui.available_width() - 244.) / 3.).clamp(84., 170.);
+                // Text boxes share the room that the other columns leave.
+                let wide = ((ui.available_width() - 270.) / 3.).clamp(78., 190.);
                 ui.spacing_mut().item_spacing.x = 8.;
                 ui.horizontal(|ui| {
+                    ui.allocate_ui(vec2(64., 32.), |ui| {
+                        ui.set_min_width(64.);
+                        let open = |i: &&usize| !self.p.rows[**i].done;
+                        let some = indices.iter().any(|i| open(&i));
+                        let mut all = some
+                            && indices
+                                .iter()
+                                .filter(open)
+                                .all(|i| self.p.rows[*i].selected);
+                        let hit = ui
+                            .add_enabled_ui(some, |ui| check(ui, &mut all, "列"))
+                            .inner
+                            .on_hover_text("勾選或取消目前顯示的每一列");
+                        if hit.changed() {
+                            for &i in &indices {
+                                let r = &mut self.p.rows[i];
+                                r.selected = if r.done { r.selected } else { all };
+                            }
+                        }
+                    });
                     for (k, w) in [
-                        ("列", 64.),
-                        ("機台代碼", wide),
+                        ("代碼", wide),
                         ("姓名", wide),
                         ("編號", wide),
-                        ("試排與欄位核對", 148.),
+                        ("結果", 126.),
                     ] {
                         let (r, _) = ui.allocate_exact_size(vec2(w, 32.), Sense::hover());
                         let font = FontId::proportional(14.);
@@ -1105,18 +1098,25 @@ impl Studio {
                         ui.add_space(20.);
                     });
                 }
-                ScrollArea::vertical()
+                let mut list = ScrollArea::vertical()
                     .id_salt(("order", self.ctl.filter))
-                    .auto_shrink([false, true])
-                    .show_rows(ui, 76., indices.len(), |ui, range| {
-                        for i in &indices[range] {
-                            ui.push_id(i, |ui| {
-                                if self.batch_row(ui, *i, wide, bad(&self.p.rows[*i])) {
-                                    preview = Some(*i);
-                                }
-                            });
-                        }
-                    });
+                    .auto_shrink([false, true]);
+                let state = &mut self.work.proof;
+                if std::mem::take(&mut state.reveal)
+                    && let Some(n) = indices.iter().position(|i| Some(*i) == state.active)
+                {
+                    let tall = BATCH_ROW + ui.spacing().item_spacing.y;
+                    list = list.vertical_scroll_offset((n as f32 - 2.).max(0.) * tall);
+                }
+                list.show_rows(ui, BATCH_ROW, indices.len(), |ui, range| {
+                    for i in &indices[range] {
+                        ui.push_id(i, |ui| {
+                            if self.batch_row(ui, *i, wide, bad(&self.p.rows[*i])) {
+                                preview = Some(*i);
+                            }
+                        });
+                    }
+                });
             });
         }
         if let Some(i) = preview {
@@ -1141,77 +1141,87 @@ impl Studio {
             }
         }
     }
-    /// One name: the fields on the first line, its own layout and the result on the second.
+    /// One name on one line. Its layout, colour and the full message are in the right panel.
     fn batch_row(&mut self, ui: &mut Ui, i: usize, wide: f32, bad: bool) -> bool {
         let l = look(ui);
-        let size = vec2(ui.available_width(), 76.);
-        let (area, _) = ui.allocate_exact_size(size, Sense::hover());
-        let x = area.x_range();
+        let size = vec2(ui.available_width(), BATCH_ROW);
+        let (area, row) = ui.allocate_exact_size(size, Sense::click());
         let pen = Stroke::new(1_f32, l.line);
-        ui.painter().hline(x, area.top(), pen);
-        if self.ctl.preview.as_ref().is_some_and(|a| a.0 == i) {
-            let face = area.shrink2(vec2(0., 2.)).expand2(vec2(6., 0.));
+        ui.painter().hline(area.x_range(), area.top(), pen);
+        if self.work.proof.active == Some(i) {
+            let face = area.shrink2(vec2(0., 1.)).expand2(vec2(6., 0.));
             ui.painter().rect_filled(face, 8, l.soft);
         }
         let r = &mut self.p.rows[i];
         let mut preview = false;
         let mut touched = false;
+        let mut active = row.clicked();
         let builder = UiBuilder::new()
-            .max_rect(area.shrink2(vec2(0., 5.)))
-            .layout(Layout::top_down(Align::Min));
+            .max_rect(area.shrink2(vec2(0., 4.)))
+            .layout(Layout::left_to_right(Align::Center));
         let ui = &mut ui.new_child(builder);
-        ui.spacing_mut().item_spacing = vec2(8., 4.);
-        ui.horizontal(|ui| {
-            let number = if r.line > 0 { r.line } else { i + 2 };
-            let cell = Layout::left_to_right(Align::Center);
-            ui.allocate_ui_with_layout(vec2(64., 30.), cell, |ui| {
-                ui.set_min_width(64.);
-                if r.done {
-                    ui.colored_label(l.key, "完成");
-                } else {
-                    check(ui, &mut r.selected, &number.to_string());
-                }
-            });
-            for text in [&mut r.code, &mut r.name, &mut r.id] {
-                ui.add_enabled_ui(!r.done, |ui| {
-                    touched |= line(ui, text, "", wide).changed();
-                });
-            }
-            preview = ui.button("試排").clicked();
-            if r.hold && ui.button("確認欄位").clicked() {
-                r.hold = false;
-                r.issue.clear()
-            }
-        });
-        ui.horizontal(|ui| {
-            if !r.done {
-                let mut custom = r.layout.is_some();
-                if check(ui, &mut custom, "個別").changed() {
-                    r.layout = custom.then(|| self.p.style.clone());
-                    touched = true;
-                }
-                if let Some(s) = &mut r.layout {
-                    let mm = |v, lo: f32, hi: f32, unit: &'static str| {
-                        DragValue::new(v).range(lo..=hi).speed(0.1).suffix(unit)
-                    };
-                    touched |= field(ui, mm(&mut s.height, 3., 100., " mm 高"), WIDE).changed();
-                    touched |= field(ui, mm(&mut s.width, 3., 500., " mm 長"), WIDE).changed();
-                }
-            }
-            ui.add_enabled_ui(!r.done, |ui| {
-                touched |= line(ui, &mut r.name_rgb, "姓名線色", 94.)
-                    .on_hover_text("可填 #106659，留空沿用共用線色。有圖案時需開啟「姓名前換色」。")
-                    .changed();
-            });
-            let color = if bad { l.warn } else { l.key };
-            let (text, color) = if r.issue.is_empty() {
-                ("待檢查", l.sub)
+        ui.spacing_mut().item_spacing = vec2(8., 0.);
+        let cell = Layout::left_to_right(Align::Center);
+        ui.allocate_ui_with_layout(vec2(64., 30.), cell, |ui| {
+            ui.set_min_width(64.);
+            if r.done {
+                ui.colored_label(l.key, "完成");
             } else {
-                (r.issue.as_str(), color)
-            };
-            ui.add(Label::new(RichText::new(text).color(color)).truncate())
-                .on_hover_text(&r.issue);
+                let number = if r.line > 0 { r.line } else { i + 2 };
+                check(ui, &mut r.selected, &number.to_string());
+            }
         });
+        for text in [&mut r.code, &mut r.name, &mut r.id] {
+            ui.add_enabled_ui(!r.done, |ui| {
+                let field = line(ui, text, "", wide);
+                touched |= field.changed();
+                active |= field.gained_focus();
+            });
+        }
+        ui.allocate_ui_with_layout(vec2(126., 30.), cell, |ui| {
+            ui.set_min_width(126.);
+            ui.spacing_mut().item_spacing.x = 5.;
+            if r.hold {
+                if ui
+                    .button("確認欄位")
+                    .on_hover_text(format!("{}。核對無誤後按下放行。", r.issue))
+                    .clicked()
+                {
+                    r.hold = false;
+                    r.issue.clear();
+                }
+                return;
+            }
+            let (icon, text, col) = if r.issue.is_empty() {
+                (None, "待檢查", l.sub)
+            } else if bad {
+                (Some("warn"), r.issue.as_str(), l.warn)
+            } else {
+                (Some("check"), r.issue.as_str(), l.key)
+            };
+            if let Some(icon) = icon {
+                ui.add(svg(ui, icon, 16., col));
+            }
+            let own = if r.layout.is_some() { " · 個別" } else { "" };
+            let text = text.trim_start_matches("異常 · ").trim_end_matches(" mm");
+            let text = text.to_owned() + own;
+            let label = Label::new(RichText::new(text).color(col)).truncate();
+            active |= ui
+                .add(label.sense(Sense::click()))
+                .on_hover_text(if r.issue.is_empty() {
+                    "按「檢查每一件」試排"
+                } else {
+                    &r.issue
+                })
+                .clicked();
+        });
+        preview |= symbol(ui, "eye", "試排這一件").clicked();
+        if active {
+            self.work.proof.active = Some(i);
+            if self.ctl.preview.as_ref().is_some_and(|p| p.0 != i) {
+                self.ctl.preview = None;
+            }
+        }
         if touched {
             r.issue.clear();
             self.ctl.preview = None;
