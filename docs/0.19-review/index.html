@@ -1,0 +1,148 @@
+<!doctype html>
+<html lang="zh-Hant">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Stitch Design · 0.19 介面優化圖解</title>
+<style>
+:root{--ink:#102951;--sub:#4a607e;--key:#1357ca;--soft:#e1edff;--stage:#e5eefc;--panel:#f1f6fe;--line:#d9e4f6;--edge:#7789a5;--warn:#a13f14;--night:#102545}
+*{box-sizing:border-box}
+body{margin:0;font:16px/1.75 -apple-system,"PingFang TC","Microsoft JhengHei",sans-serif;color:var(--ink);background:#fff}
+main{max-width:1120px;margin:0 auto;padding:40px 24px 80px}
+h1{font-size:34px;line-height:1.35;margin:0 0 12px;text-wrap:balance}
+h2{font-size:25px;line-height:1.4;margin:72px 0 8px}
+h3{font-size:16px;margin:28px 0 10px}
+p{max-width:44em;margin:0 0 16px}
+a{color:var(--key)}
+.note{color:var(--sub);font-size:14px}
+svg.i{width:20px;height:20px;fill:none;stroke:currentColor;stroke-width:1.85;stroke-linecap:round;stroke-linejoin:round;flex:none}
+button{font:inherit;color:inherit;cursor:pointer}
+button:focus-visible{outline:2px solid var(--key);outline-offset:2px}
+.seg{display:flex;flex-wrap:wrap;gap:4px;background:var(--panel);padding:4px;border-radius:10px;width:max-content;max-width:100%;margin:20px 0 14px}
+.seg button{border:1px solid transparent;background:none;border-radius:7px;padding:6px 16px}
+.seg button[aria-pressed=true]{background:#fff;border-color:var(--edge)}
+.app{border:1px solid var(--line);border-radius:12px;overflow:hidden;background:#fff}
+.top b{white-space:nowrap}.top,.tools,.foot{display:flex;align-items:center;gap:6px}
+.top{padding:10px 14px;border-bottom:1px solid var(--line)}
+.top .name{margin:0 auto;font-weight:600;font-size:14px}
+.top .name span{color:var(--key);font-weight:400;margin-left:6px}
+.ib{border:0;background:none;border-radius:7px;width:34px;height:34px;display:inline-grid;place-items:center}
+.ib:hover{background:var(--soft)}
+.ib.off{opacity:.35}
+.pri{border:0;background:var(--key);color:#fff;border-radius:8px;padding:7px 16px;display:inline-flex;gap:8px;align-items:center;justify-content:center;white-space:nowrap}
+.sec{border:1px solid var(--edge);background:#fff;border-radius:8px;padding:5px 13px;display:inline-flex;gap:7px;align-items:center;white-space:nowrap}
+.body{display:grid;grid-template-columns:64px minmax(0,1fr) 270px;min-height:420px}
+.rail{padding:8px 5px;display:flex;flex-direction:column;gap:2px;border-right:1px solid var(--line)}
+.rail div{display:grid;justify-items:center;padding:5px 0;border-radius:8px;font-size:12px;color:var(--sub);line-height:1.4}
+.rail .on{background:var(--soft);color:var(--key)}
+.stage{background:var(--stage);padding:14px;display:flex;flex-direction:column;gap:12px;align-items:center}
+.tools{background:#fff;border-radius:10px;padding:4px 10px;min-height:42px;flex-wrap:wrap;justify-content:center}
+.tools b{font-size:13px;margin-right:4px}
+.sep{width:1px;height:22px;background:var(--line);margin:0 4px}
+.hoop{background:var(--night);border-radius:6px;width:100%;flex:1;min-height:270px;display:grid;place-items:center;position:relative}
+.hoop>svg{width:min(78%,360px);height:auto}
+.starts{display:grid;grid-template-columns:repeat(3,1fr);gap:10px;width:min(92%,440px)}
+.starts button{background:#fff;border:0;border-radius:10px;padding:18px 6px;display:grid;justify-items:center;gap:6px;color:var(--ink)}
+.starts svg.i{width:30px;height:30px;color:var(--key)}
+.side{background:var(--panel);padding:14px;font-size:14px;display:flex;flex-direction:column;gap:10px}
+.card{background:#fff;border-radius:10px;padding:8px 12px}
+.r{display:flex;justify-content:space-between;align-items:center;gap:8px;padding:5px 0;border-bottom:1px solid var(--line)}
+.r:last-child{border:0}
+.r span:last-child{font-variant-numeric:tabular-nums}
+.side .pri{margin-top:auto}
+.alert{color:var(--warn);display:flex;gap:8px;align-items:flex-start}
+.foot{padding:7px 14px;border-top:1px solid var(--line);font-size:13px;color:var(--sub)}
+.two{display:grid;grid-template-columns:1fr 1fr;gap:28px;align-items:start}
+.two img{width:100%;height:auto;display:block;border:1px solid var(--line);border-radius:10px}
+.cap{font-size:14px;color:var(--sub);margin:8px 0 0}
+.tiles{display:grid;grid-template-columns:repeat(auto-fill,minmax(92px,1fr));gap:8px}
+.tile{border:1px solid var(--line);background:#fff;border-radius:9px;padding:11px 4px 8px;display:grid;justify-items:center;gap:4px;font-size:13px;line-height:1.4;text-align:center}
+.tile svg.i{width:30px;height:30px}
+.tile[aria-pressed=true]{border-color:var(--key);background:var(--soft);color:var(--key)}
+.box{background:var(--panel);border-radius:12px;padding:16px}
+.scroll{overflow-x:auto}
+table{border-collapse:collapse;width:100%;font-size:15px}
+th,td{text-align:left;padding:9px 14px 9px 0;border-bottom:1px solid var(--line);vertical-align:middle}
+th{font-size:13px;color:var(--sub);font-weight:500}
+td svg.i{vertical-align:middle;width:24px;height:24px}
+.bt td,.bt th{padding:7px 10px 7px 0;font-size:14px;white-space:nowrap}
+.bad{color:var(--warn)}
+.bar{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin-bottom:10px;font-size:14px}
+.find{background:#fff;border:1px solid var(--line);border-radius:8px;padding:5px 12px;color:var(--sub);flex:1;min-width:120px}
+.step{display:grid;grid-template-columns:28px 1fr;gap:10px;padding:10px 0;border-bottom:1px solid var(--line)}
+.step i{font-style:normal;width:26px;height:26px;border-radius:50%;background:var(--soft);color:var(--key);display:grid;place-items:center;font-size:14px}
+label{display:flex;gap:8px;align-items:center;cursor:pointer}
+.pri:disabled{opacity:.45;cursor:not-allowed}
+@media(max-width:820px){.two{grid-template-columns:minmax(0,1fr)}.body{grid-template-columns:54px minmax(0,1fr)}.side{grid-column:1/-1}.top .name{display:none}.top .pri{margin-left:auto}h1{font-size:27px}}
+</style>
+<main>
+<h1>平常只看到下一步，選了東西才出現工具</h1>
+<p>這是 0.19 的介面示意，可以點。完整理由、用詞表與開發順序在<a href="../0.19-plan.md">計畫書</a>。圖中作品與名單均為虛構，尚未改動程式。</p>
+
+<h2 id="demo">同一個畫面，依狀況改變</h2>
+<p>切換下面的狀況，看上方工具列與右欄怎麼變。八個工具的位置始終不動。</p>
+<div class="seg" id="states" role="group" aria-label="切換狀況"></div>
+<div class="app"><div class="top" id="top"></div><div class="body"><div class="rail" id="rail"></div><div class="stage"><div class="tools" id="tools"></div><div class="hoop" id="hoop"></div></div><div class="side" id="side"></div></div><div class="foot" id="foot"></div></div>
+<p class="cap" id="why" aria-live="polite"></p>
+
+<h2 id="stitch">針法：先看圖，再看名稱</h2>
+<div class="two"><div><img src="now-stitch.png" alt="現在的針法頁，右欄以兩欄純文字列出十二種針法" loading="lazy"><p class="cap">現在：12 種針法都是文字，得先知道長相。</p></div>
+<div class="box"><div class="tiles" id="common"></div><div style="margin:12px 0"><button class="sec" id="more" aria-expanded="false">更多針法（9）</button></div><div class="tiles" id="rest" hidden></div><p class="cap">改後：先列三種常用針法。圖示只幫助辨認，密度與方向仍以畫布預覽為準。</p></div></div>
+
+<h2 id="batch">批次：把空間還給名單</h2>
+<div class="two"><div><img src="now-batch.png" alt="現在的批次頁，表格上方有四排控制項，每筆名單占兩行" loading="lazy"><p class="cap">現在：表格上方有四排控制項，小視窗會變五排。每筆占兩行，提示被截斷。</p></div>
+<div class="box"><div class="bar"><span class="find">搜尋姓名、學號</span><span class="sec">全部 30</span><span class="sec bad">待修正 2</span></div><div class="bar" id="picked"></div><div class="scroll"><table class="bt"><thead><tr><th></th><th>姓名</th><th>編號</th><th>寬度</th><th>結果</th></tr></thead><tbody id="rows"></tbody></table></div><p class="cap">改後：每筆一行。勾選後才出現第二排工具，待修的原因直接寫出來。</p></div></div>
+
+<h2 id="export">輸出：由上而下三步</h2>
+<div class="two"><div><img src="now-output.png" alt="現在的輸出頁，右欄有單件預檢、機台代碼、輸出確認與多種格式" loading="lazy"><p class="cap">現在：一般三色作品也會出現「分段貼布」，勾選框與輸出按鈕距離檢查結果較遠。</p></div>
+<div class="box"><div class="step"><i>1</i><div><b>檢查結果</b><br>65.6 × 38.3 mm，1,405 針，換色 2 次<br>路徑在繡框內<div class="alert"><span class="w"></span>可能剪線 11 處，請看標示位置</div></div></div><div class="step"><i>2</i><div><b>機台檔名</b><br>A0000001</div></div><div class="step"><i>3</i><div><label><input type="checkbox" id="ok"> 我已核對原點與可繡範圍</label></div></div><div style="display:flex;gap:10px;margin-top:14px;flex-wrap:wrap"><button class="pri" id="go" disabled></button><span class="sec">更多格式</span></div><p class="cap" id="gowhy">先勾選核對項目，才能輸出。</p></div></div>
+
+<h2 id="icons">圖示草稿</h2>
+<p>全部採單一路徑、24 × 24、1.85 線寬，和現有程式的圖示格式相同。</p>
+<h3>修正一圖多義</h3>
+<div class="scroll"><table><thead><tr><th>功能</th><th>現在</th><th>改為</th><th>原因</th></tr></thead><tbody id="fix"></tbody></table></div>
+<h3>選取後的操作</h3><div class="tiles" id="g1"></div>
+<h3>文字走向與繡框</h3><div class="tiles" id="g2"></div>
+<h3>走線種類與轉角</h3><div class="tiles" id="g3"></div>
+<p class="cap" style="margin-top:20px">刪除、剪線、換色與輸出不會只放圖示，一定附文字或確認。</p>
+</main>
+<script>
+const P={
+text:"M4 7V4h16v3M12 4v16m-4 0h8",layers:"m2 8 10-5 10 5-10 5L2 8Zm0 4 10 5 10-5M2 16l10 5 10-5",size:"M3 4h18v16H3zM6 7h5m-5 0v4m12 6h-5m5 0v-4M6 7l12 10",pin:"M5 20 18 3q5-1 3 4L5 20zm12-12 1-1",thread:"M5 4h14M5 20h14M7 4v16M17 4v16M7 10l10-4M7 14l10-4M7 18l10-4m0 2q6-1 5 5",line:"M3 16v5h5v-5H3Zm13-13h5v5h-5zM5 16V9h11M19 9v8h-8",batch:"M3 4h18v16H3zM3 9h18M3 14h18M9 4v16",play:"M6 4v16l13-8Z",
+fit:"M3 9V3h6m6 0h6v6m0 6v6h-6m-6 0H3v-6",grid:"M3 3h18v18H3zM3 9h18M3 15h18M9 3v18M15 3v18",out:"M12 16V3m-5 5 5-5 5 5M4 14v6h16v-6",find:"M17 10a7 7 0 1 1-14 0a7 7 0 1 1 14 0Zm-2 5 6 6",undo:"M3 11h11c7 0 7 9 0 9H9M9 5l-6 6 6 6",redo:"M21 11H10c-7 0-7 9 0 9h5m0-15 6 6-6 6",minus:"M5 12h14",plus:"M5 12h14M12 5v14",warn:"M12 3 2 21h20ZM12 9v5m0 3v.1",folder:"M3 6h7l2 2h9v12H3ZM3 6V4h6l2 2",rotl:"M4 10a8 8 0 1 1 2 8M4 4v6h6",rotr:"M20 10a8 8 0 1 0-2 8M20 4v6h-6",mx:"M12 2v20M3 18h6V6zM21 18h-6V6z",my:"M2 12h20M6 3v6h12zM6 21v-6h12z",lock:"M5 10h14v11H5zM8 10V7a4 4 0 0 1 8 0v3M12 15v2",
+all:"M3 9V3h6m6 0h6v6m0 6v6h-6m-6 0H3v-6M9 9h6v6H9z",focus:"M14 4h6v6M20 4l-7 7M10 20H4v-6M4 20l7-7",eye:"M2 12q10-14 20 0q-10 14-20 0M15 12a3 3 0 1 1-6 0a3 3 0 1 1 6 0",hide:"M2 12q10-14 20 0q-10 14-20 0M15 12a3 3 0 1 1-6 0a3 3 0 1 1 6 0M4 3l16 18",step:"M2 18h4M10 18h4M18 18h4M12 3v10m-4-4 4 4 4-4",check:"M9 3h6v4H9zM9 5H5v16h14V5h-4M8 14l3 3 5-6",calc:"M5 3h14v18H5zM8 7h8v3H8zM8 14h.1M12 14h.1M16 14h.1M8 17.5h.1M12 17.5h.1M16 17.5h.1",merge:"M4 4c0 8 8 6 8 16M20 4c0 8-8 6-8 16m-4-4 4 4 4-4",
+copy:"M8 8h12v12H8zM16 8V4H4v12h4",fore:"M4 20h16M4 16h16M12 12V3m-4 4 4-4 4 4",back:"M4 4h16M4 8h16M12 12v9m-4-4 4 4 4-4",trash:"M4 7h16M9 7V4h6v3M6 7l1 14h10l1-14M10 11v6M14 11v6",group:"M4 4h10v10H4zM10 10h10v10H10z",alignc:"M12 2v20M5 6h14v4H5zM8 14h8v4H8z",
+h:"M2 9h5v6H2zM9.5 9h5v6h-5zM17 9h5v6h-5z",v:"M9 2h6v5H9zM9 9.5h6v5H9zM9 17h6v5H9z",arc:"M2 18Q12 4 22 18M6 9 4 6M12 7V3M18 9l2-3",rect:"M3 5h18v12H3zM10 17v4h4v-4",oval:"M21 11a9 6.5 0 1 1-18 0a9 6.5 0 1 1 18 0M10 17.5V21h4v-3.5",
+tatami:"M3 5h7M13 5h8M3 10h3M9 10h6M18 10h3M3 15h7M13 15h8M3 20h3M9 20h6M18 20h3",satin:"M3 19 6 5l3 14L12 5l3 14L18 5l3 14",run:"M2 12h4M10 12h4M18 12h4",spiral:"M12 12a1.5 1.5 0 0 1 3 0a4 4 0 0 1-7 2a6 6 0 0 1 10-7a8 8 0 0 1-4 14",contour:"M12 2l10 10-10 10L2 12zM12 8l4 4-4 4-4-4z",blanket:"M3 19h18M5 19V6M10 19V6M15 19V6M20 19V6",cross:"M4 4l6 6M10 4l-6 6M14 4l6 6M20 4l-6 6M4 14l6 6M10 14l-6 6M14 14l6 6M20 14l-6 6",maze:"M3 20V4h5v12h4V4h5v12h4V4",flower:"M12 12q-5-8 0-9q5 1 0 9q8-5 9 0q-1 5-9 0q5 8 0 9q-5-1 0-9q-8 5-9 0q1-5 9 0",fade:"M3 4h18M3 8h18M3 12h11M3 16h6M3 20h2M18 12h3M13 16h8M9 20h12",patch:"M4 4h16v16H4zM8 8h8v8H8zM4 8h.1M4 12h.1M8 4v4M16 4v4M8 16v4M16 16v4M4 8h4M4 16h4M16 8h4M16 16h4",foam:"M2 19h20M4 19q0-13 8-13t8 13M8 19V8M12 19V6M16 19V8",
+three:"M3 8h18M3 12h18M3 16h18",both:"M3 9h18l-4-4M21 15H3l4 4",slant:"M3 18 7 6v12l4-12v12l4-12v12l4-12v12",auto:"M5 20 12 4l7 16M8 14h8",tip:"M3 20 12 4l9 16M8 20l4-8 4 8",miter:"M4 20V4h16M4 4l8 8M12 20v-8h8",bevel:"M4 20v-9l7-7h9M12 20v-5l3-3h5"};
+const $=s=>document.getElementById(s),I=n=>`<svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="${P[n]}"/></svg>`;
+const ib=(n,t,c="")=>`<button class="ib ${c}" title="${t}" aria-label="${t}">${I(n)}</button>`;
+const tile=([n,t],on)=>`<button class="tile" aria-pressed="${!!on}">${I(n)}${t}</button>`;
+const show=a=>a.map(([n,t])=>`<div class="tile">${I(n)}${t}</div>`).join("");
+const row=(a,b)=>`<div class="r"><span>${a}</span><span>${b}</span></div>`;
+const zig=(x,y,w,h,c)=>{let d=`M${x} ${y+h}`;for(let i=0;i<=w/4;i++)d+=`L${x+i*4} ${i%2?y+h:y}`;return`<path d="${d}" stroke="${c}" fill="none" stroke-width="1.6"/>`};
+const art=(sel,bad)=>`<svg viewBox="0 0 320 190" role="img" aria-label="山形圖案與文字的示意">${zig(bad?226:110,24,100,44,"#63d9bf")}<text x="160" y="140" text-anchor="middle" font-size="46" letter-spacing="10" fill="none" stroke="#ffb45e" stroke-width="1.5" font-family="PingFang TC,sans-serif">山海工坊</text>${sel>0?`<rect x="36" y="92" width="248" height="64" fill="none" stroke="#63d9bf" stroke-width="1.5"/><path d="M160 92V80" stroke="#63d9bf" stroke-width="1.5"/><circle cx="160" cy="76" r="4" fill="#fff" stroke="#63d9bf" stroke-width="1.5"/>${[[36,92],[160,92],[284,92],[36,124],[284,124],[36,156],[160,156],[284,156]].map(([x,y])=>`<rect x="${x-3.5}" y="${y-3.5}" width="7" height="7" rx="1.5" fill="#fff" stroke="#63d9bf" stroke-width="1.5"/>`).join("")}`:""}${sel>1?`<rect x="104" y="18" width="112" height="56" fill="none" stroke="#63d9bf" stroke-width="1.5"/>`:""}${bad?`<path d="M300 8v174" stroke="#ff8a5c" stroke-width="2" stroke-dasharray="5 5"/>`:""}</svg>`;
+const view=`<span class="sep"></span>${ib("minus","縮小")}<span style="font-size:13px">100%</span>${ib("plus","放大")}${ib("all","看全部")}${ib("eye","成品預覽")}`;
+const S=[
+["空白",0,`${ib("grid","格線")}${ib("focus","專注畫布")}${view}`,`<div class="starts"><button>${I("text")}打字</button><button>${I("folder")}放圖案</button><button>${I("batch")}匯入名單</button></div>`,`<div class="card">最近作品${row("春日名牌","昨天")}${row("山海弧字","12/30")}</div>`,"選一個起點，或把檔案拖進來","空白時不顯示編輯工具，只給三個起點。新手引導改放在說明選單。"],
+["選了 1 件",0,`${ib("copy","複製")}${ib("fore","先繡")}${ib("back","後繡")}<span class="sep"></span>${ib("mx","左右翻面")}${ib("lock","鎖定")}${ib("hide","只在畫布隱藏，仍會繡")}${view}`,art(1),`<b>編輯文字</b><div class="card"><div style="font-size:20px">山海工坊</div>${row("字高","13.0 mm")}${row("字距","3.0 mm")}${row("位置","X 0.0　Y -9.5 mm")}</div><div class="card" style="display:flex;justify-content:space-around">${ib("h","橫排")}${ib("v","直排")}${ib("arc","曲線")}</div><button class="pri">更新這段文字</button>`,"已選取「山海工坊」，823 針","選取後才出現複製、順序、翻面。四角等比縮放，四邊調整寬或高，上方圓點旋轉。畫布可自由平移與縮放。位置直接用 mm 顯示，不再是 0.1 mm 的整數。"],
+["選了多件",1,`<b>已選 2 件</b>${ib("copy","複製")}${ib("group","群組")}${ib("alignc","置中對齊")}<span class="sep"></span>${ib("rotl","左轉 90°")}${ib("rotr","右轉 90°")}${view}`,art(2),`<b>物件清單</b><div class="card">${row("01 雙峰","532 針")}${row("02 山海工坊","823 針")}</div><div><span class="sec">選取</span></div><p class="cap">同色、反選、全選收在「選取」選單。</p>`,"已選取 2 件，共 1,355 針","群組與對齊需要兩件以上才有意義，所以這時才出現。"],
+["有問題",1,`<span class="alert" style="font-size:14px">${I("warn")}圖案超出繡框 3.2 mm</span><button class="sec">帶我去看</button>${view}`,art(0,1),`<div class="card alert">${I("warn")}<span><b>雙峰超出右側繡框</b><br>往左移 3.2 mm，或縮小到 92%。</span></div><button class="sec">往左移</button><button class="sec">縮小</button><p class="cap">修正前不能輸出。</p>`,"1 個問題待修正","安全提醒不收合，並直接提供修正方式。圖中的數字僅為示意。"]];
+const T=[["text","文字"],["layers","物件"],["size","尺寸"],["pin","針法"],["thread","配線"],["line","走線"],["step","逐針"],["batch","批次"]];
+function state(k){const[,tab,t,h,s,f,w]=S[k];[...$("states").children].forEach((b,i)=>b.setAttribute("aria-pressed",i===k));
+$("top").innerHTML=`<b style="font-size:14px;margin-right:6px">檔案</b>${ib("undo","復原",k?"":"off")}${ib("redo","重做","off")}<span class="name">${k?"春日名牌<span>有變更</span>":"未命名"}</span>${ib("find","找功能 ⌘K")}<button class="pri">${I("out")}輸出</button>`;
+$("rail").innerHTML=T.map(([n,l],i)=>`<div class="${i===tab?"on":""}">${I(n)}${l}</div>`).join("");$("tools").innerHTML=t;$("hoop").innerHTML=h;$("side").innerHTML=s;$("foot").textContent=f;$("why").textContent=w}
+$("states").innerHTML=S.map(s=>`<button>${s[0]}</button>`).join("");[...$("states").children].forEach((b,i)=>b.onclick=()=>state(i));state(1);
+const M=[["tatami","填繡"],["satin","包針"],["run","走針"],["spiral","螺旋填繡"],["contour","輪廓繡"],["blanket","毛毯針"],["cross","十字繡"],["maze","迴紋繡"],["flower","小花樣"],["fade","雙色漸層"],["patch","貼布三段"],["foam","立體泡棉"]];
+$("common").innerHTML=M.slice(0,3).map((m,i)=>tile(m,!i)).join("");$("rest").innerHTML=M.slice(3).map(m=>tile(m)).join("");
+document.querySelectorAll("#common .tile,#rest .tile").forEach(b=>b.onclick=()=>{document.querySelectorAll("#common .tile,#rest .tile").forEach(x=>x.setAttribute("aria-pressed",x===b))});
+$("more").onclick=()=>{const r=$("rest");r.hidden=!r.hidden;$("more").textContent=r.hidden?"更多針法（9）":"收起";$("more").setAttribute("aria-expanded",!r.hidden)};
+const R=[["秋月","0001","65.4",""],["飛鳥","0002","66.2",""],["海風","0003","66.2",""],["冬雪","0004","66.0",""],["青山","0005","—","缺一個字"],["秋月","0006","65.4",""],["飛鳥","0007","66.2",""],["海風","0008","112.0","超出繡框"]];
+$("rows").innerHTML=R.map(([n,i,w,b],k)=>`<tr><td><input type="checkbox" aria-label="勾選 ${n} ${i}" ${k<2?"checked":""}></td><td>${n}</td><td>${i}</td><td>${w==="—"?w:w+" mm"}</td><td class="${b?"bad":""}">${b||"通過"}</td></tr>`).join("");
+const pick=()=>{const n=document.querySelectorAll("#rows input:checked").length;$("picked").hidden=!n;$("picked").style.display=n?"flex":"none";$("picked").innerHTML=`<b>已勾選 ${n} 筆</b><span class="sec">調整字高與線色</span><span class="sec">取消勾選</span>`};document.querySelectorAll("#rows input").forEach(x=>x.onchange=pick);pick();
+document.querySelector(".w").innerHTML=I("warn");$("go").innerHTML=I("out")+"輸出 A0000001.DST";$("ok").onchange=e=>{$("go").disabled=!e.target.checked;$("gowhy").textContent=e.target.checked?"可以輸出。示意頁不會產生檔案。":"先勾選核對項目，才能輸出。"};
+$("fix").innerHTML=[["看全部（還原預覽）","fit","all","和專注畫布、放大預覽共用同一圖示"],["專注畫布","fit","focus","同上"],["成品預覽","grid","eye","格子應該代表格線"],["逐針","play","step","三角形留給播放"],["先看結果（試算）","find","calc","放大鏡留給搜尋"],["合併、一起重排","layers","merge","圖層留給物件"]].map(([a,b,c,d])=>`<tr><td>${a}</td><td>${I(b)}</td><td style="color:var(--key)">${I(c)}</td><td>${d}</td></tr>`).join("");
+$("g1").innerHTML=show([["copy","複製"],["fore","先繡"],["back","後繡"],["rotl","左轉"],["rotr","右轉"],["mx","左右翻面"],["my","上下翻面"],["lock","鎖定"],["hide","畫布隱藏"],["group","群組"],["alignc","置中對齊"],["trash","移除（附文字）"]]);
+$("g2").innerHTML=show([["h","橫排"],["v","直排"],["arc","曲線"],["rect","矩形框"],["oval","橢圓框"]]);
+$("g3").innerHTML=show([["run","平針"],["three","三針"],["both","往返"],["slant","斜包針"],["auto","自動轉角"],["tip","收尖"],["miter","分角"],["bevel","斜接"]]);
+</script>
+</html>

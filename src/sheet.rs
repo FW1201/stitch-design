@@ -123,7 +123,7 @@ pub fn thread_csv(slots: &[Spool], info: &Info) -> Result<Vec<u8>> {
         "跳針",
         "線跡長 mm",
         "移框 mm",
-        "疑似切線",
+        "疑似剪線",
         "預估備線 mm",
     ])?;
     for (i, s) in slots.iter().enumerate() {
@@ -161,7 +161,7 @@ pub fn action(p: &Point) -> &'static str {
         Kind::Sew => "落針",
         Kind::Jump => "跳針",
         Kind::Color => "換色",
-        Kind::Trim => "切線",
+        Kind::Trim => "剪線",
     }
 }
 pub fn stitch_csv(v: &[Point]) -> Result<Vec<u8>> {
@@ -257,7 +257,7 @@ pub fn card(
     }
     write!(
         html,
-        "</svg><p>估算每件 {:.1} 分　·　{} 件約 {:.1} 分　·　{} / {} 針每分　·　切線 {} 秒　·　換色 {} 秒</p><table><thead><tr><th>序</th><th>針位</th><th>繡線</th><th>色碼</th><th>落針</th><th>線跡 mm</th><th>移框 mm</th><th>疑似切線</th><th>備線 mm</th></tr></thead><tbody>",
+        "</svg><p>估算每件 {:.1} 分　·　{} 件約 {:.1} 分　·　{} / {} 針每分　·　剪線 {} 秒　·　換色 {} 秒</p><table><thead><tr><th>序</th><th>針位</th><th>繡線</th><th>色碼</th><th>落針</th><th>線跡 mm</th><th>移框 mm</th><th>疑似剪線</th><th>備線 mm</th></tr></thead><tbody>",
         info.seconds / 60.,
         c.copies,
         info.total_seconds / 60.,
@@ -286,7 +286,7 @@ pub fn card(
     }
     write!(
         html,
-        "</tbody></table><p>備註　{}</p><b>試繡樣張 · 列印請選 100% 並核對 50 mm 校正條</b><div class=measure></div><p>圖樣含邊界需 {ww:.1} × {hh:.1} mm，請選足夠紙張。總備線 {:.2} m，厚度 {} mm、耗損 {}%、每段或切線尾量 {} mm。工時依效率 {}%、準備 {} 秒與每次換件 {} 秒估算。零位移連跳 {trim} 筆視為一組，實際剪線須核對面板。件數與速度只供估時。</p></html>",
+        "</tbody></table><p>備註　{}</p><b>試繡樣張 · 列印請選 100% 並核對 50 mm 校正條</b><div class=measure></div><p>圖樣含邊界需 {ww:.1} × {hh:.1} mm，請選足夠紙張。總備線 {:.2} m，厚度 {} mm、耗損 {}%、每段或剪線尾量 {} mm。工時依效率 {}%、準備 {} 秒與每次換件 {} 秒估算。零位移連跳 {trim} 筆視為一組，實際剪線須核對面板。件數與速度只供估時。</p></html>",
         escape(&c.notes),
         info.supply * c.copies as f64 / 1000.,
         c.fabric_mm,

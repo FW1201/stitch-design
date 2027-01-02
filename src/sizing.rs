@@ -238,7 +238,7 @@ impl Studio {
         acts(ui, |ui| {
             ui.add_enabled_ui(changed, |ui| {
                 let why = "寬、高、比例和旋轉都沒有變更";
-                run = tool(ui, "find", "試算尺寸與針數")
+                run = tool(ui, "calc", "試算尺寸與針數")
                     .on_disabled_hover_text(why)
                     .clicked();
                 reset = symbol(ui, "reset", "重設未套用的數值").clicked();
@@ -289,7 +289,7 @@ impl Studio {
                 state.fit = self.p.hoop.map(f64::from);
             }
             let box_mm = state.fit.map(|n| n - 2. * state.inset);
-            if tool(ui, "find", "試算放入範圍").clicked() {
+            if tool(ui, "calc", "試算放入範圍").clicked() {
                 let result = self
                     .p
                     .fit_sewn(
@@ -314,7 +314,7 @@ impl Studio {
                     });
                 self.bench.review = Some(assist::Review::fit(result));
             }
-            if tool(ui, "rotl", "比較原角與左轉 90°")
+            if tool(ui, "calc", "比較原角與左轉 90°")
                 .on_hover_text("按輸出方向比較兩個角度。若超框或碰到夾具，逐步縮小後再試。")
                 .clicked()
             {
@@ -330,8 +330,8 @@ impl Studio {
                     source.fit_frame(&set, box_mm, angle, pivot, regenerate, density)
                 }));
             }
-            let fine = tool(ui, "find", "逐度細找").clicked();
-            if tool(ui, "rotr", "比較 12 個角度")
+            let fine = tool(ui, "calc", "逐度細找").clicked();
+            if tool(ui, "calc", "比較 12 個角度")
                 .on_hover_text("以目前角度為準，每 15° 試算一次，由你挑選方向。")
                 .clicked()
                 || fine

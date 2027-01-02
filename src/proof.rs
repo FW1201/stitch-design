@@ -267,7 +267,7 @@ fn tile_ui(
             } else if workspace::passed(r) {
                 ("通過", l.key)
             } else {
-                ("待預檢", l.sub)
+                ("待檢查", l.sub)
             };
             ui.colored_label(fg, status).on_hover_text(&r.issue);
         });
@@ -486,7 +486,7 @@ impl Studio {
             if apply {
                 self.checkpoint();
                 let n = edit.apply(&mut self.p, indices);
-                self.status = Status::hint(format!("已調整 {n} 筆，請重新預檢"));
+                self.status = Status::hint(format!("已調整 {n} 筆，請重新檢查"));
             } else if !cancel && !modal.should_close() {
                 state.adjustment = Some(edit);
             }
@@ -662,6 +662,32 @@ mod tests {
             issue: "通過".into(),
             ..Default::default()
         }
+    }
+
+    #[test]
+    fn trial_preview_uses_the_threads_of_the_work_order() -> Result<()> {
+        for change in [true, false] {
+            for (shared, own) in [(false, ""), (true, ""), (true, "1568D4")] {
+                if !change && !own.is_empty() {
+                    continue;
+                }
+                let mut a = Studio::new();
+                a.p.layers = vec![lettering("山", &a.p.style, FONT)?];
+                a.p.profile.batch_change = change;
+                a.p.batch_spool = shared.then(|| stitch_design::production::Spool::new(6));
+                a.p.rows = vec![Row {
+                    name_rgb: own.into(),
+                    ..order()
+                }];
+                a.p.sync_colors();
+                let file = a.p.individual_design(&a.p.rows[0], FONT)?;
+                let want: Vec<_> = file.threads.iter().map(|t| t.0).collect();
+                let got: Vec<_> = a.row_inks(0).iter().map(|s| s.rgb).collect();
+                assert_eq!(got, want, "{change} {shared} {own}");
+                assert_eq!(got.len(), 1 + usize::from(change));
+            }
+        }
+        Ok(())
     }
 
     #[test]

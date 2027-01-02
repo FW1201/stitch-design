@@ -21,7 +21,7 @@ pub fn catalog(index: usize) -> Result<Vec<Spool>> {
 }
 pub const MODES: [&str; 12] = [
     "填繡",
-    "緞面",
+    "包針",
     "走針",
     "螺旋填繡",
     "輪廓繡",

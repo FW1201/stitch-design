@@ -477,15 +477,16 @@ impl Studio {
             return Color32::from_rgb(r, g, b);
         }
         let [r, g, b] = self.p.threads.get(i).map(|e| e.0).unwrap_or(
-            [
-                [103, 220, 205],
-                [255, 165, 103],
-                [155, 184, 255],
-                [227, 157, 253],
-                [239, 240, 214],
-            ][i % 5],
+            // The colour a new section gets once it is added.
+            Spool::new(i).rgb,
         );
         Color32::from_rgb(r, g, b)
+    }
+    /// The thread of every section in one work order, as proofs and job sheets show it.
+    pub(super) fn row_inks(&self, i: usize) -> Vec<Spool> {
+        let row = self.p.rows.get(i);
+        row.and_then(|r| self.p.row_threads(r, self.font().ok()?).ok())
+            .unwrap_or_default()
     }
     fn timeline(&mut self, ui: &mut Ui, v: &[Point]) {
         ui.horizontal(|ui| {
@@ -493,7 +494,7 @@ impl Studio {
             small(ui, "點色段跳至起點　·　畫布可拖曳落針");
         });
         if v.is_empty() {
-            ui.label("請先在圖文打版加入物件");
+            ui.label("請先加入文字或圖案");
             return;
         }
         let mut start = vec![0];
@@ -581,7 +582,9 @@ impl Studio {
                 self.needle(ui, &mut action);
                 group(ui, "來源", |ui| self.placing(ui, &mut action));
             } else if !self.p.layers.is_empty() {
-                card(ui, |ui| note(ui, "幾何已鎖定，請至圖文打版解鎖。"));
+                card(ui, |ui| {
+                    note(ui, "位置已鎖定，請到「物件」關閉「鎖定形狀」。")
+                });
             }
             self.change_layer(action);
             return;
@@ -611,7 +614,7 @@ impl Studio {
                     note(ui, "自動回原點，請移到前一針或選取來源物件。");
                 }
             } else if !open {
-                note(ui, "幾何已鎖定，請至圖文打版解鎖。");
+                note(ui, "位置已鎖定，請到「物件」關閉「鎖定形狀」。");
             }
             fold(ui, "sources", "編輯來源物件", "", false, |ui| {
                 for (i, l) in self.p.layers.iter().enumerate() {
@@ -777,7 +780,7 @@ impl Studio {
             self.strict,
             output,
         ));
-        self.status = "正在預檢名單".into();
+        self.status = "正在檢查名單".into();
     }
     pub(super) fn busy(&mut self, ctx: &eg::Context) -> bool {
         let Some(job) = &self.ctl.job else {
@@ -922,7 +925,7 @@ impl Studio {
                 "共用圖案保留，請勿將範例姓名留在工作台。個別排版可在表格中設定。",
             );
         });
-        if dock(ui, |ui| primary(ui, "逐件預檢")) {
+        if dock(ui, |ui| primary(ui, "檢查每一件")) {
             self.run_batch(false)
         }
     }
@@ -948,7 +951,6 @@ impl Studio {
         };
         let Some(r) = self.p.rows.get(i) else { return };
         let name = format!("{}　{}", r.code, r.name);
-        let thread = self.p.name_thread(r).ok().flatten();
         group_with(ui, "試排預覽", &name, |ui| {
             pad(ui, |ui| {
                 let (rect, _) =
@@ -962,13 +964,10 @@ impl Studio {
                 for p in &v {
                     let q = rect.center() + vec2(p.x as f32, -(p.y as f32)) * scale;
                     if p.op == Kind::Sew {
-                        let color = if col == self.p.threads.len()
-                            && let Some(t) = &thread
-                        {
-                            Color32::from_rgb(t.rgb[0], t.rgb[1], t.rgb[2])
-                        } else {
-                            self.thread_color(col)
-                        };
+                        let color = self.ctl.inks.get(col).map_or_else(
+                            || self.thread_color(col),
+                            |t| Color32::from_rgb(t.rgb[0], t.rgb[1], t.rgb[2]),
+                        );
                         paint.line_segment([last, q], Stroke::new(0.9_f32, color));
                     }
                     if p.op == Kind::Color {
@@ -979,7 +978,7 @@ impl Studio {
                 let s = stats(&v);
                 let (w, h) = s.size();
                 ui.label(format!("{w:.1} × {h:.1} mm　·　{} 針", s.stitches));
-                if tool(ui, "fit", "放大預覽").clicked() {
+                if tool(ui, "eye", "放大預覽").clicked() {
                     self.row_view = Some((i, v.clone()))
                 }
             });
@@ -1052,7 +1051,7 @@ impl Studio {
             }
             if ui
                 .button("全表只選通過列")
-                .on_hover_text("從全表勾選最近預檢通過且未完成的列，輸出時會重新檢查")
+                .on_hover_text("從全表勾選最近檢查通過且未完成的列，輸出時會重新檢查")
                 .clicked()
             {
                 for r in &mut self.p.rows {
@@ -1128,7 +1127,10 @@ impl Studio {
                 .and_then(|font| self.p.compose(r, font))
                 .and_then(|(b, _)| read(&b))
             {
-                Ok(d) => self.ctl.preview = Some((i, d.points)),
+                Ok(d) => {
+                    self.ctl.inks = self.row_inks(i);
+                    self.ctl.preview = Some((i, d.points))
+                }
                 Err(e) => {
                     self.ctl.preview = None;
                     self.status = Status::fail(e.to_string());
@@ -1203,7 +1205,7 @@ impl Studio {
             });
             let color = if bad { l.warn } else { l.key };
             let (text, color) = if r.issue.is_empty() {
-                ("待預檢", l.sub)
+                ("待檢查", l.sub)
             } else {
                 (r.issue.as_str(), color)
             };
@@ -1671,6 +1673,7 @@ impl Studio {
                 && let Some(r) = self.p.rows.first()
                 && let Ok((b, _)) = self.p.compose(r, TC)
             {
+                self.ctl.inks = self.row_inks(0);
                 self.ctl.preview = Some((0, read(&b).unwrap().points));
             }
         }

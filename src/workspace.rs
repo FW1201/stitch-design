@@ -261,7 +261,7 @@ impl Scope {
         if self.selected == 0 {
             Some("請先勾選未送出的工單".into())
         } else if self.unknown > 0 {
-            Some(format!("還有 {} 筆待預檢", self.unknown))
+            Some(format!("還有 {} 筆待檢查", self.unknown))
         } else if self.bad > 0 && (strict || self.eligible() == 0) {
             Some(format!("暫停整批 · 先修正 {} 筆", self.bad))
         } else {

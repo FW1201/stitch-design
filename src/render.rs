@@ -472,9 +472,9 @@ pub(super) struct Render {
 impl Studio {
     pub(super) fn render_tools(&mut self, ui: &mut Ui) {
         let r = if ui.ctx().content_rect().width() >= 1152. {
-            tool(ui, "grid", "預覽")
+            tool(ui, "eye", "預覽")
         } else {
-            symbol(ui, "grid", "成品預覽")
+            symbol(ui, "eye", "成品預覽")
         };
         if r.on_hover_text("針跡密度、立體繡線、成衣套圖及動畫匯出")
             .clicked()
@@ -864,7 +864,7 @@ impl Render {
             });
             if self.photo.is_some() {
                 ui.label("圖案大小");
-                ui.add(Slider::new(&mut self.placement.scale, 0.05..=0.99).step_by(0.01));
+                slide(ui, &mut self.placement.scale, 0.05, 0.99, 0.01);
                 small(ui, "拖曳移動圖案，比例僅供展示。");
                 if ui.button("恢復置中").clicked() {
                     self.placement = Default::default();

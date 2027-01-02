@@ -204,7 +204,7 @@ impl Studio {
         };
         group_with(ui, "換色順序", &tail, |ui| {
             if t.is_empty() {
-                note(ui, "請先在圖文打版加入作品");
+                note(ui, "請先加入文字或圖案");
                 return;
             }
             ScrollArea::vertical()
@@ -387,11 +387,11 @@ impl Studio {
                 if self.chosen == 0 {
                     note(ui, "第一個物件從原點移框");
                 } else if l.color || l.original.is_some() {
-                    note(ui, "換色或匯入 DST 前保留切線");
+                    note(ui, "換色或匯入 DST 前保留剪線");
                 } else {
                     let ways = [
-                        (Link::Trim, "切線後移框"),
-                        (Link::Auto, "按距離自動切線"),
+                        (Link::Trim, "剪線後移框"),
+                        (Link::Auto, "按距離自動剪線"),
                         (Link::Jump, "跳針移框"),
                         (Link::Sew, "平針連接"),
                     ];
@@ -400,10 +400,10 @@ impl Studio {
                 }
             }
             let c = &mut self.p.profile;
-            num(ui, "切線下限", &mut c.min_trim, 0.1, 100., 0.1, " mm");
+            num(ui, "剪線下限", &mut c.min_trim, 0.1, 100., 0.1, " mm");
             num(ui, "連接針距", &mut c.bridge, 0.5, 10., 0.1, " mm");
             acts(ui, |ui| {
-                if ui.button("同色物件依距離切線").clicked() {
+                if ui.button("同色物件依距離剪線").clicked() {
                     self.checkpoint();
                     for l in self.p.layers.iter_mut().skip(1) {
                         if !l.color && l.original.is_none() {
@@ -471,9 +471,7 @@ impl Studio {
         if let Some(layer) = self.p.layers.get(self.chosen) {
             group(ui, "由選取物件建立外框", |ui| {
                 row(ui, "外擴", |ui| {
-                    let value = DragValue::new(&mut self.desk.margin)
-                        .range(0..=500)
-                        .suffix(" × 0.1 mm");
+                    let value = tenths(&mut self.desk.margin).range(0..=500).suffix(" mm");
                     field(ui, value, 124.);
                 });
                 acts(ui, |ui| {
@@ -581,7 +579,7 @@ impl Studio {
                 });
                 self.desk.pick = n - 1;
                 let [x, y] = &mut line.knots[self.desk.pick];
-                pair(ui, "位置 · 0.1 mm", x, y);
+                pair(ui, "位置", x, y);
             }
             acts(ui, |ui| {
                 if count > 0 && ui.button("刪除這一點").clicked() {
@@ -806,10 +804,10 @@ impl Studio {
             fold(ui, "inset", "安全內縮與框中心", &tail, false, |ui| {
                 num(ui, "內縮", &mut c.inset, 0., 200., 0.1, " mm");
                 let [x, y] = &mut c.frame_center;
-                pair(ui, "框中心相對原點 · 0.1 mm", x, y);
+                pair(ui, "框中心相對原點", x, y);
             });
-            num(ui, "切線連跳", &mut self.p.trim, 1, 9, 0.2, " 筆");
-            note(ui, "僅展開新增的切線指令，結束回原點。");
+            num(ui, "每次剪線的連跳", &mut self.p.trim, 1, 9, 0.2, " 次");
+            note(ui, "僅用於新增的剪線，結束回原點。");
         });
         let c = &mut self.p.profile;
         group(ui, "輸出方向與定位", |ui| {
@@ -820,7 +818,7 @@ impl Studio {
             switch(ui, &mut c.mirror_y, "上下鏡射");
             switch(ui, &mut c.center, "落針範圍置中");
             let [x, y] = &mut c.offset;
-            pair(ui, "偏移 · 0.1 mm，旋轉後套用", x, y);
+            pair(ui, "偏移，旋轉後套用", x, y);
             if acts(ui, |ui| tool(ui, "reset", "重設定位").clicked()) {
                 c.angle = 0;
                 c.mirror_x = false;
@@ -844,7 +842,7 @@ impl Studio {
                 ] {
                     num(ui, label, value, min, max, 0.1, unit);
                 }
-                note(ui, "按落針數、布厚、段數與切線估算，請依試繡耗用校正。");
+                note(ui, "按落針數、布厚、段數與剪線估算，請依試繡耗用校正。");
             });
             fold(
                 ui,
@@ -865,7 +863,7 @@ impl Studio {
                         num(ui, name, v, 1, 3000, 10., " 針/分");
                     }
                     for (name, v) in [
-                        ("切線延時", &mut c.trim_secs),
+                        ("剪線延時", &mut c.trim_secs),
                         ("換色延時", &mut c.change_secs),
                     ] {
                         num(ui, name, v, 0., 600., 0.5, " 秒");
@@ -977,7 +975,7 @@ impl Studio {
             "輸出選取工單",
             &format!("{} 件", list.len()),
             |ui| {
-                note(ui, "將重新預檢所有勾選的未完成列，含篩選隱藏列。");
+                note(ui, "將重新檢查所有勾選的未完成列，含篩選隱藏列。");
                 ScrollArea::vertical().max_height(5.5 * LINE).show_rows(
                     ui,
                     LINE,
@@ -1013,7 +1011,10 @@ impl Studio {
                 .and_then(|f| self.p.compose(r, f))
                 .and_then(|(b, _)| read(&b))
             {
-                Ok(d) => self.ctl.preview = Some((i, d.points)),
+                Ok(d) => {
+                    self.ctl.inks = self.row_inks(i);
+                    self.ctl.preview = Some((i, d.points))
+                }
                 Err(e) => {
                     ui.colored_label(warn(ui), e.to_string());
                 }
@@ -1022,7 +1023,8 @@ impl Studio {
         if let Some((i, v)) = self.ctl.preview.take()
             && self.p.rows.get(i).is_some_and(|r| r.selected && !r.done)
         {
-            self.canvas(ui, &v);
+            let inks = self.ctl.inks.clone();
+            self.canvas_with_ink(ui, &v, Some(&inks));
             self.ctl.preview = Some((i, v));
         }
     }

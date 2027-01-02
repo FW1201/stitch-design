@@ -711,7 +711,7 @@ impl Studio {
                     r.issue.clear();
                 }
             }
-            self.status = Status::done("已更新未完成名單的共用字型，請重新預檢");
+            self.status = Status::done("已更新未完成名單的共用字型，請重新檢查");
         } else {
             if let Some(l) = &sample.original {
                 let changed = l.font_id.is_some_and(|id| id != proof.crc);

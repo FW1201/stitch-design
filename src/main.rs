@@ -91,6 +91,8 @@ struct Controls {
     filter: usize,
     query: String,
     preview: Option<(usize, Vec<Point>)>,
+    /// Threads of the name in `preview`, the same ones its work order lists.
+    inks: Vec<Spool>,
     last_tab: usize,
     job: Option<Job>,
     progress: usize,
@@ -142,10 +144,43 @@ impl Status {
     }
     fn fail(text: impl Into<String>) -> Self {
         Self {
-            text: text.into(),
+            text: plain_error(&text.into()),
             tone: Tone::Fail,
         }
     }
+}
+/// Replaces the English text of the common file errors. Anything else is left as it is.
+fn plain_error(text: &str) -> String {
+    let mut text = text.to_owned();
+    // The same codes on macOS, Linux and Windows would mean different things.
+    let known: &[(i32, &str)] = if cfg!(windows) {
+        &[
+            (2, "找不到檔案，可能已移動或改名"),
+            (3, "找不到資料夾，可能已移動或改名"),
+            (5, "沒有讀寫權限，請換一個位置"),
+            (112, "磁碟空間不足"),
+        ]
+    } else {
+        &[
+            (1, "系統不允許讀寫這個位置，請換一個位置"),
+            (2, "找不到檔案或資料夾，可能已移動或改名"),
+            (13, "沒有讀寫權限，請換一個位置"),
+            (28, "磁碟空間不足"),
+            (30, "這個磁碟只能讀取，請換一個位置"),
+        ]
+    };
+    for (code, plain) in known {
+        text = text.replace(&std::io::Error::from_raw_os_error(*code).to_string(), plain);
+    }
+    text
+}
+#[test]
+fn file_errors_read_in_chinese() {
+    let missing = std::fs::read("這個檔案不存在.stitch").unwrap_err();
+    let shown = Status::fail(format!("操作未完成 · {missing}"));
+    assert!(shown.starts_with("操作未完成 · 找不到檔案"), "{}", &*shown);
+    assert!(!shown.contains("os error"), "{}", &*shown);
+    assert_eq!(&*Status::fail("缺字「龘」"), "缺字「龘」");
 }
 impl From<String> for Status {
     fn from(text: String) -> Self {
@@ -730,13 +765,17 @@ impl Studio {
                     ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                         let label = if self.ctl.review {
                             "返回編輯"
-                        } else if self.tab == 1 {
-                            "批次檢查與輸出"
                         } else {
-                            "檢查單件"
+                            "輸出"
                         };
                         let icon = if self.ctl.review { "left" } else { "out" };
-                        if action(ui, icon, label).clicked() && !self.guard_draft() {
+                        let go = action(ui, icon, label);
+                        let go = if self.ctl.review {
+                            go
+                        } else {
+                            go.on_hover_text("先檢查尺寸、繡框與機台檔名，確認後才寫入檔案。")
+                        };
+                        if go.clicked() && !self.guard_draft() {
                             self.ctl.preview = None;
                             self.ctl.review = !self.ctl.review;
                             self.confirmed = false;
@@ -1032,7 +1071,7 @@ impl Studio {
             s.arc = if n == 2 { 90. } else { 0. };
             s.path.clear();
         }
-        pick(ui, &mut s.mode, &[(0, "填繡"), (1, "緞面"), (2, "走針")]);
+        pick(ui, &mut s.mode, &[(0, "填繡"), (1, "包針"), (2, "走針")]);
         let sides = [(0, "靠前"), (1, "置中"), (2, "靠後")];
         let side = sides.get(s.align as usize).map_or("", |v| v.1);
         fold(ui, "path", "對齊與文字路徑", side, false, |ui| {
@@ -1074,7 +1113,7 @@ impl Studio {
                 }
             });
             switch(ui, &mut s.underlay, "底針");
-            pair(ui, "文字位置 · 0.1 mm", &mut s.x, &mut s.y);
+            pair(ui, "文字位置", &mut s.x, &mut s.y);
         });
     }
     fn font_tools(&mut self, ui: &mut Ui) {
@@ -1157,7 +1196,7 @@ impl Studio {
         } else {
             String::new()
         };
-        group_with(ui, "花樣底片", &tail, |ui| {
+        group_with(ui, "物件清單", &tail, |ui| {
             self.film(ui);
             self.choose(ui);
         });
@@ -1238,7 +1277,7 @@ impl Studio {
     fn layer(&mut self, ui: &mut Ui) {
         let mut action = 0;
         if self.p.layers[self.chosen].locked {
-            note(ui, "幾何已鎖定，請至圖文打版解鎖。");
+            note(ui, "位置已鎖定。要移動請先關閉「鎖定形狀」。");
         } else {
             self.place(ui, &mut action);
         }
@@ -1253,7 +1292,7 @@ impl Studio {
                 alert(ui, "請確認圖案未含個資");
             }
         }
-        pair(ui, "位移 · 0.1 mm", &mut l.x, &mut l.y);
+        pair(ui, "位置", &mut l.x, &mut l.y);
         if i > 0
             && switch(ui, &mut l.color, "此物件前換色").changed()
             && l.color
@@ -1308,11 +1347,8 @@ impl Studio {
         let tail = format!("第 {} 件 · 物件內針點", i + 1);
         group_with(ui, "逐針修整", &tail, |ui| {
             pad(ui, |ui| {
-                ui.spacing_mut().slider_width = (ui.available_width() - 74.).max(60.);
-                if ui
-                    .add(Slider::new(&mut self.point, 0..=l.points.len() - 1))
-                    .changed()
-                {
+                let last = l.points.len() - 1;
+                if slide(ui, &mut self.point, 0, last, 1.) {
                     self.ctl.hotspot = None;
                 }
             });
@@ -1429,7 +1465,7 @@ impl Studio {
             });
             block = scope.block(self.strict);
         } else {
-            group_with(ui, "單件預檢", "TEMX-C1501 · DST", |ui| {
+            group_with(ui, "檢查結果", "TEMX-C1501 · DST", |ui| {
                 block = self.precheck(ui, points);
             });
             group(ui, "機台代碼 · 最多 8 碼", |ui| self.code_ui(ui));
@@ -1484,7 +1520,7 @@ impl Studio {
             if let Some(reason) = block.as_deref() {
                 caution(ui, reason);
                 if self.tab == 1 && scope.unknown > 0 {
-                    if ui.button("逐件預檢").clicked() {
+                    if ui.button("檢查每一件").clicked() {
                         self.run_batch(false);
                     }
                 } else if ui.small_button("前往修正").clicked() {
@@ -1509,10 +1545,10 @@ impl Studio {
                 if scope.block(self.strict).is_some() {
                     "批次輸出".into()
                 } else {
-                    format!("送出 {} 筆 · 略過 {} 筆", scope.eligible(), scope.bad)
+                    format!("輸出 {} 筆 · 略過 {} 筆", scope.eligible(), scope.bad)
                 }
             } else {
-                format!("匯出 {}.DST", self.code)
+                format!("輸出 {}.DST", self.code)
             };
             ui.add_enabled_ui(block.is_none() && self.confirmed, |ui| {
                 if primary_or(ui, &name, why) {
@@ -1653,7 +1689,8 @@ impl Studio {
                 );
             }
         }
-        if changes == 2 {
+        if changes == 2 && stitch_design::sheet::applique_stops(&self.p.layers) == [(1, 1), (2, 2)]
+        {
             fold(ui, "patch", "分段貼布 · 三檔", "", false, |ui| {
                 note(
                     ui,
@@ -1809,7 +1846,7 @@ impl Studio {
             && !self.ctl.review
             && self.p.layers.is_empty()
             && self.row_view.is_none();
-        let name = if ink.is_some() {
+        let name = if ink.is_some() && self.tab != 1 {
             "描圖預覽"
         } else if self.row_view.is_some() {
             "名單試排"
@@ -1852,7 +1889,7 @@ impl Studio {
             if symbol(ui, "plus", "放大預覽").clicked() {
                 (self.pan, self.zoom) = zoom_at(self.pan, self.zoom, 1.2, Vec2::ZERO);
             }
-            if symbol(ui, "fit", "還原預覽").clicked() {
+            if symbol(ui, "all", "看全部").clicked() {
                 self.pan = Vec2::ZERO;
                 self.zoom = 1.;
             }
@@ -2529,7 +2566,7 @@ impl eframe::App for Studio {
                         ScrollArea::vertical().max_height(350.).show(ui, |ui| {
                             card(ui, |ui| pad(ui, |ui| ui.label(report)));
                         });
-                        small(ui, "依按下檢查時的資料統計。實際針距與排版請另做預檢。");
+                        small(ui, "依按下檢查時的資料統計。實際針距與排版請另做檢查。");
                         if ui.button("複製結果").clicked() {
                             ctx.copy_text(report.clone());
                         }
@@ -2559,12 +2596,7 @@ impl eframe::App for Studio {
                     let inner = full.shrink(12.);
                     let mut view = ui.new_child(UiBuilder::new().id_salt("view").max_rect(inner));
                     self.row_view = Some((i, vec![]));
-                    let mut inks = self.p.schedule(&self.p.layers);
-                    if let Some(row) = self.p.rows.get(i)
-                        && let Ok(Some(t)) = self.p.name_thread(row)
-                    {
-                        inks.push(t);
-                    }
+                    let inks = self.ctl.inks.clone();
                     self.canvas_with_ink(&mut view, &data, Some(&inks));
                     ui.allocate_rect(full, Sense::hover());
                 });

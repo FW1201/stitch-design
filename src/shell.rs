@@ -40,8 +40,6 @@ pub(super) fn svg(ui: &Ui, name: &str, size: f32, col: Color32) -> eg::Image<'st
             "x"=>"M5 5l14 14M5 19 19 5",
             "minus"=>"M5 12h14",
             "plus"=>"M5 12h14M12 5v14",
-            "fit"=>"M3 9V3h6m6 0h6v6m0 6v6h-6m-6 0H3v-6",
-            "grid"=>"M3 3h18v18H3zM3 9h18M3 15h18M9 3v18M15 3v18",
             "down"=>"m6 9 6 6 6-6",
             "prev"=>"M5 5v14m14-14L8 12l11 7z",
             "next"=>"M19 5v14M5 5l11 7-11 7z",
@@ -67,6 +65,12 @@ pub(super) fn svg(ui: &Ui, name: &str, size: f32, col: Color32) -> eg::Image<'st
             "unlock"=>"M5 10h14v11H5zM8 10V7a4 4 0 0 1 8 0M12 15v2",
             "center"=>"M2 12h20M12 2v20M19 12a7 7 0 1 1-14 0 7 7 0 0 1 14 0",
             "folder"=>"M3 6h7l2 2h9v12H3ZM3 6V4h6l2 2",
+            "all"=>"M3 9V3h6m6 0h6v6m0 6v6h-6m-6 0H3v-6M9 9h6v6H9z",
+            "focus"=>"M14 4h6v6M20 4l-7 7M10 20H4v-6M4 20l7-7",
+            "eye"=>"M2 12q10-14 20 0q-10 14-20 0M15 12a3 3 0 1 1-6 0a3 3 0 1 1 6 0",
+            "step"=>"M2 18h4M10 18h4M18 18h4M12 3v10m-4-4 4 4 4-4",
+            "calc"=>"M5 3h14v18H5zM8 7h8v3H8zM8 14h.1M12 14h.1M16 14h.1M8 17.5h.1M12 17.5h.1M16 17.5h.1",
+            "merge"=>"M4 4c0 8 8 6 8 16M20 4c0 8-8 6-8 16m-4-4 4 4 4-4",
             "needle"=>"M18 3 4 18l3 2L21 6q0-4-3-3ZM7 20 3 22M16 8l2-2",
             _=>unreachable!("missing icon {name}")
         };
@@ -178,7 +182,7 @@ impl Studio {
                     ("pin", "針法", "填繡與向量針法"),
                     ("thread", "配線", "繡線配色與針位"),
                     ("line", "走線", "手畫走線與接線"),
-                    ("play", "逐針", "指令、播放與逐針修整"),
+                    ("step", "逐針", "指令、播放與逐針修整"),
                     ("batch", "批次", "名單、逐列試排與輸出"),
                 ]
                 .iter()

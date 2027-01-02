@@ -1171,7 +1171,7 @@ impl Studio {
                         d.selected.iter().filter(|v| !**v).count()
                     );
                 }
-                tool(ui, "find", "試算勾選段落").clicked()
+                tool(ui, "calc", "試算勾選段落").clicked()
             })
             .inner
         });

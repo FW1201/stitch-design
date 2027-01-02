@@ -90,7 +90,7 @@ impl Job {
                     if output.is_some() {
                         "已送出並儲存進度"
                     } else {
-                        "預檢通過"
+                        "檢查通過"
                     }
                 ),
                 Err(e) => format!("批次停止 · {e:#}"),

@@ -533,6 +533,13 @@ mod ui_smoke {
                 (&[true; 2][..], &[1, 2][..])
             );
             assert!(r.a.stop_sheet(&[1, 2]).is_ok());
+            // Three files for an applique. Three plain colours are not one.
+            assert!(r.reveal("分段貼布 · 三檔", false).is_some());
+            for l in &mut r.a.p.layers {
+                l.name = "一般圖案".into();
+            }
+            assert!(r.reveal("按換色分檔與停機步驟", false).is_some());
+            assert!(r.reveal("分段貼布 · 三檔", false).is_none());
         }
     }
     #[test]
@@ -759,8 +766,8 @@ mod ui_smoke {
         r.dims = vec2(1000., 650.);
         r.frame(vec![]);
         assert!(r.visible("物件清單", false).is_none());
-        r.click("檢查單件", false);
-        assert!(r.visible("匯出 A0000001.DST", false).is_some());
+        r.click("輸出", false);
+        assert!(r.visible("輸出 A0000001.DST", false).is_some());
         assert!(!r.a.confirmed);
         r.click("機器設定", false);
         assert!(r.a.work.machine);

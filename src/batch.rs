@@ -165,6 +165,10 @@ impl Project {
         design.sync_colors();
         Ok(design)
     }
+    /// The thread of every section when this row is sewn.
+    pub fn row_threads(&self, row: &Row, font: &[u8]) -> Result<Vec<Spool>> {
+        Ok(self.schedule(&self.row_layers(row, font)?.0))
+    }
     fn row_layers(&self, row: &Row, font: &[u8]) -> Result<(Vec<Layer>, String)> {
         ensure!(!row.hold, "請確認原始資料與前導零");
         ensure!(valid_code(&row.code), "代碼須為 1–8 碼大寫英數");
@@ -315,7 +319,7 @@ pub fn report(rows: &[Row], path: &Path) -> Result<()> {
 pub fn report_data(rows: &[Row]) -> Result<Vec<u8>> {
     let mut w = csv::Writer::from_writer(vec![0xef, 0xbb, 0xbf]);
     let has_colors = rows.iter().any(|r| !r.name_rgb.is_empty());
-    let mut headers = vec!["列", "代碼", "姓名", "編號", "狀態", "預檢"];
+    let mut headers = vec!["列", "代碼", "姓名", "編號", "狀態", "檢查"];
     if has_colors {
         headers.push("姓名線色");
     }
@@ -559,7 +563,7 @@ impl Project {
                 let info = crate::sheet::inspect(&v, self.trim, &profile);
                 ensure!(
                     info.sections.len() == slots.len(),
-                    "配線與色段數不符，請重新預檢"
+                    "配線與色段數不符，請重新檢查"
                 );
                 let mut cumulative = 0;
                 let mut first = 0;

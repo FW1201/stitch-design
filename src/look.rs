@@ -395,6 +395,31 @@ pub(super) fn num<T: eg::emath::Numeric>(
     let v = DragValue::new(v).range(lo..=hi).speed(speed).suffix(unit);
     row(ui, label, |ui| field(ui, v, WIDE)).changed()
 }
+/// A slider with its number beside it.
+pub(super) fn slide<T: eg::emath::Numeric>(
+    ui: &mut Ui,
+    v: &mut T,
+    lo: T,
+    hi: T,
+    step: f64,
+) -> bool {
+    ui.horizontal(|ui| {
+        ui.spacing_mut().slider_width = (ui.available_width() - 74.).max(60.);
+        let track = ui.add(
+            Slider::new(&mut *v, lo..=hi)
+                .step_by(step)
+                .show_value(false),
+        );
+        let digits = if step < 1. { 2 } else { 0 };
+        let typed = DragValue::new(v)
+            .range(lo..=hi)
+            .speed(step)
+            .fixed_decimals(digits);
+        let typed = field(ui, typed, 58.);
+        track.changed() || typed.changed()
+    })
+    .inner
+}
 /// A colour that opens the colour picker.
 pub(super) fn hue(ui: &mut Ui, rgb: &mut [u8; 3]) -> Response {
     ui.scope(|ui| {
@@ -403,20 +428,30 @@ pub(super) fn hue(ui: &mut Ui, rgb: &mut [u8; 3]) -> Response {
     })
     .inner
 }
-/// Two coordinates on one row, below the name when it is a long one.
+/// Edits a length stored in 0.1 mm steps as millimetres. The stored number stays an integer.
+pub(super) fn tenths(v: &mut i32) -> DragValue<'_> {
+    DragValue::new(v)
+        .speed(1.)
+        .custom_formatter(|n, _| format!("{:.1}", n / 10.))
+        .custom_parser(|s| {
+            let s = s.trim().trim_end_matches("mm").trim_end();
+            Some((s.parse::<f64>().ok()? * 10.).round())
+        })
+}
+/// Two coordinates in millimetres on one row, below the name when it is a long one.
 pub(super) fn pair(ui: &mut Ui, label: &str, x: &mut i32, y: &mut i32) {
     let col = look(ui).ink;
     let name = words(ui, label, TEXT, col, f32::INFINITY, true).size().x;
-    let long = name + 160. > ui.available_width();
+    let long = name + 190. > ui.available_width();
     if long {
         head(ui, label);
     } else {
         rule(ui);
     }
     bare(ui, if long { "" } else { label }, |ui| {
+        ui.colored_label(muted(ui), "mm");
         for (name, v) in [("Y", y), ("X", x)] {
-            let v = DragValue::new(v).range(-9999..=9999).speed(1.);
-            field(ui, v, 58.);
+            field(ui, tenths(v).range(-9999..=9999), 58.);
             ui.colored_label(muted(ui), name);
         }
     });
@@ -1212,6 +1247,30 @@ mod tests {
             }
             assert!(ratio(l.off, l.card) >= 3.);
         }
+    }
+    #[test]
+    fn coordinates_read_and_type_in_millimetres() {
+        let page = Page::new(vec2(320., 200.));
+        let (mut x, mut y) = (0, -95);
+        let mut draw = |ui: &mut Ui| {
+            pair(ui, "位置", &mut x, &mut y);
+        };
+        page.click("-9.5", &mut draw);
+        let all = Modifiers::COMMAND;
+        let press = |key, modifiers| Event::Key {
+            key,
+            physical_key: None,
+            pressed: true,
+            repeat: false,
+            modifiers,
+        };
+        page.run(vec![press(Key::A, all)], &mut draw);
+        page.run(vec![Event::Text("12.3".into())], &mut draw);
+        page.run(vec![press(Key::Enter, Modifiers::NONE)], &mut draw);
+        let shown = page.run(vec![], &mut draw);
+        assert!(shown.iter().any(|t| t.0 == "12.3"), "{shown:?}");
+        assert!(shown.iter().any(|t| t.0 == "mm"), "{shown:?}");
+        assert_eq!((x, y), (0, 123));
     }
     struct Page {
         ctx: eg::Context,

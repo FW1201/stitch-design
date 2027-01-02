@@ -60,6 +60,51 @@ pub(super) struct Navigator {
     pub records: bool,
     pub connections: bool,
 }
+/// Names the interface used before 0.19, so that an old habit still finds the feature.
+const RENAMED: [(&str, &str); 5] = [
+    ("切線", "剪線"),
+    ("緞面", "包針"),
+    ("預檢", "檢查"),
+    ("檢查單件", "輸出"),
+    ("花樣底片", "物件清單"),
+];
+/// Features that match every word, the ones named after it first.
+fn search_entries(query: &str) -> Vec<&'static Entry> {
+    let mut query = query.trim().to_lowercase();
+    for (old, new) in RENAMED {
+        query = query.replace(old, new);
+    }
+    let terms: Vec<_> = query.split_whitespace().collect();
+    let mut hits = Vec::new();
+    for e in ENTRIES.iter() {
+        let title = e.title.to_lowercase();
+        let route = e.route.to_lowercase();
+        let rest = format!("{} {} {} {}", e.flow, e.area, e.state, e.detail).to_lowercase();
+        let id = format!("{:03}", e.id);
+        let rank = terms.iter().try_fold(0, |sum, t| {
+            Some(
+                sum + if id == *t || title == *t {
+                    0
+                } else if title.starts_with(t) {
+                    1
+                } else if title.contains(t) {
+                    2
+                } else if route.contains(t) {
+                    3
+                } else if rest.contains(t) || id.contains(t) {
+                    4
+                } else {
+                    return None;
+                },
+            )
+        });
+        if let Some(rank) = rank {
+            hits.push((rank, e));
+        }
+    }
+    hits.sort_by_key(|h| h.0);
+    hits.into_iter().map(|h| h.1).collect()
+}
 impl Studio {
     pub(super) fn quick_tools(&mut self, ui: &mut Ui, key: bool) {
         let nav = &mut self.nav;
@@ -87,7 +132,7 @@ impl Studio {
             && !self.ctl.review
             && symbol(
                 ui,
-                "layers",
+                "list",
                 if self.work.pinned {
                     "收合物件清單"
                 } else {
@@ -104,7 +149,7 @@ impl Studio {
             && self.tab == 0
             && symbol(
                 ui,
-                if nav.focus { "panel" } else { "fit" },
+                if nav.focus { "panel" } else { "focus" },
                 if nav.focus {
                     "展開工具 · F6"
                 } else {
@@ -133,19 +178,8 @@ impl Studio {
                     if std::mem::take(&mut self.nav.request) {
                         response.request_focus()
                     }
-                    let q = self.nav.query.trim().to_lowercase();
-                    let terms: Vec<_> = q.split_whitespace().collect();
-                    let hits: Vec<_> = ENTRIES
-                        .iter()
-                        .filter(|e| {
-                            let text = format!(
-                                "{:03} {} {} {} {} {} {}",
-                                e.id, e.flow, e.area, e.title, e.route, e.state, e.detail
-                            )
-                            .to_lowercase();
-                            terms.iter().all(|t| text.contains(t))
-                        })
-                        .collect();
+                    let q = self.nav.query.trim();
+                    let hits = search_entries(q);
                     small(
                         ui,
                         format!("{} 項 · 點選前往相關工作區，停留可看使用條件", hits.len()),
@@ -158,7 +192,9 @@ impl Studio {
                         card(ui, |ui| {
                             let mut draw = |ui: &mut Ui, e: &'static Entry| {
                                 let name = format!("{:03}   {}", e.id, e.title);
-                                if hit(ui, &name, e.state, e.route)
+                                // Nearly every feature is ready, so only the exceptions say so.
+                                let state = if e.state == "可用" { "" } else { e.state };
+                                if hit(ui, &name, state, e.route)
                                     .on_hover_text(e.detail)
                                     .clicked()
                                 {
@@ -275,4 +311,17 @@ fn covers_every_feature() {
     for e in ENTRIES.iter() {
         assert!(!e.title.is_empty() && !e.route.is_empty() && !e.state.is_empty());
     }
+}
+#[test]
+fn search_puts_the_named_feature_first_and_knows_old_names() {
+    let first = |q: &str| search_entries(q).first().map(|e| e.id);
+    assert_eq!(first("針位"), Some(43));
+    assert_eq!(first("113"), Some(113));
+    for (old, new) in RENAMED {
+        let ids = |q| search_entries(q).iter().map(|e| e.id).collect::<Vec<_>>();
+        assert!(!ids(old).is_empty(), "{old}");
+        assert_eq!(ids(old), ids(new));
+    }
+    assert!(search_entries("沒有這個功能").is_empty());
+    assert_eq!(search_entries("").len(), 128);
 }

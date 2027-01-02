@@ -286,7 +286,7 @@ impl Studio {
                 self.p.layers.splice(self.chosen..=self.chosen, items);
                 self.desk.multi.clear();
                 self.bench.nodes = false;
-                self.status = Status::done("已按色段分拆，請重新檢查接線與切線")
+                self.status = Status::done("已按色段分拆，請重新檢查接線與剪線")
             }
             Err(e) => self.status = Status::fail(e.to_string()),
         }
@@ -317,7 +317,7 @@ impl Studio {
         if self.desk.design == 2 {
             note(
                 ui,
-                "請選擇向量圖形或輪廓文字。手畫線請到「走線設計」，DST 使用逐針剪輯。",
+                "請選擇向量圖形或輪廓文字。手畫線請到「走線」修改，DST 請用「逐針」修整。",
             );
         }
         if l.line.is_some() && !l.modified {
@@ -327,7 +327,7 @@ impl Studio {
                 });
             } else {
                 acts(ui, |ui| {
-                    if tool(ui, "layers", "試算選取走線的泡棉封口")
+                    if tool(ui, "calc", "試算選取走線的泡棉封口")
                         .on_hover_text("多選開放走線，依各線端部空間試算斜包針與封口")
                         .clicked()
                     {
@@ -366,7 +366,7 @@ impl Studio {
         }
         switch(ui, &mut a.triple, "三針固定");
         acts(ui, |ui| {
-            if tool(ui, "layers", "預覽貼布與裁片").clicked() {
+            if tool(ui, "eye", "預覽貼布與裁片").clicked() {
                 self.bench.review = Some(assist::Review::applique(
                     self.bench
                         .applique
@@ -488,7 +488,7 @@ impl Studio {
             let s = &mut self.p.style;
             num(ui, "間距", &mut s.spacing, 0.2, 2., 0.01, " mm");
             num(ui, "角度", &mut s.angle, -180, 180, 1., "°");
-            num(ui, "緞面分割", &mut opts.split, 0., 12., 0.1, " mm");
+            num(ui, "包針分割", &mut opts.split, 0., 12., 0.1, " mm");
             num(ui, "最短針距", &mut opts.minimum, 0., 2., 0.05, " mm");
             num(ui, "拉力補償", &mut s.pull, 0., 2., 0.01, " mm");
             switch(ui, &mut s.underlay, "底針");
@@ -723,7 +723,7 @@ impl Studio {
             let (sample, load) = acts(ui, |ui| {
                 (
                     ui.button("另存 15 針機範例表").clicked(),
-                    tool(ui, "thread", "讀取針位表並預覽").clicked(),
+                    tool(ui, "eye", "讀取針位表並預覽").clicked(),
                 )
             });
             if sample {

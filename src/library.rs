@@ -184,6 +184,8 @@ pub(super) struct Library {
     paths: Vec<PathBuf>,
     page: usize,
     error: String,
+    /// The folder itself could not be read, so an empty list says nothing about it.
+    broken: bool,
     worker: Option<mpsc::Sender<Scan>>,
     inbox: Option<mpsc::Receiver<Update>>,
 }
@@ -229,6 +231,7 @@ impl Library {
             0 => Source::Files(self.index.recent.clone()),
             1 => Source::Files(self.index.pinned.clone()),
             2 => {
+                self.broken = false;
                 if let Some(dir) = self.folder.clone() {
                     Source::Folder(dir)
                 } else {
@@ -283,7 +286,10 @@ impl Library {
                         .map(|_| None)
                         .collect();
                 }
-                Ok(Update::Paths(Err(e))) => self.error = format!("讀取資料夾失敗 · {e}"),
+                Ok(Update::Paths(Err(e))) => {
+                    self.error = format!("讀不到資料夾 · {}", plain_error(&e.to_string()));
+                    self.broken = true;
+                }
                 Ok(Update::Card(i, c)) => self.cards[i] = Some(c),
                 Err(mpsc::TryRecvError::Empty) => {
                     ctx.request_repaint_after(Duration::from_millis(45));
@@ -368,7 +374,7 @@ impl Library {
             if self.cards.is_empty(){
                 ui.add_space(50.);
                 ui.vertical_centered(|ui|{
-                    ui.heading(if self.inbox.is_some(){"正在讀取…"}else{"這裡還沒有符合的作品"});
+                    ui.heading(if self.inbox.is_some(){"正在讀取…"}else if self.broken&&self.tab==2{"請重新選擇資料夾"}else{"這裡還沒有符合的作品"});
                     note(ui,"選擇資料夾瀏覽 .stitch、.stitchtemplate 與 .dst，或直接拖放單一作品至工作區。");
                 });
             }
@@ -380,7 +386,7 @@ impl Library {
                         ui.painter().rect_filled(rect,6.,Color32::from_rgb(20,44,78));
                         let info=match card{
                             Some(Ok(c))=>{layers::thumbnail(ui.painter(),rect.shrink(6.),&c.strokes,Color32::from_rgb(133,222,255));c.info.clone()}
-                            Some(Err(e))=>format!("無法預覽 · {e}"),
+                            Some(Err(e))=>format!("無法預覽 · {}", plain_error(&e.to_string())),
                             None=>"載入縮圖中…".into(),
                         };
                         ui.vertical(|ui|{
@@ -598,6 +604,33 @@ mod tests {
         assert_eq!(a.tab, 1);
         assert!(a.work.proof.gallery && a.unsaved());
         assert_eq!(a.p.rows.iter().filter(|r| r.done).count(), 0);
+        Ok(())
+    }
+    #[test]
+    fn a_missing_folder_is_explained_and_not_called_empty() -> Result<()> {
+        let dir = tempfile::tempdir()?;
+        let mut library = Library {
+            tab: 2,
+            folder: Some(dir.path().join("已移走")),
+            ..Default::default()
+        };
+        library.refresh();
+        let ctx = eg::Context::default();
+        let start = std::time::Instant::now();
+        while library.inbox.is_some() {
+            library.poll(&ctx);
+            ensure!(start.elapsed() < Duration::from_secs(10), "逾時");
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        assert!(library.broken);
+        assert!(
+            library.error.starts_with("讀不到資料夾 · 找不到"),
+            "{}",
+            library.error
+        );
+        library.folder = Some(dir.path().to_owned());
+        library.refresh();
+        assert!(!library.broken);
         Ok(())
     }
     #[test]

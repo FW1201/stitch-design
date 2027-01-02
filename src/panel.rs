@@ -53,7 +53,7 @@ impl Studio {
     pub(super) fn recovery_ui(&mut self, ui: &mut Ui) {
         fold(ui, "recovery", "舊檔與字庫轉入", "", false, |ui| {
             acts(ui, |ui| {
-                if tool(ui, "find", "舊檔與 DST 圖形核對")
+                if tool(ui, "check", "舊檔與 DST 圖形核對")
                     .on_hover_text(
                         "先選舊檔，再選 1–60 份 DST。可用舊檔縮圖或另選 PNG／JPEG 比對。",
                     )
@@ -158,7 +158,7 @@ impl Studio {
             {
                 self.bench.review = Some(assist::Review::sampler(l));
             }
-            if tool(ui, "layers", "合併兩份開放字庫")
+            if tool(ui, "merge", "合併兩份開放字庫")
                 .on_hover_text("先選主字庫，再選補充字庫。重複字可逐字預覽，另存新檔。")
                 .clicked()
                 && let Some(first) = FileDialog::new()
@@ -292,7 +292,7 @@ impl Studio {
         card(ui, |ui| self.repair_all(ui));
         let runs = self.p.layers[id].runs_for_edit();
         if runs.is_empty() {
-            card(ui, |ui| note(ui, "找不到相連的兩針。請改用逐針剪輯。"));
+            card(ui, |ui| note(ui, "找不到相連的兩針。請改用「逐針」修整。"));
             return;
         }
         self.bench.run = self.bench.run.clamp(1, runs.len());
@@ -391,10 +391,10 @@ impl Studio {
                     l.restore_dst().and_then(|v| self.p.checked_patch(id, v)),
                 ));
             }
-            if tool(ui, "layers", "多段包針一起重排").clicked() {
+            if tool(ui, "merge", "多段包針一起重排").clicked() {
                 self.bench.review = Some(assist::Review::columns(l));
             }
-            if tool(ui, "layers", "多段填繡一起重排")
+            if tool(ui, "merge", "多段填繡一起重排")
                 .on_hover_text("自動找出混合走線內的規則往返區段，逐段核對後套用")
                 .clicked()
             {
@@ -523,7 +523,7 @@ impl Studio {
         num(ui, "列距", &mut bench.fill_pitch, 0.2, 2., 0.05, " mm");
         num(ui, "針長上限", &mut bench.fill_step, 0.6, 10., 0.1, " mm");
         switch(ui, &mut bench.stagger, "隔列錯開半針");
-        if acts(ui, |ui| tool(ui, "find", "預覽填繡重排").clicked()) {
+        if acts(ui, |ui| tool(ui, "eye", "預覽填繡重排").clicked()) {
             let change = rows
                 .rebuild(
                     self.bench.fill_pitch,
