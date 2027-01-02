@@ -232,7 +232,11 @@ impl Studio {
         }
         if e.mode == 4 {
             num(ui, "行距", &mut e.spacing, 0.8, 4., 0.1, " mm");
-            num(ui, "方向", &mut e.angle, 0., 180., 1., "°");
+            // Lines have no front, so 0 to 180 to the left covers every direction.
+            let mut left = (180. - e.angle).rem_euclid(180.);
+            if num(ui, "走向", &mut left, 0., 180., 1., "°") {
+                e.angle = (180. - left).rem_euclid(180.);
+            }
             num(ui, "對比", &mut e.contrast, -100., 100., 1., " %");
             switch(ui, &mut e.dark, "深色布");
             switch(ui, &mut self.white, "去背");
@@ -289,7 +293,14 @@ impl Studio {
     pub(super) fn repair_panel(&mut self, ui: &mut Ui) {
         use stitch_design::repair::*;
         let id = self.chosen;
-        card(ui, |ui| self.repair_all(ui));
+        let turn = group(ui, "轉成圖形", |ui| {
+            note(ui, "這份繡檔只有針點。轉換後可以改尺寸、節點、針法與配色。");
+            primary(ui, "轉成可編輯圖形")
+        });
+        if turn {
+            self.bench.review = Some(assist::Review::recast(self.p.clone(), id));
+        }
+        group(ui, "保留針點，只做修整", |ui| self.repair_all(ui));
         let runs = self.p.layers[id].runs_for_edit();
         if runs.is_empty() {
             card(ui, |ui| note(ui, "找不到相連的兩針。請改用「逐針」修整。"));

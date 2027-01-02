@@ -612,42 +612,6 @@ impl Project {
         }
         Ok(())
     }
-    /// Pivot indices run from upper left to lower right in screen order.
-    pub fn pivot_shape(
-        &mut self,
-        ids: &[usize],
-        scale: [f64; 2],
-        angle: f64,
-        redraw: bool,
-        density: bool,
-        pivot: usize,
-    ) -> Result<()> {
-        ensure!(pivot <= 8, "定位點無效");
-        if pivot == 4 {
-            return self.reshape(ids, scale, angle, redraw, density);
-        }
-        let [x, y, u, v] = self.sewn_box(ids)?;
-        let dx = (pivot as i32 % 3 - 1) as f64 * (u - x) as f64 / 2.;
-        let dy = (1 - pivot as i32 / 3) as f64 * (v - y) as f64 / 2.;
-        let (s, c) = match angle.rem_euclid(360.) {
-            0. => (0., 1.),
-            90. => (1., 0.),
-            180. => (0., -1.),
-            270. => (-1., 0.),
-            _ => (libm::sin(angle.to_radians()), libm::cos(angle.to_radians())),
-        };
-        let ox = (dx - c * scale[0] * dx + s * scale[1] * dy).round() as i32;
-        let oy = (dy - s * scale[0] * dx - c * scale[1] * dy).round() as i32;
-        let mut next = self.clone();
-        next.reshape(ids, scale, angle, redraw, density)?;
-        for &i in ids {
-            next.layers[i].x += ox;
-            next.layers[i].y += oy;
-        }
-        expand(&next.planned(&next.layers)?, next.trim)?;
-        *self = next;
-        Ok(())
-    }
 }
 
 #[derive(Clone, Copy)]

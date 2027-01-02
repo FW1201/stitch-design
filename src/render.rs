@@ -540,68 +540,70 @@ impl Studio {
         let mut close = false;
         let mut goto = None;
         let bounds = ctx.content_rect().size();
-        let width = (bounds.x - 82.).clamp(720., 1320.);
-        let height = (bounds.y - 190.).clamp(300., 800.);
-        let modal = eg::Modal::new(Id::new("preview-tools")).show(ctx, |ui| {
-            ui.set_width(width);
-            ui.horizontal(|ui| {
-                ui.heading("成品預覽");
-                ui.add_space(10.);
-                if let Some(mode) = strip(
-                    ui,
-                    Some(r.mode),
-                    &["針跡", "密度圖", "立體繡線", "成衣套圖"],
-                    360.,
-                ) {
-                    r.mode = mode;
-                }
-                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                    close = ui.button("返回編輯").clicked();
-                    let s = plan.size();
-                    small(
+        let width = (bounds.x - 100.).clamp(720., 1320.);
+        let height = (bounds.y - 220.).clamp(300., 800.);
+        let modal = eg::Modal::new(Id::new("preview-tools"))
+            .frame(sheet(ctx))
+            .show(ctx, |ui| {
+                ui.set_width(width);
+                ui.horizontal(|ui| {
+                    ui.heading("成品預覽");
+                    ui.add_space(10.);
+                    if let Some(mode) = strip(
                         ui,
-                        format!("{:.1} × {:.1} mm　{} 針", s.x, s.y, plan.segments.len()),
+                        Some(r.mode),
+                        &["針跡", "密度圖", "立體繡線", "成衣套圖"],
+                        360.,
+                    ) {
+                        r.mode = mode;
+                    }
+                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                        close = ui.button("返回編輯").clicked();
+                        let s = plan.size();
+                        small(
+                            ui,
+                            format!("{:.1} × {:.1} mm　{} 針", s.x, s.y, plan.segments.len()),
+                        );
+                    });
+                });
+                ui.add_space(6.);
+                r.request_layer(&plan);
+                ui.horizontal_top(|ui| {
+                    let size = vec2(width - 268., height);
+                    r.viewport(ui, &plan, size, self.ctl.jump_count);
+                    ui.add_space(6.);
+                    ui.allocate_ui_with_layout(
+                        vec2(248., height),
+                        Layout::top_down(Align::Min),
+                        |ui| {
+                            ui.set_width(248.);
+                            ScrollArea::vertical()
+                                .id_salt(("preview-settings", r.mode))
+                                .max_height(height)
+                                .show(ui, |ui| {
+                                    ui.set_width(238.);
+                                    if r.mode == 1 {
+                                        goto = r.heat_settings(ui, &plan, &mut self.ctl.jump_count);
+                                    } else {
+                                        r.settings(ui, &plan);
+                                    }
+                                });
+                        },
                     );
                 });
+                ui.add_space(5.);
+                if !r.message.is_empty() {
+                    ui.add(Label::new(&r.message).truncate())
+                        .on_hover_text(&r.message);
+                } else if hidden {
+                    caution(ui, "此預覽包含畫布隱藏物件。輸出前請確認內容。");
+                } else {
+                    small(
+                        ui,
+                        "設計座標 · 預覽及照片僅供示意，實際尺寸與顏色仍需試繡。",
+                    );
+                }
             });
-            ui.add_space(6.);
-            r.request_layer(&plan);
-            ui.horizontal_top(|ui| {
-                let size = vec2(width - 268., height);
-                r.viewport(ui, &plan, size, self.ctl.jump_count);
-                ui.add_space(6.);
-                ui.allocate_ui_with_layout(
-                    vec2(248., height),
-                    Layout::top_down(Align::Min),
-                    |ui| {
-                        ui.set_width(248.);
-                        ScrollArea::vertical()
-                            .id_salt(("preview-settings", r.mode))
-                            .max_height(height)
-                            .show(ui, |ui| {
-                                ui.set_width(238.);
-                                if r.mode == 1 {
-                                    goto = r.heat_settings(ui, &plan, &mut self.ctl.jump_count);
-                                } else {
-                                    r.settings(ui, &plan);
-                                }
-                            });
-                    },
-                );
-            });
-            ui.add_space(5.);
-            if !r.message.is_empty() {
-                ui.add(Label::new(&r.message).truncate())
-                    .on_hover_text(&r.message);
-            } else if hidden {
-                caution(ui, "此預覽包含畫布隱藏物件。輸出前請確認內容。");
-            } else {
-                small(
-                    ui,
-                    "設計座標 · 預覽及照片僅供示意，實際尺寸與顏色仍需試繡。",
-                );
-            }
-        });
         if r.worker.is_some() || r.progress.is_some() {
             ctx.request_repaint_after(Duration::from_millis(40));
         }

@@ -8,7 +8,7 @@ use std::{
     path::Path,
 };
 use zigzag_core::{document::Document, formats, trace};
-pub const FONT: &[u8] = include_bytes!("../assets/NotoSansTC-Regular.otf");
+pub static FONT: &[u8] = include_bytes!("../assets/NotoSansTC-Regular.otf");
 #[derive(Clone, Serialize, Deserialize, PartialEq, Debug)]
 #[serde(default)]
 pub struct Style {
@@ -55,6 +55,9 @@ impl Default for Style {
         }
     }
 }
+fn level(v: &f64) -> bool {
+    *v == 0.
+}
 #[derive(Clone, Serialize, Deserialize, PartialEq, Debug)]
 pub struct Layer {
     #[serde(default)]
@@ -81,6 +84,11 @@ pub struct Layer {
     pub text_transform: Option<[f64; 4]>,
     #[serde(default)]
     pub baseline: f32,
+    /// How far the object has been turned to the left, in degrees.
+    #[serde(default, skip_serializing_if = "level")]
+    pub spin: f64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub turn: Option<crate::turning::Turn>,
     #[serde(default)]
     pub modified: bool,
     pub name: String,
@@ -108,6 +116,8 @@ impl Layer {
             reusable: false,
             font_id: None,
             baseline: 0.,
+            spin: 0.,
+            turn: None,
             modified: false,
             points,
             x: 0,
@@ -441,6 +451,9 @@ pub struct Project {
     pub batch_spool: Option<Spool>,
     #[serde(default)]
     pub external_font: Option<u32>,
+    /// The name of that font on the computer where it was chosen, to find it again.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub font_label: String,
     #[serde(default)]
     pub threads: Vec<([u8; 3], String)>,
     pub version: u8,
@@ -459,6 +472,7 @@ impl Default for Project {
             profile: Profile::default(),
             batch_spool: None,
             external_font: None,
+            font_label: String::new(),
             threads: vec![],
             style: Style::default(),
             layers: vec![],
@@ -566,6 +580,7 @@ impl Project {
             p.rows.clear();
             p.threads.clear();
             p.external_font = None;
+            p.font_label.clear();
             p.batch_spool = None;
             p.profile.author.clear();
             p.profile.title.clear();

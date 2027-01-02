@@ -33,7 +33,7 @@ pub const MODES: [&str; 12] = [
     "貼布三段",
     "立體泡棉試樣",
 ];
-#[derive(Clone)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct Digitize {
     pub mode: usize,
     pub fabric: usize,
@@ -81,6 +81,20 @@ fn motif(text: &str) -> Result<Vec<Vec<(f64, f64)>>> {
         })
         .collect()
 }
+/// Takes a two-colour fade apart again: one shape, in the first of both colours.
+fn undo_fade(mut d: Document, idx: usize) -> Result<(Document, usize)> {
+    let Some(other) = crate::steer::twin(&d, idx) else {
+        return Ok((d, idx));
+    };
+    let (keep, gone) = if d.shapes[idx].params.fill_fade() > 0. {
+        (idx, other)
+    } else {
+        (other, idx)
+    };
+    d.delete_many(&[gone])?;
+    d.settings.remove_overlaps = true;
+    Ok((d, keep - usize::from(gone < keep)))
+}
 impl Layer {
     pub(crate) fn use_design_colors(&mut self, design: &Design) {
         if design.blocks.len() == self.parts() {
@@ -96,21 +110,12 @@ impl Layer {
                 .collect()
         }
     }
-    fn rebuilt(&self, d: &Document) -> Result<Self> {
+    pub(crate) fn rebuilt(&self, d: &Document) -> Result<Self> {
         let mut new = Self::svg(&self.name, d.to_svg()?)?;
         let colors = std::mem::take(&mut new.inks);
         new.keep_properties(self);
         if !colors.is_empty() {
-            new.inks = colors
-                .into_iter()
-                .map(|t| {
-                    self.inks
-                        .iter()
-                        .find(|x| x.rgb == t.rgb)
-                        .cloned()
-                        .unwrap_or(t)
-                })
-                .collect()
+            new.inks = self.rethread(&self.doc()?, colors);
         }
         new.raster = self.raster.clone();
         Ok(new)
@@ -124,11 +129,14 @@ impl Layer {
     ) -> Result<Self> {
         ensure!(!self.locked, "請先解鎖物件");
         let o = options;
-        let mut d = self.doc()?;
+        let d = self.doc()?;
         ensure!(
             idx < d.shapes.len() && o.mode < MODES.len(),
             "請選取有效圖形"
         );
+        // A colour that stays the same must not become a thread of its own.
+        let recolor = self.thread_of(&d, idx) != ink || o.mode == 9;
+        let (mut d, idx) = undo_fade(d, idx)?;
         d.settings.fabric = zigzag_core::params::FABRICS
             .get(o.fabric)
             .context("布料設定有誤")?
@@ -157,13 +165,21 @@ impl Layer {
                 _ => bail!("未知針法"),
             };
             p.kind = Some(kind);
-            p.angle = Some(s.angle as f64);
+            let turned = crate::steer::half(p.fill_angle() - s.angle as f64);
+            if turned.abs() > 0.5001 {
+                // A new number replaces the drawn direction. An untouched one keeps it.
+                p.angle = Some(s.angle as f64);
+                p.guide = None;
+            }
             p.len = (s.length > 0.).then_some(s.length as f64);
             p.spacing = Some(if o.mode == 11 {
                 (s.spacing as f64 * 0.7).max(0.2)
             } else {
                 s.spacing as f64
             });
+            if o.mode == 6 && s.spacing >= 1. {
+                p.cell = Some(s.spacing as f64);
+            }
             p.underlay = Some(o.mode != 11 && s.underlay);
             p.pull = Some(s.pull as f64);
             p.short_stitches = Some(o.short);
@@ -177,7 +193,7 @@ impl Layer {
                 p.motif = Some(motif(&o.motif)?);
                 p.tile = Some((o.tile, o.tile))
             }
-            if !o.every || o.mode == 9 {
+            if (!o.every || o.mode == 9) && recolor {
                 p.thread = Some(ink);
                 shape.color = ink;
             }
@@ -232,15 +248,7 @@ impl Layer {
         Ok(out)
     }
     pub fn slice(&self, idx: usize, cut: [[f64; 2]; 2]) -> Result<Self> {
-        ensure!(!self.locked, "請先解鎖物件");
-        let mut d = self.doc()?;
-        ensure!(idx < d.shapes.len(), "找不到選取的圖形");
-        let count = d.shapes.len();
-        d.knife(&[idx], &cut.map(|[x, y]| P::new(10. * x, -10. * y)))?;
-        ensure!(d.shapes.len() > count, "切割線需穿越完整輪廓");
-        let mut out = self.rebuilt(&d)?;
-        out.note = format!("已切割 · 可分別編輯 {} 個圖形", d.shapes.len());
-        Ok(out)
+        self.part(&[idx], cut.map(|[x, y]| P::new(10. * x, -10. * y)))
     }
     pub fn simplify(&self, mm: f64) -> Result<Self> {
         ensure!(
@@ -306,24 +314,8 @@ impl Project {
             scale.iter().all(|v| (0.2..=3.).contains(&v.abs())) && degrees.abs() <= 360.,
             "請使用 20–300% 與 ±360° 以內的角度"
         );
-        let (s, c) = match degrees.rem_euclid(360.) {
-            0. => (0., 1.),
-            90. => (1., 0.),
-            180. => (0., -1.),
-            270. => (-1., 0.),
-            _ => (
-                libm::sin(degrees.to_radians()),
-                libm::cos(degrees.to_radians()),
-            ),
-        };
-        let [x, y] = scale;
-        self.transform_selection(
-            ids,
-            [x * c, x * s, -y * s, y * c],
-            false,
-            redraw,
-            keep_pitch,
-        )
+        let m = crate::turning::matrix(scale, degrees);
+        self.transform_selection(ids, m, false, redraw, keep_pitch)
     }
     /// Transform about one common sewn bounding box. Commit only if all layers could be planned.
     pub fn transform_set(
@@ -356,84 +348,6 @@ impl Project {
             _ => [1., 0., 0., 1.],
         };
         self.transform_selection(ids, m, action == 6, redraw, keep_pitch)
-    }
-    fn transform_selection(
-        &mut self,
-        ids: &[usize],
-        m: [f64; 4],
-        center: bool,
-        redraw: bool,
-        keep_pitch: bool,
-    ) -> Result<()> {
-        let [x0, y0, x1, y1] = self.sewn_box(ids)?;
-        let mut seen = std::collections::HashSet::new();
-        for &id in ids {
-            ensure!(seen.insert(id), "選取物件重複");
-            ensure!(!self.layers[id].locked, "選取範圍含鎖定物件");
-        }
-        let cx = (x0 + x1) as f64 / 2.;
-        let cy = (y0 + y1) as f64 / 2.;
-        let [a, b, c, d] = m;
-        let (sx, sy) = (libm::hypot(a, b), libm::hypot(c, d));
-        let apply = |x: f64, y: f64| [x * a + y * c, x * b + y * d];
-        let local = |x: i32, y: i32| apply(x as f64, y as f64).map(|v| v.round() as i32);
-        let mut next = self.layers.clone();
-        for &id in ids {
-            let l = &mut next[id];
-            let [dx, dy] = apply(l.x as f64 - cx, l.y as f64 - cy);
-            let [x, y] = if center { [dx, dy] } else { [dx + cx, dy + cy] };
-            if !center {
-                if redraw && !l.modified && l.line.is_some() {
-                    let mut line = l.line.clone().unwrap();
-                    for p in &mut line.knots {
-                        *p = local(p[0], p[1]);
-                    }
-                    let mut out = line.build()?;
-                    out.keep_properties(l);
-                    out.name = l.name.clone();
-                    *l = out;
-                } else if redraw && !l.modified && l.source.is_some() {
-                    *l = l.transform_vector(m)?;
-                } else {
-                    for p in &mut l.points {
-                        [p.x, p.y] = local(p.x, p.y);
-                    }
-                    if let Some(line) = &mut l.line {
-                        for pt in &mut line.knots {
-                            *pt = local(pt[0], pt[1]);
-                        }
-                    }
-                    l.modified = true;
-                    l.reusable = false;
-                    if redraw && ((sx - 1.).abs() > 1e-7 || (sy - 1.).abs() > 1e-7) {
-                        let pre = stats(&l.points).stitches;
-                        let mut runs = 0;
-                        if keep_pitch {
-                            (l.points, runs) =
-                                crate::repair::keep_pitch(&self.layers[id].points, &l.points)?;
-                        }
-                        l.points = crate::finishing::restep(
-                            &l.points,
-                            self.profile.max_stitch.clamp(0.3, 12.1),
-                            sx.min(sy) < 1.,
-                        )?;
-                        l.note = format!(
-                            "分針 {} → {} 針 · 重排 {runs} 段包針或填繡，請核對密度",
-                            pre,
-                            stats(&l.points).stitches
-                        );
-                    } else {
-                        l.note = "針跡變形，請核對密度。日後重算會取代這次針點變形。".into()
-                    }
-                }
-            }
-            l.x = x.round() as i32;
-            l.y = y.round() as i32;
-        }
-        expand(&route(&next, &self.profile)?, self.trim)?;
-        self.layers = next;
-        self.sync_colors();
-        Ok(())
     }
     /// Reorder only inside contiguous islands. Never cross a manual, ordered or imported object.
     pub fn arrange(&mut self, group: bool) -> Result<(f64, f64)> {
@@ -631,7 +545,7 @@ pub fn placements(layer: &Layer, pitch: f32) -> Result<Vec<u8>> {
 }
 
 impl Layer {
-    fn transform_vector(&self, [a, b, c, d]: [f64; 4]) -> Result<Self> {
+    pub(crate) fn transform_vector(&self, [a, b, c, d]: [f64; 4]) -> Result<Self> {
         let mut doc = self.doc()?;
         doc.transform(
             &(0..doc.shapes.len()).collect::<Vec<_>>(),

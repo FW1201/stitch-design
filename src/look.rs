@@ -28,7 +28,7 @@ const DAY: Look = Look {
     panel: hex(0xF1F6FE),
     card: hex(0xFFFFFF),
     stage: hex(0xE5EEFC),
-    line: hex(0xD9E4F6),
+    line: hex(0xE0E9F7),
     edge: hex(0x7789A5),
     field: hex(0xF2F6FC),
     ink: hex(0x102951),
@@ -62,10 +62,14 @@ const NIGHT: Look = Look {
 const CARD: u8 = 12;
 const EDGE: u8 = 8;
 /// Height of a setting row and of the control inside it.
-const ROW: f32 = 36.;
-const FIELD: f32 = 30.;
+const ROW: f32 = 42.;
+const FIELD: f32 = 32.;
+/// Space between the edge of a card and its content, sideways.
+const INSET: f32 = 14.;
+/// Space around the content of a panel.
+const PAGE: f32 = 16.;
 /// Height of a line in a list.
-pub(super) const LINE: f32 = 34.;
+pub(super) const LINE: f32 = 38.;
 /// Every number field in a row shares this width, so the values line up.
 pub(super) const WIDE: f32 = 104.;
 const TEXT: f32 = 15.;
@@ -121,7 +125,8 @@ pub(super) fn setup(ctx: &eg::Context) {
             s.text_styles.insert(key, FontId::proportional(size));
         }
         s.spacing.item_spacing = vec2(8., 8.);
-        s.spacing.button_padding = vec2(11., 4.);
+        s.spacing.button_padding = vec2(14., 4.);
+        s.spacing.icon_spacing = 7.;
         s.spacing.interact_size = vec2(40., FIELD);
         s.spacing.menu_margin = 8.into();
         s.spacing.window_margin = 16.into();
@@ -209,7 +214,7 @@ fn rule(ui: &mut Ui) {
         );
     }
 }
-fn ring(ui: &Ui, r: &Response, rect: Rect) {
+pub(super) fn ring(ui: &Ui, r: &Response, rect: Rect) {
     if r.has_focus() {
         ui.painter().rect_stroke(
             rect,
@@ -244,7 +249,7 @@ pub(super) fn card<R>(ui: &mut Ui, body: impl FnOnce(&mut Ui) -> R) -> R {
     Frame::new()
         .fill(look(ui).card)
         .corner_radius(CARD)
-        .inner_margin(Margin::symmetric(12, 4))
+        .inner_margin(Margin::symmetric(INSET as i8, 6))
         .show(ui, |ui| {
             ui.set_width(ui.available_width());
             ui.spacing_mut().item_spacing.y = 0.;
@@ -263,13 +268,13 @@ pub(super) fn group_with<R>(
     body: impl FnOnce(&mut Ui) -> R,
 ) -> R {
     if ui.min_rect().height() > 1. {
-        ui.add_space(8.);
+        ui.add_space(12.);
     }
     let l = look(ui);
     let (r, res) = ui.allocate_exact_size(vec2(ui.available_width(), 20.), Sense::hover());
-    let head = words(ui, head, HINT, l.sub, r.width() - 24., false);
+    let head = words(ui, head, TEXT, l.ink, r.width() - 2. * INSET, false);
     let used = head.size().x;
-    put(ui, r.left_center() + vec2(12., 0.), head, l.sub);
+    put(ui, r.left_center() + vec2(INSET, 0.), head, l.ink);
     if !tail.is_empty() {
         let short = words(
             ui,
@@ -279,20 +284,19 @@ pub(super) fn group_with<R>(
             (r.width() - used - 34.).max(0.),
             false,
         );
-        let x = r.right() - 12. - short.size().x;
+        let x = r.right() - INSET - short.size().x;
         put(ui, pos2(x, r.center().y), short, l.sub);
         res.on_hover_text(tail);
     }
-    ui.add_space(-2.);
     card(ui, body)
 }
 /// Free content inside a card, such as a line of buttons.
 pub(super) fn pad<R>(ui: &mut Ui, body: impl FnOnce(&mut Ui) -> R) -> R {
     rule(ui);
     Frame::new()
-        .inner_margin(Margin::symmetric(0, 7))
+        .inner_margin(Margin::symmetric(0, 10))
         .show(ui, |ui| {
-            ui.spacing_mut().item_spacing.y = 8.;
+            ui.spacing_mut().item_spacing.y = 10.;
             body(ui)
         })
         .inner
@@ -310,7 +314,7 @@ fn bare<R>(ui: &mut Ui, label: &str, body: impl FnOnce(&mut Ui) -> R) -> R {
     let size = vec2(ui.available_width(), ROW);
     ui.allocate_ui_with_layout(size, Layout::right_to_left(Align::Center), |ui| {
         ui.set_min_height(ROW);
-        ui.spacing_mut().item_spacing.x = 6.;
+        ui.spacing_mut().item_spacing.x = 8.;
         let r = body(ui);
         if !label.is_empty() {
             ui.with_layout(Layout::left_to_right(Align::Center), |ui| {
@@ -325,14 +329,14 @@ fn bare<R>(ui: &mut Ui, label: &str, body: impl FnOnce(&mut Ui) -> R) -> R {
 pub(super) fn head(ui: &mut Ui, text: &str) {
     rule(ui);
     let l = look(ui);
-    let (r, _) = ui.allocate_exact_size(vec2(ui.available_width(), 28.), Sense::hover());
+    let (r, _) = ui.allocate_exact_size(vec2(ui.available_width(), 32.), Sense::hover());
     let text = words(ui, text, HINT, l.sub, r.width(), false);
     put(ui, r.left_center() + vec2(0., 3.), text, l.sub);
 }
 /// A name and a read-only value.
 pub(super) fn fact(ui: &mut Ui, label: &str, value: impl Into<String>) {
     let (value, l) = (value.into(), look(ui));
-    let size = vec2(ui.available_width(), 25.);
+    let size = vec2(ui.available_width(), 28.);
     let (r, _) = ui.allocate_exact_size(size, Sense::hover());
     let name = words(ui, label, HINT, l.sub, r.width() * 0.6, false);
     let left = r.width() - name.size().x - 12.;
@@ -480,7 +484,7 @@ pub(super) fn search(ui: &mut Ui, s: &mut String, tip: &str) -> Response {
         .fill(l.card)
         .stroke(Stroke::new(1_f32, l.edge))
         .corner_radius(EDGE)
-        .inner_margin(Margin::symmetric(10, 4))
+        .inner_margin(Margin::symmetric(10, 0))
         .show(ui, |ui| {
             ui.horizontal(|ui| {
                 ui.spacing_mut().item_spacing.x = 4.;
@@ -499,7 +503,7 @@ pub(super) fn search(ui: &mut Ui, s: &mut String, tip: &str) -> Response {
 /// A name above a text box as wide as the card.
 pub(super) fn text(ui: &mut Ui, label: &str, s: &mut String, tip: &str) -> Response {
     pad(ui, |ui| {
-        ui.spacing_mut().item_spacing.y = 5.;
+        ui.spacing_mut().item_spacing.y = 7.;
         if !label.is_empty() {
             small(ui, label);
         }
@@ -540,7 +544,7 @@ pub(super) fn item(
     let (r, res) = ui.allocate_exact_size(vec2(ui.available_width(), LINE), Sense::click());
     let enabled = ui.is_enabled();
     res.widget_info(|| WidgetInfo::selected(WidgetType::SelectableLabel, enabled, on, text));
-    let face = r.shrink2(vec2(0., 1.));
+    let face = r.shrink2(vec2(0., 2.));
     if on {
         ui.painter().rect_filled(face, EDGE, l.soft);
     } else if res.hovered() {
@@ -599,7 +603,7 @@ pub(super) fn switch(ui: &mut Ui, on: &mut bool, label: &str) -> Response {
     let l = look(ui);
     let width = ui.available_width();
     let text = words(ui, label, TEXT, l.ink, width - 50., true);
-    let size = vec2(width, 34_f32.max(text.size().y + 14.));
+    let size = vec2(width, ROW.max(text.size().y + 18.));
     let (r, mut res) = ui.allocate_exact_size(size, Sense::click());
     if res.clicked() {
         *on = !*on;
@@ -661,9 +665,9 @@ pub(super) fn check(ui: &mut Ui, on: &mut bool, label: &str) -> Response {
 /// Returns the option that was clicked, also when it was already chosen.
 pub(super) fn segs(ui: &mut Ui, on: Option<usize>, labels: &[&str]) -> Option<usize> {
     rule(ui);
-    ui.add_space(5.);
+    ui.add_space(8.);
     let r = strip(ui, on, labels, ui.available_width());
-    ui.add_space(5.);
+    ui.add_space(8.);
     r
 }
 pub(super) fn strip(ui: &mut Ui, on: Option<usize>, labels: &[&str], width: f32) -> Option<usize> {
@@ -672,7 +676,7 @@ pub(super) fn strip(ui: &mut Ui, on: Option<usize>, labels: &[&str], width: f32)
         .iter()
         .map(|s| words(ui, s, TEXT, l.ink, f32::INFINITY, true))
         .collect();
-    let need: f32 = text.iter().map(|g| g.size().x + 16.).sum::<f32>() + 6.;
+    let need: f32 = text.iter().map(|g| g.size().x + 20.).sum::<f32>() + 6.;
     let widest = text.iter().map(|g| g.size().x + 14.).fold(0., f32::max);
     let one = need <= width.max(1.);
     let columns = if one {
@@ -682,7 +686,7 @@ pub(super) fn strip(ui: &mut Ui, on: Option<usize>, labels: &[&str], width: f32)
     };
     let width = if width.is_finite() { width } else { need };
     let rows = labels.len().div_ceil(columns);
-    let tall = if one { 28. } else { 30. };
+    let tall = if one { 30. } else { 32. };
     let size = vec2(width, rows as f32 * tall + 6.);
     let (r, area) = ui.allocate_exact_size(size, Sense::hover());
     ui.painter().rect_filled(r, 9, l.field);
@@ -691,7 +695,7 @@ pub(super) fn strip(ui: &mut Ui, on: Option<usize>, labels: &[&str], width: f32)
     let mut hit = None;
     for (i, g) in text.into_iter().enumerate() {
         let w = if one {
-            g.size().x + 16. + extra
+            g.size().x + 20. + extra
         } else {
             (width - 6.) / columns as f32
         };
@@ -810,6 +814,13 @@ pub(super) fn fold<R>(
             })
             .inner
     });
+    // What opens below the edge of the panel comes into view, its title first.
+    let moving = state.is_open() && state.openness(ui.ctx()) < 1.;
+    if let Some(shown) = shown.as_ref().filter(|_| moving) {
+        let tall = (ui.clip_rect().height() - ROW).max(ROW);
+        let end = shown.response.rect.bottom().min(r.top() + tall);
+        ui.scroll_to_rect(Rect::from_min_max(r.min, pos2(r.right(), end)), None);
+    }
     state.store(ui.ctx());
     shown.map(|r| r.inner)
 }
@@ -820,8 +831,8 @@ pub(super) fn note(ui: &mut Ui, text: impl Into<String>) {
     let first = ui.min_rect().height() < 1.;
     Frame::new()
         .inner_margin(Margin {
-            top: if first { 8 } else { 2 },
-            bottom: 8,
+            top: if first { 10 } else { 2 },
+            bottom: 10,
             ..Margin::ZERO
         })
         .show(ui, |ui| ui.add(Label::new(text).wrap()));
@@ -834,7 +845,7 @@ pub(super) fn small(ui: &mut Ui, text: impl Into<String>) -> Response {
 }
 fn flag(ui: &mut Ui, icon: &str, col: Color32, text: String) {
     ui.horizontal_top(|ui| {
-        ui.spacing_mut().item_spacing.x = 7.;
+        ui.spacing_mut().item_spacing.x = 8.;
         let (r, _) = ui.allocate_exact_size(vec2(17., 22.), Sense::hover());
         svg(ui, icon, 16., col).paint_at(ui, Rect::from_center_size(r.center(), vec2(16., 16.)));
         ui.add(Label::new(RichText::new(text).color(col)).wrap());
@@ -876,7 +887,7 @@ pub(super) fn primary_or(ui: &mut Ui, text: &str, why: &str) -> bool {
 /// The filled button of the top bar, as wide as its label.
 pub(super) fn action(ui: &mut Ui, icon: &str, text: &str) -> Response {
     let g = words(ui, text, TEXT, look(ui).on_key, f32::INFINITY, true);
-    solid(ui, vec2(g.size().x + 56., 36.), icon, text)
+    solid(ui, vec2(g.size().x + 62., 36.), icon, text)
 }
 fn solid(ui: &mut Ui, size: Vec2, icon: &str, text: &str) -> Response {
     let l = look(ui);
@@ -886,11 +897,11 @@ fn solid(ui: &mut Ui, size: Vec2, icon: &str, text: &str) -> Response {
     let t = ui.ctx().animate_bool(res.id, res.hovered());
     ui.painter()
         .rect_filled(r, EDGE, l.key.lerp_to_gamma(l.deep, t));
-    let side = if icon.is_empty() { 0. } else { 26. };
+    let side = if icon.is_empty() { 0. } else { 27. };
     let g = words(ui, text, TEXT, l.on_key, r.width() - 20. - side, false);
     let at = r.center() + vec2((side - g.size().x) * 0.5, 0.);
     if side > 0. {
-        let spot = Rect::from_center_size(at - vec2(17., 0.), Vec2::splat(18.));
+        let spot = Rect::from_center_size(at - vec2(18., 0.), Vec2::splat(18.));
         svg(ui, icon, 18., l.on_key).paint_at(ui, spot);
     }
     put(ui, at, g, l.on_key);
@@ -922,6 +933,29 @@ pub(super) fn chip(ui: &mut Ui, col: Color32, on: bool, name: &str, size: f32) -
 pub(super) fn surface(light: bool) -> Color32 {
     if light { hex(0xE3ECFA) } else { hex(0x0A1834) }
 }
+/// A direction of stitches. People read it to the left, as turning objects is; designs store
+/// it to the right.
+pub(super) fn lean(ui: &mut Ui, label: &str, angle: &mut i32) {
+    let mut left = -*angle;
+    if num(ui, label, &mut left, -180, 180, 1., "°") {
+        *angle = -left;
+    }
+}
+/// The stitch length, which the program chooses at 0.
+pub(super) fn pace(ui: &mut Ui, length: &mut f32) {
+    row(ui, "針距", |ui| {
+        if *length == 0. {
+            if ui.button("自動 · 改手動").clicked() {
+                *length = 2.5
+            }
+        } else {
+            entry(ui, length, 0.5, 10., 0.1, " mm");
+            if ui.button("自動").clicked() {
+                *length = 0.
+            }
+        }
+    });
+}
 /// Tools that float over the canvas in the middle of `at`, as wide as their content.
 pub(super) fn shelf(ui: &mut Ui, at: Rect, id: &str, add: impl FnOnce(&mut Ui)) {
     let id = ui.id().with(id);
@@ -933,12 +967,14 @@ pub(super) fn shelf(ui: &mut Ui, at: Rect, id: &str, add: impl FnOnce(&mut Ui)) 
     let l = look(ui);
     let room = Rect::from_min_size(r.min, vec2(at.width().max(size.x), size.y));
     let mut child = ui.new_child(UiBuilder::new().max_rect(room));
-    child.spacing_mut().item_spacing.x = 2.;
+    // On a narrow canvas the tools move closer, so that all of them fit.
+    child.spacing_mut().item_spacing.x = if at.width() > 640. { 4. } else { 2. };
+    child.spacing_mut().interact_size.y = 34.;
     let now = Frame::new()
         .fill(l.card)
         .stroke(Stroke::new(1_f32, l.line))
         .corner_radius(CARD)
-        .inner_margin(Margin::symmetric(6, 3))
+        .inner_margin(Margin::symmetric(6, 4))
         .shadow(eg::Shadow {
             offset: [0, 2],
             blur: 10,
@@ -980,17 +1016,17 @@ pub(super) fn tiles(
     items: &[(&str, &str)],
     columns: usize,
 ) -> Option<usize> {
-    const GAP: f32 = 6.;
-    const TALL: f32 = 60.;
+    const GAP: f32 = 8.;
+    const TALL: f32 = 68.;
     rule(ui);
-    ui.add_space(7.);
+    ui.add_space(10.);
     let l = look(ui);
     let n = columns as f32;
     let wide = (ui.available_width() - GAP * (n - 1.)) / n;
     let rows = items.len().div_ceil(columns) as f32;
     let size = vec2(ui.available_width(), rows * (TALL + GAP) - GAP);
     let (r, area) = ui.allocate_exact_size(size, Sense::hover());
-    ui.add_space(7.);
+    ui.add_space(10.);
     let mut hit = None;
     for (i, &(icon, label)) in items.iter().enumerate() {
         let at = vec2(
@@ -1012,11 +1048,11 @@ pub(super) fn tiles(
         };
         let pen = Stroke::new(if chosen { 1.5_f32 } else { 1. }, edge);
         ui.painter().rect(cell, EDGE, back, pen, StrokeKind::Inside);
-        let spot = Rect::from_center_size(cell.center() - vec2(0., 10.), Vec2::splat(25.));
+        let spot = Rect::from_center_size(cell.center() - vec2(0., 12.), Vec2::splat(25.));
         svg(ui, icon, 25., col).paint_at(ui, spot);
         let name = words(ui, label, 13.5, l.ink, wide - 6., false);
         let x = cell.center().x - name.size().x * 0.5;
-        put(ui, pos2(x, cell.center().y + 18.), name, l.ink);
+        put(ui, pos2(x, cell.center().y + 19.), name, l.ink);
         ring(ui, &res, cell);
         if res
             .on_hover_cursor(CursorIcon::PointingHand)
@@ -1048,7 +1084,7 @@ pub(super) fn player(ui: &mut Ui, add: impl FnOnce(&mut Ui)) {
     Frame::new()
         .fill(look(ui).card)
         .corner_radius(CARD)
-        .inner_margin(Margin::symmetric(10, 6))
+        .inner_margin(Margin::symmetric(12, 8))
         .show(ui, |ui| {
             ui.spacing_mut().item_spacing.y = 2.;
             add(ui)
@@ -1156,7 +1192,7 @@ fn stage(
     let key = Id::new(salt).with("dock-height");
     let l = look(ui);
     let tall: f32 = ui.data(|d| d.get_temp(key)).unwrap_or(0.);
-    let foot = if tall > 0. { tall + 24. } else { 0. };
+    let foot = if tall > 0. { tall + 2. * FOOT } else { 0. };
     let (view, base) = full.split_top_bottom_at_y(full.bottom() - foot);
     if foot > 0. {
         ui.painter().rect_filled(base, corners, l.card);
@@ -1173,7 +1209,7 @@ fn stage(
         .id_salt(salt)
         .auto_shrink([false; 2])
         .show(&mut top, |ui| {
-            Frame::new().inner_margin(14).show(ui, |ui| {
+            Frame::new().inner_margin(PAGE).show(ui, |ui| {
                 ui.set_width(ui.available_width());
                 add(ui)
             });
@@ -1185,7 +1221,17 @@ fn stage(
         ui.data_mut(|d| d.insert_temp(key, used));
         ui.ctx().request_repaint();
     }
-    inside.content_size.y + if used > 0. { used + 24. } else { 0. }
+    inside.content_size.y + if used > 0. { used + 2. * FOOT } else { 0. }
+}
+/// The surface of a dialog that lays out its own title and content.
+pub(super) fn sheet(ctx: &eg::Context) -> Frame {
+    let look = tone(ctx.style().visuals.dark_mode);
+    Frame::new()
+        .fill(look.panel)
+        .stroke(Stroke::new(1_f32, look.edge))
+        .corner_radius(CARD)
+        .shadow(ctx.style().visuals.window_shadow)
+        .inner_margin(20)
 }
 /// A dialog over the dimmed window, as tall as its content when there is room.
 /// Title and `dock` content stay in view. Returns true once it should close.
@@ -1199,39 +1245,35 @@ pub(super) fn dialog(
 ) -> bool {
     let id = Id::new(id);
     let key = id.with("dialog-height");
-    let look = tone(ctx.style().visuals.dark_mode);
     let mut close = false;
-    let frame = Frame::new()
-        .fill(look.panel)
-        .stroke(Stroke::new(1_f32, look.edge))
-        .corner_radius(CARD)
-        .shadow(ctx.style().visuals.window_shadow);
-    let modal = eg::Modal::new(id).frame(frame).show(ctx, |ui| {
-        ui.set_width(width);
-        ui.spacing_mut().item_spacing.y = 0.;
-        close = heading_bar(ui, title, tip);
-        let limit = (ctx.content_rect().height() - 36. - BAR).max(200.);
-        let tall: Option<f32> = ui.data(|d| d.get_temp(key));
-        let full = Rect::from_min_size(
-            ui.cursor().min,
-            vec2(width, tall.unwrap_or(limit).min(limit)),
-        );
-        let need = {
-            let mut inner = ui.new_child(UiBuilder::new().max_rect(full));
-            inner.spacing_mut().item_spacing.y = 8.;
-            let corners = CornerRadius {
-                sw: CARD,
-                se: CARD,
-                ..CornerRadius::ZERO
+    let modal = eg::Modal::new(id)
+        .frame(sheet(ctx).inner_margin(0))
+        .show(ctx, |ui| {
+            ui.set_width(width);
+            ui.spacing_mut().item_spacing.y = 0.;
+            close = heading_bar(ui, title, tip);
+            let limit = (ctx.content_rect().height() - 36. - BAR).max(200.);
+            let tall: Option<f32> = ui.data(|d| d.get_temp(key));
+            let full = Rect::from_min_size(
+                ui.cursor().min,
+                vec2(width, tall.unwrap_or(limit).min(limit)),
+            );
+            let need = {
+                let mut inner = ui.new_child(UiBuilder::new().max_rect(full));
+                inner.spacing_mut().item_spacing.y = 8.;
+                let corners = CornerRadius {
+                    sw: CARD,
+                    se: CARD,
+                    ..CornerRadius::ZERO
+                };
+                stage(&mut inner, id.with("body"), full, corners, add)
             };
-            stage(&mut inner, id.with("body"), full, corners, add)
-        };
-        ui.allocate_rect(full, Sense::hover());
-        if tall.is_none_or(|t| (t - need).abs() > 0.5) {
-            ui.data_mut(|d| d.insert_temp(key, need));
-            ctx.request_repaint();
-        }
-    });
+            ui.allocate_rect(full, Sense::hover());
+            if tall.is_none_or(|t| (t - need).abs() > 0.5) {
+                ui.data_mut(|d| d.insert_temp(key, need));
+                ctx.request_repaint();
+            }
+        });
     close || modal.should_close()
 }
 /// A window that floats over the design without dimming it.
@@ -1243,7 +1285,9 @@ pub(super) fn window<'a>(ctx: &eg::Context, title: impl Into<WidgetText>) -> eg:
         .pivot(Align2::CENTER_CENTER)
         .default_pos(ctx.content_rect().center())
 }
-const BAR: f32 = 50.;
+const BAR: f32 = 52.;
+/// Space above and below the action at the bottom of a panel.
+const FOOT: f32 = 14.;
 /// The title of a dialog or window. Returns true when its close button is clicked,
 /// which is left out while `tip` is empty.
 pub(super) fn heading_bar(ui: &mut Ui, title: &str, tip: &str) -> bool {
@@ -1271,7 +1315,7 @@ pub(super) fn heading_bar(ui: &mut Ui, title: &str, tip: &str) -> bool {
 /// The content of a window below its `heading_bar`.
 pub(super) fn inset<R>(ui: &mut Ui, add: impl FnOnce(&mut Ui) -> R) -> R {
     Frame::new()
-        .inner_margin(14)
+        .inner_margin(PAGE)
         .show(ui, |ui| {
             ui.spacing_mut().item_spacing.y = 8.;
             add(ui)
@@ -1293,10 +1337,13 @@ pub(super) fn dock<R>(ui: &mut Ui, add: impl FnOnce(&mut Ui) -> R) -> R {
     let Some(d) = ui.data(|d| d.get_temp::<Dock>(id)) else {
         return pad(ui, add);
     };
-    let gap = if d.used > 0. { 8. } else { 0. };
+    let gap = if d.used > 0. { 10. } else { 0. };
     let rect = Rect::from_min_size(
-        d.rect.min + vec2(14., 12. + d.used + gap),
-        vec2(d.rect.width() - 28., (d.rect.height() - 24.).max(0.)),
+        d.rect.min + vec2(PAGE, FOOT + d.used + gap),
+        vec2(
+            d.rect.width() - 2. * PAGE,
+            (d.rect.height() - 2. * FOOT).max(0.),
+        ),
     );
     let builder = UiBuilder::new()
         .id_salt(("dock", d.used > 0.))
@@ -1304,7 +1351,7 @@ pub(super) fn dock<R>(ui: &mut Ui, add: impl FnOnce(&mut Ui) -> R) -> R {
         .layout(Layout::top_down(Align::Min));
     let mut child = ui.new_child(builder);
     child.set_clip_rect(d.rect);
-    child.spacing_mut().item_spacing.y = 8.;
+    child.spacing_mut().item_spacing.y = 10.;
     let r = add(&mut child);
     let used = d.used + gap + child.min_rect().height();
     ui.data_mut(|m| m.insert_temp(id, Dock { used, ..d }));

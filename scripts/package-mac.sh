@@ -1,6 +1,7 @@
 #!/bin/bash
 set -euo pipefail
 source scripts/version.sh
+source scripts/sign-mac.sh
 cargo build --locked --release --bin stitch-design
 APP="$OUT/Stitch Design.app"
 mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
@@ -65,6 +66,13 @@ cat > "$APP/Contents/Info.plist" <<PLIST
 </dict></plist>
 PLIST
 plutil -lint "$APP/Contents/Info.plist"
-codesign --force --sign - "$APP"
+sign "$APP"
 codesign --verify --deep --strict "$APP"
-ditto -c -k --keepParent "$APP" "$OUT/Stitch-Design-macOS.zip"
+ZIP="$OUT/Stitch-Design-macOS.zip"
+ditto -c -k --keepParent "$APP" "$ZIP"
+if [[ -n "$NOTARY" ]]; then
+  # The ticket is attached to the app, so the archive is made again around it.
+  notarize "$ZIP" "$APP"
+  rm "$ZIP"
+  ditto -c -k --keepParent "$APP" "$ZIP"
+fi

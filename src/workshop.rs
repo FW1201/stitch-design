@@ -20,6 +20,13 @@ pub(super) struct Bench {
     /// What to do at each stop, as an index into `sheet::TASKS`.
     pub tasks: Vec<usize>,
     pub ops: Digitize,
+    /// Spacing, direction and the rest of the chosen shape, as on the stitch page.
+    pub style: stitch_design::model::Style,
+    /// The shape and state that `ops` and `style` were read from.
+    pub loaded: Option<u64>,
+    /// Its rows follow a drawn curve.
+    pub curved: bool,
+    pub aid: aid::Aid,
     pub image_mode: stitch_design::artwork::ImageMode,
     pub preview_options: Option<(
         stitch_design::artwork::ImageMode,
@@ -71,6 +78,10 @@ impl Default for Bench {
             order: None,
             tasks: vec![],
             ops: Digitize::default(),
+            style: Default::default(),
+            loaded: None,
+            curved: false,
+            aid: Default::default(),
             image_mode: Default::default(),
             preview_options: None,
             thumbnail: None,
@@ -83,7 +94,7 @@ impl Default for Bench {
             range_key: None,
             bounds: [0; 2],
             spacing: 0.6,
-            density: false,
+            density: true,
             diameter: 3.,
             nodes: false,
             drag: None,
@@ -270,30 +281,70 @@ impl Studio {
         }
         self.desk.design = 1;
     }
-    /// Contour tools. On the size page they sit inside a card, elsewhere they form the page.
+    /// The stitch page, and the page that rebuilds imported stitches.
     pub(super) fn workshop(&mut self, ui: &mut Ui) {
         let shapes = self.shapes();
-        if self.desk.design == 1 {
-            self.workbench(ui, shapes);
+        let Some(l) = self.p.layers.get(self.chosen) else {
+            card(ui, |ui| note(ui, "請先加入文字或匯入圖案，再選擇物件。"));
             return;
-        }
-        let l = self.p.layers.get(self.chosen).filter(|l| !l.locked);
-        let repair = self.desk.design == 3 && l.is_some_and(|l| l.source.is_none());
-        if !repair && shapes == 0 {
-            card(ui, |ui| self.workbench(ui, 0));
-            return;
-        }
-        let count = self.p.layers.len();
-        if l.is_some_and(|l| l.parts() > 1) {
-            card(ui, |ui| self.split_parts(ui));
-        }
-        if self.p.layers.len() != count {
-            return;
-        }
-        if repair {
+        };
+        if l.locked {
+            card(ui, |ui| note(ui, "已鎖定形狀，仍可配線。"));
+        } else if self.desk.design == 3 && l.source.is_none() {
             self.repair_panel(ui);
-        } else {
+        } else if shapes > 0 {
             self.stitch_panel(ui, shapes);
+        } else {
+            card(ui, |ui| {
+                note(
+                    ui,
+                    "請選擇向量圖形或輪廓文字。手畫線請到「走線」修改，DST 可到「重建 DST」轉成圖形。",
+                )
+            });
+            self.line_works(ui);
+        }
+    }
+    /// What changes the form of the chosen object, below its size.
+    pub(super) fn outline(&mut self, ui: &mut Ui) {
+        let shapes = self.shapes();
+        if shapes > 0 {
+            group(ui, "形狀", |ui| {
+                let l = &self.p.layers[self.chosen];
+                let ask = l.modified || l.recipe.is_some();
+                if shapes > 1 {
+                    self.shape_row(ui, shapes);
+                }
+                if ask {
+                    pad(ui, |ui| {
+                        check(
+                            ui,
+                            &mut self.ctl.overwrite,
+                            "同意轉輪廓，取代文字或手改針跡",
+                        )
+                    });
+                }
+                let edit = fold(ui, "contour", "輪廓與節點", "", false, |ui| {
+                    self.contour_tools(ui)
+                });
+                let cut = fold(ui, "slice", "切割圖形", "", false, |ui| {
+                    self.slice_tools(ui)
+                });
+                let action = edit.max(cut).unwrap_or(0);
+                if action > 0 {
+                    self.reshape_layer(action);
+                }
+                self.nodes(ui);
+            });
+        }
+        self.line_works(ui);
+        // Taking the object apart is rare, so it comes last.
+        if self
+            .p
+            .layers
+            .get(self.chosen)
+            .is_some_and(|l| l.parts() > 1)
+        {
+            group(ui, "拆開", |ui| self.split_parts(ui));
         }
     }
     /// Editable vector shapes of the chosen object, none while it is locked.
@@ -326,37 +377,19 @@ impl Studio {
             Err(e) => self.status = Status::fail(e.to_string()),
         }
     }
-    fn workbench(&mut self, ui: &mut Ui, shapes: usize) {
+    /// Patches, foam and sequins, which start from drawn lines.
+    fn line_works(&mut self, ui: &mut Ui) {
         let Some(l) = self.p.layers.get(self.chosen) else {
-            note(ui, "請先加入文字或匯入圖案，再選擇物件。");
             return;
         };
-        if l.locked {
-            note(ui, "已鎖定形狀，仍可配線。");
+        if l.modified {
             return;
         }
-        if l.parts() > 1 {
-            let count = self.p.layers.len();
-            self.split_parts(ui);
-            if self.p.layers.len() != count {
-                return;
-            }
-        }
-        let l = &self.p.layers[self.chosen];
-        if l.source.is_some() {
-            if shapes > 0 {
-                self.contour_tools(ui, shapes);
-            }
+        let Some(closed) = l.line.as_ref().map(|s| s.closed) else {
             return;
-        }
-        if self.desk.design == 2 {
-            note(
-                ui,
-                "請選擇向量圖形或輪廓文字。手畫線請到「走線」修改，DST 請用「逐針」修整。",
-            );
-        }
-        if l.line.is_some() && !l.modified {
-            if l.line.as_ref().is_some_and(|s| s.closed) {
+        };
+        group(ui, "特殊工法", |ui| {
+            if closed {
                 fold(ui, "applique", "閉合線製作貼布", "", false, |ui| {
                     self.applique_tools(ui)
                 });
@@ -376,7 +409,7 @@ impl Studio {
             fold(ui, "sequins", "亮片定位輔助", "", false, |ui| {
                 self.sequin_tools(ui)
             });
-        }
+        });
     }
     fn applique_tools(&mut self, ui: &mut Ui) {
         let ids = self.selected();
@@ -464,13 +497,52 @@ impl Studio {
             self.ctl.node = 0
         }
     }
+    /// Shows how the chosen shape is sewn now. Values that are being edited stay until the
+    /// shape itself changes or another one is chosen.
+    pub(super) fn load_method(&mut self) {
+        use std::hash::{DefaultHasher, Hash, Hasher};
+        let Some(l) = self.p.layers.get(self.chosen) else {
+            return;
+        };
+        let mut h = DefaultHasher::new();
+        (self.chosen, self.ctl.shape, &l.source).hash(&mut h);
+        l.inks.iter().for_each(|s| s.rgb.hash(&mut h));
+        let key = h.finish();
+        if self.bench.loaded == Some(key) {
+            return;
+        }
+        if let Ok(m) = l.method(self.ctl.shape) {
+            self.bench.loaded = Some(key);
+            let old = std::mem::replace(&mut self.bench.ops, m.ops);
+            self.bench.ops.every = old.every && self.bench.ops.mode != 9;
+            if self.bench.ops.mode != 8 {
+                self.bench.ops.motif = old.motif;
+            }
+            if self.bench.ops.mode != 9 {
+                self.bench.ops.second = old.second;
+            }
+            self.bench.style = m.style;
+            self.bench.curved = m.curved;
+            self.ctl.swatch = m.ink;
+        }
+    }
     /// The stitch page: method, fabric and spacing of the chosen shape.
     fn stitch_panel(&mut self, ui: &mut Ui, shapes: usize) {
+        self.load_method();
+        let was = self.bench.ops.mode;
         let opts = &self.bench.ops;
         let method = MODES.get(opts.mode).copied().unwrap_or_default();
         group_with(ui, "針法", method, |ui| {
-            self.shape_row(ui, shapes);
+            if shapes > 1 {
+                self.shape_row(ui, shapes);
+            }
             let opts = &mut self.bench.ops;
+            // Two colours that fade belong to one shape.
+            if shapes > 1 && opts.mode != 9 {
+                switch(ui, &mut opts.every, "整件套用、保留各圖形線色");
+            } else {
+                opts.every = false;
+            }
             stitch_tiles(ui, &mut opts.mode);
             if opts.mode == 8 {
                 text(ui, "花樣 X,Y · 空格分點，斜線分段", &mut opts.motif, "");
@@ -484,6 +556,60 @@ impl Studio {
             }
         });
         let opts = &mut self.bench.ops;
+        if opts.mode != was {
+            // Methods with open lines need wider gaps than solid ones.
+            let (old, new) = (
+                Digitize::usual(was, opts.fabric),
+                Digitize::usual(opts.mode, opts.fabric),
+            );
+            if old / new > 2. || new / old > 2. {
+                self.bench.style.spacing = new;
+            }
+        }
+        let open = self.bench.aid.tool;
+        let (aiming, ending) = (open == aid::Tool::Aim, open == aid::Tool::Ends);
+        let mut tool = None;
+        group(ui, "間距與走向", |ui| {
+            let s = &mut self.bench.style;
+            if opts.mode != 2 {
+                let low = if opts.mode == 6 { 1. } else { 0.2 };
+                let high = if s.spacing > 2. || Digitize::usual(opts.mode, 0) > 2. {
+                    10.
+                } else {
+                    2.
+                };
+                num(ui, "間距", &mut s.spacing, low, high, 0.01, " mm");
+            }
+            if Digitize::aims(opts.mode) {
+                row(ui, "走向", |ui| {
+                    if toggle(ui, "aim", aiming, "在畫布上拉線決定走向").clicked() {
+                        tool = Some(aid::Tool::Aim);
+                    }
+                    let mut left = -s.angle;
+                    if entry(ui, &mut left, -180, 180, 1., "°") {
+                        s.angle = -left;
+                    }
+                    if self.bench.curved {
+                        small(ui, "沿曲線");
+                    }
+                });
+            }
+            row(ui, "起針與收針", |ui| {
+                if toggle(ui, "ends", ending, "在畫布上拖曳起針點與收針點").clicked() {
+                    tool = Some(aid::Tool::Ends);
+                }
+                small(ui, "在畫布上設定");
+            });
+            fold(ui, "fine", "細部設定", "", false, |ui| {
+                pace(ui, &mut s.length);
+                num(ui, "包針分割", &mut opts.split, 0., 12., 0.1, " mm");
+                num(ui, "最短針距", &mut opts.minimum, 0., 2., 0.05, " mm");
+                num(ui, "拉力補償", &mut s.pull, 0., 2., 0.01, " mm");
+                switch(ui, &mut s.underlay, "底針");
+                switch(ui, &mut opts.short, "轉角短針");
+                switch(ui, &mut opts.overlap, "移除圖形內被覆蓋的針跡");
+            });
+        });
         group(ui, "布料與顏色", |ui| {
             let fabrics = [
                 "標準",
@@ -511,25 +637,12 @@ impl Studio {
                 row(ui, "漸層", |ui| {
                     hue(ui, &mut opts.second);
                 });
-                opts.every = false;
                 note(ui, "兩色反向漸淡，保留疊繡。");
-            } else {
-                switch(ui, &mut opts.every, "整件套用、保留各圖形線色");
             }
         });
-        group(ui, "間距與補償", |ui| {
-            let s = &mut self.p.style;
-            num(ui, "間距", &mut s.spacing, 0.2, 2., 0.01, " mm");
-            num(ui, "角度", &mut s.angle, -180, 180, 1., "°");
-            fold(ui, "fine", "細部設定", "", false, |ui| {
-                num(ui, "包針分割", &mut opts.split, 0., 12., 0.1, " mm");
-                num(ui, "最短針距", &mut opts.minimum, 0., 2., 0.05, " mm");
-                num(ui, "拉力補償", &mut s.pull, 0., 2., 0.01, " mm");
-                switch(ui, &mut s.underlay, "底針");
-                switch(ui, &mut opts.short, "轉角短針");
-                switch(ui, &mut opts.overlap, "移除圖形內被覆蓋的針跡");
-            });
-        });
+        if let Some(tool) = tool {
+            self.take(tool);
+        }
         let l = &self.p.layers[self.chosen];
         let warn = l.modified || l.recipe.is_some();
         let apply = dock(ui, |ui| {
@@ -546,22 +659,10 @@ impl Studio {
             self.reshape_layer(1);
         }
     }
-    fn contour_tools(&mut self, ui: &mut Ui, shapes: usize) {
-        self.shape_row(ui, shapes);
-        let l = &self.p.layers[self.chosen];
-        let warn = l.modified || l.recipe.is_some();
+    /// Returns what was asked for, see `reshape_layer`.
+    fn contour_tools(&mut self, ui: &mut Ui) -> u8 {
         let mut action = 0;
         let b = &mut self.bench;
-        head(ui, "輪廓工具");
-        if warn {
-            pad(ui, |ui| {
-                check(
-                    ui,
-                    &mut self.ctl.overwrite,
-                    "同意轉輪廓，取代文字或手改針跡",
-                )
-            });
-        }
         switch(ui, &mut b.nodes, "在畫布編輯節點與控制柄");
         if b.nodes {
             note(
@@ -583,23 +684,26 @@ impl Studio {
                 }
             });
         });
-        fold(ui, "slice", "切割圖形", "", false, |ui| {
-            note(ui, "物件座標 mm · Y 向上。切割線需跨越輪廓。");
-            for (pt, name) in b.cut.iter_mut().zip(["起", "終"]) {
-                row(ui, name, |ui| {
-                    val(ui, &mut pt[1], -999., 999., 0.1, " Y");
-                    val(ui, &mut pt[0], -999., 999., 0.1, " X");
-                });
-            }
-            acts(ui, |ui| {
-                if ui.button("切成可獨立編輯的圖形").clicked() {
-                    action = 4
-                }
-            });
-        });
-        if action > 0 {
-            self.reshape_layer(action);
+        action
+    }
+    fn slice_tools(&mut self, ui: &mut Ui) -> u8 {
+        let mut action = 0;
+        if acts(ui, |ui| tool(ui, "cut", "在畫布上拉線切開").clicked()) {
+            self.take(aid::Tool::Cut);
         }
+        note(ui, "也可以填座標 mm，Y 向上。線要穿過圖形。");
+        for (pt, name) in self.bench.cut.iter_mut().zip(["起", "終"]) {
+            row(ui, name, |ui| {
+                val(ui, &mut pt[1], -999., 999., 0.1, " Y");
+                val(ui, &mut pt[0], -999., 999., 0.1, " X");
+            });
+        }
+        acts(ui, |ui| {
+            if ui.button("切成可獨立編輯的圖形").clicked() {
+                action = 4
+            }
+        });
+        action
     }
     /// Recalculates the chosen object: 1 method, 2 offset line, 3 simplify, 4 cut.
     fn reshape_layer(&mut self, action: u8) {
@@ -613,7 +717,7 @@ impl Studio {
             1 => l.digitize(
                 self.ctl.shape,
                 &self.bench.ops,
-                &self.p.style,
+                &self.bench.style,
                 self.ctl.swatch,
             ),
             2 => l.offset_outline(self.ctl.shape, self.bench.border, 2.),
@@ -621,13 +725,10 @@ impl Studio {
             _ => l.slice(self.ctl.shape, self.bench.cut),
         };
         match result {
-            Ok(mut layer) => {
+            Ok(layer) => {
                 if action == 2 {
                     self.add(Ok(layer));
                 } else {
-                    if action == 1 && self.chosen > 0 {
-                        layer.color = true
-                    }
                     self.checkpoint();
                     self.status = Status::done(format!(
                         "已重算 · {} 色段 · {} 落針　{}",
@@ -635,7 +736,7 @@ impl Studio {
                         stats(&layer.points).stitches,
                         layer.note
                     ));
-                    self.p.layers[self.chosen] = layer;
+                    self.p.replace(self.chosen, layer);
                 }
                 self.ctl.subpath = 0;
                 self.ctl.node = 0;

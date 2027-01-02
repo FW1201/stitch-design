@@ -99,7 +99,7 @@ fn mixed_fill_and_satin_preserve_order() {
     assert_eq!(r.count(), 25);
     assert_eq!(r.pitch, 0.5);
     let s = stats(&read(&p.output("ROW09").unwrap()).unwrap().points);
-    assert_eq!((s.changes, s.fours), (1, 1));
+    assert_eq!((s.changes, s.fours), (1, 2));
 }
 #[test]
 fn applique_triplet_is_editable_and_registered() {

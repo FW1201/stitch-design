@@ -1,15 +1,20 @@
 //! The open canvas around the hoop, and the tools that float over it.
 //! Moving or zooming the view never touches the design.
 use super::*;
+use aid::Tool;
 use stitch_design::production::Profile;
 
 /// Space kept free around the hoop for the floating tools.
-const SIDE: f32 = 28.;
+const SIDE: f32 = 32.;
 const LOW: f32 = 66.;
+/// Width of the rulers along the upper and the left edge.
+pub(super) const RULER: f32 = 20.;
+/// How far the view may drift, in points. Positions stay exact up to here.
+const FAR: f32 = 400_000.;
 
 /// The part of the canvas that stays clear of the floating tools.
 pub(super) fn clear(r: Rect, tools: bool) -> Rect {
-    let top = if tools { 84. } else { 44. };
+    let top = if tools { 128. } else { 44. };
     let area = Rect::from_min_max(
         r.min + vec2(SIDE.min(r.width() * 0.2), top),
         r.max - vec2(SIDE.min(r.width() * 0.2), LOW),
@@ -36,18 +41,30 @@ fn extent(k: f32, hoop: Rect, v: &[Point]) -> Rect {
     }
     art
 }
-fn sight(pan: Vec2, zoom: f32, view: Rect, art: Rect) -> Vec2 {
-    const EDGE: f32 = 60.;
-    let axis = |pan: f32, from: f32, to: f32, a: f32, b: f32| {
-        pan.clamp(
-            from + EDGE - b * zoom,
-            (to - EDGE - a * zoom).max(from + EDGE - b * zoom),
-        )
-    };
-    vec2(
-        axis(pan.x, view.left(), view.right(), art.left(), art.right()),
-        axis(pan.y, view.top(), view.bottom(), art.top(), art.bottom()),
-    )
+/// Fine lines are at least this far apart, in points.
+const FINE: f32 = 8.;
+/// Distances between the numbers on the rulers, in mm.
+const NUMBERS: [f32; 11] = [1., 2., 5., 10., 20., 50., 100., 200., 500., 1000., 2000.];
+/// The width of a cell in mm and how many of them make a large one, at `k` points per mm.
+fn cell(k: f32) -> (f32, i32) {
+    [
+        (1., 10),
+        (2., 5),
+        (5., 10),
+        (10., 10),
+        (20., 5),
+        (50., 10),
+        (100., 10),
+        (200., 5),
+        (500., 10),
+    ]
+    .into_iter()
+    .find(|c| c.0 * k >= FINE)
+    .unwrap_or((1000., 10))
+}
+/// The numbers of the lines between two edges.
+fn lines(from: f32, to: f32, at: f32, gap: f32) -> std::ops::RangeInclusive<i32> {
+    ((from - at) / gap).ceil() as i32..=((to - at) / gap).floor() as i32
 }
 /// Whether a needle point lies in the area that may be sewn. The same rule as `check_path`.
 fn within(p: &Profile, hoop: [f32; 2], x: i32, y: i32) -> bool {
@@ -130,40 +147,121 @@ impl Studio {
     pub(super) fn show_all(&mut self, room: Vec2, k: f32, hoop: Rect, v: &[Point]) {
         (self.pan, self.zoom) = fit(room, extent(k, hoop, v));
     }
-    /// Stops a fling before the last corner of the work leaves the canvas.
-    /// `view` is the canvas as seen from the middle of its free part.
-    pub(super) fn keep_in_sight(&mut self, view: Rect, k: f32, hoop: Rect, v: &[Point]) {
-        self.pan = sight(self.pan, self.zoom, view, extent(k, hoop, v));
+    /// Keeps the numbers exact. The grid itself goes on in every direction.
+    pub(super) fn hold_view(&mut self) {
+        self.pan = self.pan.clamp(Vec2::splat(-FAR), Vec2::splat(FAR));
     }
-    /// The grid covers the whole surface. Its step grows when the lines would crowd.
+    /// Shows the way back when neither the hoop nor any object is in view.
+    /// `view` is the canvas as seen from the origin.
+    pub(super) fn lost(&self, view: Rect, k: f32, hoop: Rect, v: &[Point]) -> bool {
+        let seen = Rect::from_min_max(
+            (view.min.to_vec2() / self.zoom).to_pos2(),
+            (view.max.to_vec2() / self.zoom).to_pos2(),
+        );
+        !extent(k, hoop, v).intersects(seen)
+    }
+    pub(super) fn way_home(&mut self, ui: &mut Ui, at: Rect) {
+        shelf(ui, at, "home", |ui| {
+            ui.add_space(8.);
+            ui.label("作品在畫面外");
+            ui.add_space(6.);
+            if ui.button("回到作品").clicked() {
+                self.nav.fit = true;
+            }
+        });
+    }
+    /// The grid goes on in every direction and has no edge. Fine lines fade out before they
+    /// crowd, and every fifth or tenth is stronger. Returns the width of a cell in mm.
     pub(super) fn surface(&self, paint: &Painter, r: Rect, mid: Pos2, k: f32, light: bool) -> f32 {
-        let step = [10., 50., 100., 500.]
-            .into_iter()
-            .find(|s| s * k >= 9.)
-            .unwrap_or(500.);
+        let (step, strong) = cell(k);
         if !self.ctl.draw_grid || k <= 0. {
             return step;
         }
-        let pen = |n: i32| {
-            let strong = n == 0;
-            let col = if light {
-                Color32::from_rgba_unmultiplied(40, 74, 128, if strong { 90 } else { 30 })
+        let col = |a: f32| {
+            let [r, g, b] = if light {
+                [40, 74, 128]
             } else {
-                Color32::from_rgba_unmultiplied(150, 190, 235, if strong { 90 } else { 34 })
+                [150, 190, 235]
             };
-            Stroke::new(0.7_f32, col)
+            Color32::from_rgba_unmultiplied(r, g, b, a as u8)
+        };
+        let fine = ((step * k - FINE) / FINE).clamp(0.45, 1.);
+        let pen = |n: i32| {
+            let a = if n == 0 {
+                150.
+            } else if n % strong == 0 {
+                62.
+            } else {
+                27. * fine
+            };
+            Stroke::new(if n == 0 { 1.2_f32 } else { 0.8 }, col(a))
         };
         let gap = step * k;
-        let range = |from: f32, to: f32, at: f32| {
-            ((from - at) / gap).ceil() as i32..=((to - at) / gap).floor() as i32
-        };
-        for n in range(r.left(), r.right(), mid.x) {
+        for n in lines(r.left(), r.right(), mid.x, gap) {
             paint.vline(mid.x + n as f32 * gap, r.y_range(), pen(n));
         }
-        for n in range(r.top(), r.bottom(), mid.y) {
+        for n in lines(r.top(), r.bottom(), mid.y, gap) {
             paint.hline(r.x_range(), mid.y + n as f32 * gap, pen(n));
         }
         step
+    }
+    /// Millimetres along the upper and the left edge, with the reach of the selection.
+    pub(super) fn rulers(&self, paint: &Painter, r: Rect, mid: Pos2, k: f32, light: bool) {
+        let t = tone(!light);
+        let top = Rect::from_min_size(r.min, vec2(r.width(), RULER));
+        let side = Rect::from_min_size(r.min, vec2(RULER, r.height()));
+        let back = surface(light);
+        paint.rect_filled(
+            top,
+            CornerRadius {
+                nw: 12,
+                ne: 12,
+                sw: 0,
+                se: 0,
+            },
+            back,
+        );
+        paint.rect_filled(
+            side,
+            CornerRadius {
+                nw: 12,
+                ne: 0,
+                sw: 12,
+                se: 0,
+            },
+            back,
+        );
+        if let Ok([x, y, u, v]) = self.p.sewn_box(&self.selected())
+            && self.tab == 0
+            && !self.ctl.review
+        {
+            let at = |v: i32| v as f32 * k / 10.;
+            let col = self.mark().gamma_multiply(0.28);
+            let wide = Rect::from_x_y_ranges(mid.x + at(x)..=mid.x + at(u), top.y_range());
+            let high = Rect::from_x_y_ranges(side.x_range(), mid.y - at(v)..=mid.y - at(y));
+            paint.rect_filled(wide.intersect(top.with_min_x(r.left() + RULER)), 0., col);
+            paint.rect_filled(high.intersect(side.with_min_y(r.top() + RULER)), 0., col);
+        }
+        let mm = NUMBERS.into_iter().find(|s| s * k >= 46.).unwrap_or(5000.);
+        let gap = mm * k;
+        let font = FontId::proportional(11.5);
+        let pen = Stroke::new(1_f32, t.sub.gamma_multiply(0.7));
+        for n in lines(r.left() + RULER, r.right(), mid.x, gap) {
+            let x = mid.x + n as f32 * gap;
+            paint.vline(x, top.bottom() - 6.0..=top.bottom(), pen);
+            let text = format!("{}", n * mm as i32);
+            let at = pos2(x + 3., top.top() + 3.);
+            paint.text(at, Align2::LEFT_TOP, text, font.clone(), t.sub);
+        }
+        for n in lines(r.top() + RULER, r.bottom() - 8., mid.y, gap) {
+            let y = mid.y + n as f32 * gap;
+            paint.hline(side.right() - 6.0..=side.right(), y, pen);
+            let text = format!("{}", -n * mm as i32);
+            let text = paint.layout_no_wrap(text, font.clone(), t.sub);
+            let at = pos2(side.left() + 2., y - 3.);
+            let turned = eg::epaint::TextShape::new(at, text, t.sub);
+            paint.add(turned.with_angle(-std::f32::consts::FRAC_PI_2));
+        }
     }
     /// Marks the objects that stick out of the hoop.
     pub(super) fn mark_strays(&self, paint: &Painter, mid: Pos2, k: f32, strays: &[usize]) {
@@ -204,11 +302,11 @@ impl Studio {
         let moves = self.way_back(strays);
         let mut go = false;
         shelf(ui, at, "strays", |ui| {
-            ui.add_space(6.);
+            ui.add_space(8.);
             ui.add(svg(ui, "warn", 17., warn(ui)));
-            ui.add_space(4.);
+            ui.add_space(5.);
             ui.add(Label::new(RichText::new(text).color(warn(ui)).strong()).extend());
-            ui.add_space(6.);
+            ui.add_space(10.);
             if moves.is_some() {
                 go = ui.button("移回繡框內").clicked();
             } else {
@@ -233,7 +331,14 @@ impl Studio {
     pub(super) fn view_tools(&mut self, ui: &mut Ui, at: Rect, light: bool, preview: bool) {
         let tight = at.width() < 420.;
         shelf(ui, at, "view", |ui| {
-            if toggle(ui, "grid", self.ctl.draw_grid, "格線").clicked() {
+            let hand = self.board.hand;
+            if toggle(ui, "hand", hand, "移動畫面 · 也可按住空白鍵拖曳").clicked() {
+                self.board.hand = !hand;
+            }
+            if !tight {
+                ui.separator();
+            }
+            if toggle(ui, "grid", self.ctl.draw_grid, "格線與尺規").clicked() {
                 self.ctl.draw_grid = !self.ctl.draw_grid;
             }
             if toggle(ui, "hop", self.jumps, "移框路線").clicked() {
@@ -258,7 +363,7 @@ impl Studio {
                 self.zoom_by(1. / 1.2);
             }
             let zoom = Label::new(format!("{:.0}%", self.zoom * 100.));
-            ui.add_sized([48., 30.], zoom);
+            ui.add_sized([50., 30.], zoom);
             if symbol(ui, "plus", &format!("放大 · {}", keys("+"))).clicked() {
                 self.zoom_by(1.2);
             }
@@ -284,15 +389,10 @@ impl Studio {
         let (shut, hidden) = (all(|l| l.locked), all(|l| l.hidden));
         let g = self.p.layers[first].group;
         let grouped = g != 0 && ids.iter().all(|&i| self.p.layers[i].group == g);
-        let roomy = at.width() > 690.;
+        let vector = !many && self.p.layers[first].source.is_some();
+        let open = self.bench.aid.tool;
         let mut act = Act::None;
         shelf(ui, at, "select", |ui| {
-            if many && roomy {
-                ui.add_space(6.);
-                ui.strong(format!("已選 {} 件", ids.len()));
-                ui.add_space(4.);
-                ui.separator();
-            }
             for (icon, tip, what) in [
                 ("copy", "複製一份", Act::Copy),
                 ("fore", "先繡 · 往前一位", Act::Earlier),
@@ -313,6 +413,18 @@ impl Studio {
                 ] {
                     if symbol(ui, icon, tip).clicked() {
                         act = what;
+                    }
+                }
+                if vector {
+                    ui.separator();
+                    for (icon, tip, tool) in [
+                        ("aim", "走向 · 拉一條線決定針跡方向", Tool::Aim),
+                        ("ends", "起針點與收針點", Tool::Ends),
+                        ("cut", "切開圖形", Tool::Cut),
+                    ] {
+                        if toggle(ui, icon, open == tool, tip).clicked() {
+                            act = Act::Aid(tool);
+                        }
                     }
                 }
                 if many {
@@ -361,7 +473,7 @@ impl Studio {
             }
             ui.separator();
             let gone = ui.add_enabled_ui(!locked, |ui| {
-                if at.width() > 540. {
+                if at.width() > if vector { 650. } else { 540. } {
                     let face = Button::image_and_text(svg(ui, "trash", 18., ink(ui)), "移除");
                     ui.add(face.frame_when_inactive(false).min_size(vec2(0., 34.)))
                 } else {
@@ -391,6 +503,7 @@ impl Studio {
             Act::Shape(scale, angle, center) => self.apply_shape(&ids, scale, angle, center),
             Act::Group(clear) => self.group(clear),
             Act::Align(n) => self.align(n),
+            Act::Aid(tool) => self.take(tool),
             Act::Lock(on) => {
                 self.checkpoint();
                 for i in ids {
@@ -514,6 +627,7 @@ enum Act {
     Shape([f64; 2], f64, bool),
     Group(bool),
     Align(usize),
+    Aid(Tool),
     Lock(bool),
     Hide(bool),
     Remove,
@@ -599,16 +713,27 @@ mod tests {
         }
     }
     #[test]
-    fn a_fling_cannot_lose_the_work() {
+    fn the_grid_has_no_edge_and_the_way_back_is_shown() {
+        let mut a = Studio::new();
         let view = Rect::from_center_size(Pos2::ZERO, vec2(600., 400.));
-        let art = Rect::from_center_size(Pos2::ZERO, vec2(480., 290.));
+        let hoop = Rect::from_center_size(Pos2::ZERO, vec2(480., 290.));
         for zoom in [0.05, 1., 40.] {
-            assert_eq!(sight(vec2(30., -20.), zoom, view, art), vec2(30., -20.));
-            for far in [vec2(9e4, -9e4), vec2(-9e4, 9e4)] {
-                let pan = sight(far, zoom, view, art);
-                let seen = Rect::from_center_size(pan.to_pos2(), art.size() * zoom);
-                assert!(seen.intersects(view), "{zoom} {pan}");
-            }
+            a.zoom = zoom;
+            a.pan = Vec2::ZERO;
+            assert!(!a.lost(view.translate(-a.pan), 5., hoop, &[]));
+            // Nothing stops the view, far beyond the hoop.
+            a.pan = vec2(-90_000., 70_000.);
+            a.hold_view();
+            assert_eq!(a.pan, vec2(-90_000., 70_000.));
+            assert!(a.lost(view.translate(-a.pan), 5., hoop, &[]));
+        }
+        // At every zoom the cells are neither crowded nor gone.
+        for n in 0..200 {
+            let k = 0.2 * 1.04_f32.powi(n);
+            let (step, strong) = cell(k);
+            assert!(step * k >= FINE, "{k}");
+            assert!(k > 8. || step * k < FINE * 2.6, "{k} {step}");
+            assert!(step * k * strong as f32 >= 40.);
         }
     }
     #[test]

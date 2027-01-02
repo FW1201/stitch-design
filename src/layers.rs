@@ -118,35 +118,6 @@ fn cell(
         .on_hover_text(format!("{} · 拖曳排序，右鍵管理物件", l.name))
 }
 impl Studio {
-    fn choose_row(&mut self, i: usize, extend: bool) {
-        if extend {
-            if self.desk.multi.is_empty() {
-                self.desk.multi.push(self.chosen);
-            }
-            if !self.desk.multi.contains(&i) {
-                self.desk.multi.push(i);
-            }
-        } else {
-            self.desk.multi.clear();
-        }
-        self.bench.nodes = false;
-        self.bench.drag = None;
-        self.chosen = i;
-        self.bench.range_key = None;
-        self.bench.run = 1;
-        self.point = 0;
-        self.ctl.overwrite = false;
-        self.desk.slot = self.slot_of(i);
-        if self.tab == 0 {
-            self.sync_editor();
-            self.desk.design = if self.p.layers[i].recipe.is_some() && self.selected().len() == 1 {
-                0
-            } else {
-                1
-            };
-        }
-    }
-
     /// The gap one place earlier or later. A neighboring group counts as one place.
     pub(super) fn step(&self, i: usize, later: bool) -> usize {
         let l = &self.p.layers;
@@ -212,7 +183,7 @@ impl Studio {
         self.p = next;
         self.invalidate();
         self.work.layers.rename = None;
-        self.choose_row(order.iter().position(|i| *i == from).unwrap(), false);
+        self.take_object(order.iter().position(|i| *i == from).unwrap(), false);
         if moving.len() > 1 {
             self.desk.multi = (at..at + moving.len()).collect();
             self.desk.design = 1;
@@ -232,7 +203,7 @@ impl Studio {
 
     pub(super) fn film(&mut self, ui: &mut Ui) {
         if self.p.layers.is_empty() {
-            note(ui, "新增文字或匯入圖案後，按這裡的物件編輯。");
+            note(ui, "加入的文字與圖案會列在這裡。");
             return;
         }
         let selected = self.selected();
@@ -356,7 +327,7 @@ impl Studio {
             });
         }
         if let Some(i) = pick {
-            self.choose_row(i, ui.input(|s| s.modifiers.shift));
+            self.take_object(i, ui.input(|s| s.modifiers.shift));
         }
         if let Some((i, lock)) = toggle {
             self.checkpoint();

@@ -70,17 +70,18 @@ fn policy_preserves_original() {
     p.layers[1].color = false;
     p.layers[1].link = Link::Auto;
     let stat = |p: &Project| stats(&read(&p.output("TEST1").unwrap()).unwrap().points);
-    assert_eq!(stat(&p).fours, 1);
+    // One cut between the objects and one before the frame goes home.
+    assert_eq!(stat(&p).fours, 2);
     p.profile.min_trim = 5.;
-    assert_eq!(stat(&p).fours, 0);
+    assert_eq!(stat(&p).fours, 1);
     p.layers[1].link = Link::Sew;
     assert!(stat(&p).stitches > 10);
     p.layers[1].color = true;
     assert_eq!(stat(&p).changes, 1);
-    assert_eq!(stat(&p).fours, 1);
+    assert_eq!(stat(&p).fours, 2);
     p.layers[1].color = false;
     p.layers[1].original = Some(vec![]);
-    assert_eq!(stat(&p).fours, 1);
+    assert_eq!(stat(&p).fours, 2);
 }
 #[test]
 fn mirror_offset_and_preview() {
@@ -207,13 +208,14 @@ fn name_order_and_constraints() {
 fn source_lookup_tracks_expanded_moves() {
     let mut p = project();
     p.layers[0].x = 300;
-    assert_eq!(p.source_at(0), None);
-    assert_eq!(p.source_at(2), None);
-    assert_eq!(p.source_at(3), Some((0, 0)));
-    let n = p.layers[0].points.len() + 3;
-    assert_eq!(p.source_at(n), None);
-    assert_eq!(p.source_at(n + 4), None);
     let v = expand(&route(&p.layers, &p.profile).unwrap(), p.trim).unwrap();
+    // The moves to the first needle point belong to the object, trims and the way home to none.
+    let lead = v.iter().take_while(|p| p.op == Kind::Jump).count();
+    assert!((0..lead).all(|i| p.source_at(i) == Some((0, 0))));
+    assert_eq!(p.source_at(lead), Some((0, 1)));
+    let n = p.layers[0].points.len() + lead - 1;
+    assert!((n..n + p.trim).all(|i| p.source_at(i).is_none()));
+    assert!(p.source_at(v.len() - 1).is_none());
     for (i, a) in v.iter().enumerate().filter(|(_, p)| p.op == Kind::Sew) {
         let (j, k) = p.source_at(i).unwrap();
         let l = &p.layers[j];

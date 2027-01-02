@@ -1,8 +1,10 @@
 //! Geometry is measured in egui points, independent of display scale.
 pub(super) const TOOLS: f32 = 76.;
-pub(super) const INSPECTOR: f32 = 318.;
-pub(super) const OUTPUT: f32 = 302.;
-pub(super) const MACHINE: f32 = 286.;
+pub(super) const INSPECTOR: f32 = 336.;
+/// The same panel in a small window, where the canvas needs the room.
+pub(super) const SLIM: f32 = 318.;
+pub(super) const OUTPUT: f32 = 312.;
+pub(super) const MACHINE: f32 = 296.;
 pub(super) const PINNED: f32 = 216.;
 /// Smallest and largest zoom of the canvas. 1 shows the whole hoop.
 pub(super) const ZOOM: [f32; 2] = [0.05, 40.];
@@ -27,15 +29,15 @@ fn breakpoints_use_logical_width() {
     for scale in [1., 1.25, 1.5, 2.] {
         let width = 1000. * scale / scale;
         assert!(LayoutPlan::new(width).compact);
-        assert_eq!(width - OUTPUT, 698.);
+        assert_eq!(width - OUTPUT, 688.);
     }
     assert!(LayoutPlan::new(1151.9).compact);
     assert!(!LayoutPlan::new(1152.).compact);
-    assert_eq!(1240. - TOOLS - INSPECTOR, 846.);
-    assert_eq!(1240. - MACHINE - OUTPUT, 652.);
+    assert_eq!(1240. - TOOLS - INSPECTOR, 828.);
+    assert_eq!(1240. - MACHINE - OUTPUT, 632.);
     assert!(!LayoutPlan::new(1439.).can_pin);
     assert!(LayoutPlan::new(1440.).can_pin);
-    assert_eq!(1440. - TOOLS - PINNED - INSPECTOR, 830.);
+    assert_eq!(1440. - TOOLS - PINNED - INSPECTOR, 812.);
 }
 
 use super::*;
@@ -133,7 +135,12 @@ impl Studio {
             "走線"
         };
         let label = if ids.len() > 1 {
-            format!("選取 {} 件　鎖定 {locked} 件", ids.len())
+            let shut = if locked > 0 {
+                format!("　鎖定 {locked} 件")
+            } else {
+                String::new()
+            };
+            format!("選取 {} 件{shut}", ids.len())
         } else {
             format!(
                 "{} {kind}　{}{}",
@@ -145,7 +152,7 @@ impl Studio {
         ui.add(Label::new(RichText::new(&label).color(accent(ui)).strong()).truncate())
             .on_hover_text(&label);
         if l.original.is_some() && l.recipe.is_none() {
-            small(ui, "針跡來源 · 編輯文字需有原稿");
+            small(ui, "只有針點，可到「重建 DST」轉成圖形");
         }
     }
 
@@ -175,14 +182,16 @@ impl Studio {
             self.work.machine = false;
             return;
         }
-        let modal = eg::Modal::new(Id::new("machine-dialog")).show(ctx, |ui| {
-            ui.set_width(340.);
-            let close = heading_bar(ui, "機台設定", "完成");
-            ScrollArea::vertical()
-                .max_height((ctx.content_rect().height() - 150.).max(180.))
-                .show(ui, |ui| self.machine(ui));
-            close
-        });
+        let modal = eg::Modal::new(Id::new("machine-dialog"))
+            .frame(sheet(ctx).inner_margin(0))
+            .show(ctx, |ui| {
+                ui.set_width(360.);
+                let close = heading_bar(ui, "機台設定", "完成");
+                ScrollArea::vertical()
+                    .max_height((ctx.content_rect().height() - 150.).max(180.))
+                    .show(ui, |ui| inset(ui, |ui| self.machine(ui)));
+                close
+            });
         if modal.inner || modal.should_close() {
             self.work.machine = false;
         }
@@ -200,25 +209,28 @@ impl Studio {
             return command;
         }
         let mut answer = 0;
-        let modal = eg::Modal::new(Id::new("file-guard")).show(ctx, |ui| {
-            ui.set_width(370.);
-            ui.heading("保留目前的變更？");
-            ui.label("請先另存作品，或選擇捨棄變更再繼續。");
-            if self.work.draft {
-                caution(ui, "文字尚未套用，請先回到文字工具加入或套用。");
-            }
-            ui.horizontal(|ui| {
-                if ui.button("取消").clicked() {
-                    answer = 1;
+        let modal = eg::Modal::new(Id::new("file-guard"))
+            .frame(sheet(ctx))
+            .show(ctx, |ui| {
+                ui.set_width(380.);
+                ui.spacing_mut().item_spacing.y = 12.;
+                ui.heading("保留目前的變更？");
+                ui.label("請先另存作品，或選擇捨棄變更再繼續。");
+                if self.work.draft {
+                    caution(ui, "文字尚未套用，請先回到文字工具加入或套用。");
                 }
-                if ui.button("捨棄並繼續").clicked() {
-                    answer = 2;
-                }
-                if !self.work.draft && ui.button("先另存").clicked() {
-                    answer = 3;
-                }
+                ui.horizontal(|ui| {
+                    if ui.button("取消").clicked() {
+                        answer = 1;
+                    }
+                    if ui.button("捨棄並繼續").clicked() {
+                        answer = 2;
+                    }
+                    if !self.work.draft && ui.button("先另存").clicked() {
+                        answer = 3;
+                    }
+                });
             });
-        });
         if answer != 0 || modal.should_close() {
             self.work.pending_file = 0;
         }
@@ -404,14 +416,10 @@ impl Studio {
         if self.work.draft {
             return;
         }
-        if let Some((t, s)) = self
-            .p
-            .layers
-            .get(self.chosen)
-            .and_then(|l| l.recipe.as_ref())
-        {
-            self.text.clone_from(t);
-            self.work.editor = Some(s.clone());
+        let open = self.subject().and_then(|l| l.recipe.clone());
+        if let Some((t, s)) = open {
+            self.text = t;
+            self.work.editor = Some(s);
         } else {
             self.work.editor = None;
         }
@@ -421,34 +429,33 @@ impl Studio {
             return;
         }
         let mut choice = 0;
-        let modal = eg::Modal::new(Id::new("letter-guard")).show(ctx, |ui| {
-            ui.set_width(364.);
-            ui.heading("文字尚未套用");
-            ui.label("請先處理這份草稿，再繼續剛才的操作。");
-            ui.horizontal(|ui| {
-                if ui.button("繼續編輯").clicked() {
-                    choice = 1;
-                }
-                if ui.button("捨棄草稿").clicked() {
-                    choice = 2;
-                }
-                let editing = self
-                    .p
-                    .layers
-                    .get(self.chosen)
-                    .is_some_and(|l| l.recipe.is_some());
-                if primary(
-                    ui,
-                    if editing {
-                        "更新這段文字"
-                    } else {
-                        "加入文字物件"
-                    },
-                ) {
-                    choice = 3;
-                }
+        let modal = eg::Modal::new(Id::new("letter-guard"))
+            .frame(sheet(ctx))
+            .show(ctx, |ui| {
+                ui.set_width(390.);
+                ui.spacing_mut().item_spacing.y = 12.;
+                ui.heading("文字尚未套用");
+                ui.label("請先處理這份草稿，再繼續剛才的操作。");
+                ui.horizontal(|ui| {
+                    if ui.button("繼續編輯").clicked() {
+                        choice = 1;
+                    }
+                    if ui.button("捨棄草稿").clicked() {
+                        choice = 2;
+                    }
+                    let editing = self.subject().is_some_and(|l| l.recipe.is_some());
+                    if primary(
+                        ui,
+                        if editing {
+                            "更新這段文字"
+                        } else {
+                            "加入文字物件"
+                        },
+                    ) {
+                        choice = 3;
+                    }
+                });
             });
-        });
         if choice != 0 || modal.should_close() {
             self.work.ask_draft = false;
             self.nav.focus = false;

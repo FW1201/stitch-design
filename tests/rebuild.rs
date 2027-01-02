@@ -44,7 +44,7 @@ fn resize_and_patch() {
     let out = read(&q.output("REPAIR").unwrap()).unwrap();
     assert_eq!(
         (stats(&out.points).changes, stats(&out.points).fours),
-        (1, 1)
+        (1, 2)
     );
     project.transform_density(&[0], 1, 2., true, true).unwrap();
     let pts = &project.layers[0].points;

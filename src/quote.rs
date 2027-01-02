@@ -276,96 +276,96 @@ td,h2{{text-align:right;font-variant-numeric:tabular-nums}}small{{color:#415d79}
     }
 
     fn body(&mut self, ui: &mut Ui, profile: &Profile, start: &mut bool) -> Option<Work> {
+        ui.spacing_mut().item_spacing.x = 28.;
         ui.columns(2, |cols| {
+            for ui in cols.iter_mut() {
+                ui.spacing_mut().item_spacing.x = 8.;
+            }
             let ui = &mut cols[0];
-            pick(
-                ui,
-                &mut self.batch,
-                &[(false, "目前設計"), (true, "整份名單")],
-            );
-            if self.batch {
-                small(ui, "每列一件，含已完成及未勾選的資料。");
-                if self.pending.is_some() {
-                    ui.horizontal(|ui| {
-                        ui.spinner();
-                        ui.label("依名單逐列計算中…");
-                    });
-                } else if ui.button("計算整份名單").clicked() {
-                    *start = true;
-                }
-            } else {
-                num(ui, "件數", &mut self.copies, 1, 99999, 1., " 件");
-            }
-            small(ui, "工單編號（Code 39）");
-            limited(
-                ui,
-                &mut self.order,
-                "1–8 碼大寫英數",
-                ui.available_width(),
-                8,
-            );
-            self.order.make_ascii_uppercase();
-            small(ui, "客戶（選填）");
-            limited(
-                ui,
-                &mut self.customer,
-                "僅用於本次報價",
-                ui.available_width(),
-                80,
-            );
-            let f = &mut self.fees;
-            pick(
-                ui,
-                &mut f.thousand,
-                &[(false, "按件計費"), (true, "按千針計費")],
-            );
-            num(ui, "起版費", &mut f.setup, 0, 999999, 1., " 元");
-            num(
-                ui,
-                if f.thousand {
-                    "每千針單價"
-                } else {
-                    "每件加工單價"
-                },
-                &mut f.unit,
-                0,
-                999999,
-                1.,
-                " 元",
-            );
-            num(ui, "每件材料費", &mut f.material, 0, 999999, 1., " 元");
-            num(ui, "機時費 / 小時", &mut f.hourly, 0, 999999, 1., " 元");
-            row(ui, "繡線費 / 公尺", |ui| {
-                let mut rate = f64::from(f.meter_cents) / 100.;
-                let value = DragValue::new(&mut rate)
-                    .fixed_decimals(2)
-                    .range(0.0..=9999.99)
-                    .speed(0.01)
-                    .suffix(" 元");
-                if field(ui, value, WIDE).changed() {
-                    f.meter_cents = (rate * 100.).round() as u32;
-                }
-            });
-            num(ui, "最低收費", &mut f.minimum, 0, 999999, 1., " 元");
-            num(ui, "折抵比例", &mut f.discount, 0, 100, 1., " %");
-            let ui = &mut cols[1];
-            head(ui, "工單明細");
-            match if self.batch { &self.roster } else { &self.one } {
-                None => {
-                    small(ui, "請計算名單後檢視總額。");
-                }
-                Some(Err(e)) => caution(ui, format!("{e:#}")),
-                Some(Ok(work)) => {
-                    let w = work.total(profile, if self.batch { 1 } else { self.copies });
-                    for (k, v) in self.breakdown(w) {
-                        fact(ui, &k, v);
+            card(ui, |ui| {
+                pick(
+                    ui,
+                    &mut self.batch,
+                    &[(false, "目前設計"), (true, "整份名單")],
+                );
+                if self.batch {
+                    note(ui, "每列一件，含已完成及未勾選的資料。");
+                    if self.pending.is_some() {
+                        acts(ui, |ui| {
+                            ui.spinner();
+                            ui.label("依名單逐列計算中…");
+                        });
+                    } else if acts(ui, |ui| ui.button("計算整份名單").clicked()) {
+                        *start = true;
                     }
-                    ui.add_space(10.);
-                    small(ui, NOTE);
-                    return Some(w);
+                } else {
+                    num(ui, "件數", &mut self.copies, 1, 99999, 1., " 件");
                 }
-            }
-            None
+                row(ui, "工單編號（Code 39）", |ui| {
+                    limited(ui, &mut self.order, "1–8 碼大寫英數", 140., 8);
+                });
+                self.order.make_ascii_uppercase();
+                row(ui, "客戶（選填）", |ui| {
+                    limited(ui, &mut self.customer, "僅用於本次報價", 170., 80);
+                });
+                let f = &mut self.fees;
+                pick(
+                    ui,
+                    &mut f.thousand,
+                    &[(false, "按件計費"), (true, "按千針計費")],
+                );
+                num(ui, "起版費", &mut f.setup, 0, 999999, 1., " 元");
+                num(
+                    ui,
+                    if f.thousand {
+                        "每千針單價"
+                    } else {
+                        "每件加工單價"
+                    },
+                    &mut f.unit,
+                    0,
+                    999999,
+                    1.,
+                    " 元",
+                );
+                num(ui, "每件材料費", &mut f.material, 0, 999999, 1., " 元");
+                num(ui, "機時費 / 小時", &mut f.hourly, 0, 999999, 1., " 元");
+                row(ui, "繡線費 / 公尺", |ui| {
+                    let mut rate = f64::from(f.meter_cents) / 100.;
+                    let value = DragValue::new(&mut rate)
+                        .fixed_decimals(2)
+                        .range(0.0..=9999.99)
+                        .speed(0.01)
+                        .suffix(" 元");
+                    if field(ui, value, WIDE).changed() {
+                        f.meter_cents = (rate * 100.).round() as u32;
+                    }
+                });
+                num(ui, "最低收費", &mut f.minimum, 0, 999999, 1., " 元");
+                num(ui, "折抵比例", &mut f.discount, 0, 100, 1., " %");
+            });
+            let ui = &mut cols[1];
+            let mut total = None;
+            group(ui, "工單明細", |ui| {
+                pad(ui, |ui| {
+                    match if self.batch { &self.roster } else { &self.one } {
+                        None => {
+                            small(ui, "請計算名單後檢視總額。");
+                        }
+                        Some(Err(e)) => caution(ui, format!("{e:#}")),
+                        Some(Ok(work)) => {
+                            let w = work.total(profile, if self.batch { 1 } else { self.copies });
+                            for (k, v) in self.breakdown(w) {
+                                fact(ui, &k, v);
+                            }
+                            ui.add_space(10.);
+                            small(ui, NOTE);
+                            total = Some(w);
+                        }
+                    }
+                })
+            });
+            total
         })
     }
 
@@ -451,21 +451,23 @@ impl Studio {
         let mut start = false;
         let mut save = None;
         let mut close = false;
-        let modal = eg::Modal::new(Id::new("quote-work-order")).show(ctx, |ui| {
-            ui.set_width((ctx.content_rect().width() - 80.).clamp(580., 790.));
-            ui.horizontal(|ui| {
-                ui.heading("估價工單");
-                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                    close = ui.button("關閉").clicked();
+        let modal = eg::Modal::new(Id::new("quote-work-order"))
+            .frame(sheet(ctx))
+            .show(ctx, |ui| {
+                ui.set_width((ctx.content_rect().width() - 110.).clamp(580., 790.));
+                ui.horizontal(|ui| {
+                    ui.heading("估價工單");
+                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                        close = ui.button("關閉").clicked();
+                    });
                 });
+                let work = ScrollArea::vertical()
+                    .max_height((ctx.content_rect().height() - 205.).max(120.))
+                    .scroll_bar_visibility(eg::scroll_area::ScrollBarVisibility::AlwaysVisible)
+                    .show(ui, |ui| q.body(ui, &self.p.profile, &mut start))
+                    .inner;
+                save = q.footer(ui, work);
             });
-            let work = ScrollArea::vertical()
-                .max_height((ctx.content_rect().height() - 175.).max(120.))
-                .scroll_bar_visibility(eg::scroll_area::ScrollBarVisibility::AlwaysVisible)
-                .show(ui, |ui| q.body(ui, &self.p.profile, &mut start))
-                .inner;
-            save = q.footer(ui, work);
-        });
         if close || modal.should_close() {
             self.quote = Quote {
                 fees: std::mem::take(&mut q.fees),

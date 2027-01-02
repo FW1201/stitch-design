@@ -9,13 +9,26 @@ pub(super) struct Sizing {
     inset: f64,
     middle: bool,
     radius: Option<u8>,
-    scale: [f64; 2],
+    pub scale: [f64; 2],
     angle: f64,
+}
+impl Sizing {
+    /// Starts from the real size again when the selection is another one.
+    pub(super) fn hold(&mut self, ids: &[usize], bounds: [i32; 4]) {
+        if !(self.key.as_ref()).is_some_and(|(a, b)| a == ids && *b == bounds) {
+            self.key = Some((ids.to_vec(), bounds));
+            self.scale = [1.; 2];
+            self.angle = 0.;
+        }
+    }
 }
 pub(super) struct Handle {
     ids: Vec<usize>,
     bounds: [i32; 4],
+    /// Where the drag began, from the middle of the frame.
     start: Vec2,
+    /// The point that stayed in place in the last frame.
+    pivot: usize,
     /// What is being dragged: 0 to 3 a corner, 4 the turning knob, 5 to 8 an edge.
     grip: usize,
     scale: [f64; 2],
@@ -116,14 +129,30 @@ impl Studio {
         let result = if center {
             next.transform_set(ids, 6, 1., false)
         } else {
-            next.pivot_shape(
-                ids,
-                scale,
-                angle,
-                self.bench.regenerate,
-                self.bench.density,
-                self.bench.pivot,
-            )
+            // One step covers 20 to 300 %. More is reached in several.
+            let need = |s: &f64| match s.abs() {
+                s if s > 3. => (s.ln() / 3_f64.ln()).ceil() as i32,
+                s if s > 0. && s < 0.2 => (s.ln() / 0.2_f64.ln()).ceil() as i32,
+                _ => 1,
+            };
+            let steps = scale.iter().map(need).max().unwrap_or(1);
+            let part = scale.map(|s| s.signum() * s.abs().powf(1. / f64::from(steps)));
+            (0..steps).try_for_each(|n| {
+                // Turning and mirroring happen once.
+                let (part, angle) = if n == 0 {
+                    (part, angle)
+                } else {
+                    (part.map(f64::abs), 0.)
+                };
+                next.pivot_shape(
+                    ids,
+                    part,
+                    angle,
+                    self.bench.regenerate,
+                    self.bench.density,
+                    self.bench.pivot,
+                )
+            })
         };
         match result {
             Ok(()) => {
@@ -162,16 +191,7 @@ impl Studio {
             return;
         };
         let original = dims(bounds);
-        let state = &mut self.nav.sizing;
-        if !state
-            .key
-            .as_ref()
-            .is_some_and(|(a, b)| a == &ids && *b == bounds)
-        {
-            state.key = Some((ids.clone(), bounds));
-            state.scale = [1.; 2];
-            state.angle = 0.;
-        }
+        self.nav.sizing.hold(&ids, bounds);
         let tail = format!(
             "{} 件　{:.1} × {:.1} mm",
             ids.len(),
@@ -180,13 +200,19 @@ impl Studio {
         );
         group_with(ui, "尺寸與方向", &tail, |ui| {
             self.size_rows(ui, original);
+            self.level(ui, &ids);
             anchor(ui, &mut self.bench.pivot);
             fold(ui, "fit", "放入指定範圍", "", false, |ui| {
                 self.fit_rows(ui, &ids, PIVOT[self.bench.pivot])
             });
-            self.trial(ui, &ids);
+            self.rebuild_options(ui);
         });
-        if dock(ui, |ui| primary(ui, "套用尺寸與角度")) {
+        let go = dock(ui, |ui| {
+            let go = primary(ui, "套用尺寸與角度");
+            self.trial(ui, &ids);
+            go
+        });
+        if go {
             let (scale, angle) = (self.nav.sizing.scale, self.nav.sizing.angle);
             self.apply_shape(&ids, scale, angle, false);
         }
@@ -212,6 +238,16 @@ impl Studio {
                 }
             }
         }
+        let mut lock = !state.free;
+        if switch(ui, &mut lock, "鎖定比例")
+            .on_hover_text("點選切換，鎖定時寬高連動")
+            .changed()
+        {
+            state.free = !lock;
+            if lock {
+                state.scale = [state.scale[usize::from(original[0] == 0.)]; 2];
+            }
+        }
         row(ui, "比例", |ui| {
             if state.free {
                 small(ui, "自由比例");
@@ -230,15 +266,24 @@ impl Studio {
             field(ui, value, WIDE);
             small(ui, "正值向左");
         });
-        let mut lock = !state.free;
-        if switch(ui, &mut lock, "鎖定比例")
-            .on_hover_text("點選切換，鎖定時寬高連動")
-            .changed()
-        {
-            state.free = !lock;
-            if lock {
-                state.scale = [state.scale[usize::from(original[0] == 0.)]; 2];
-            }
+    }
+    /// Shows how far the objects are turned by now, with a way back.
+    fn level(&mut self, ui: &mut Ui, ids: &[usize]) {
+        let spin = self.p.layers[ids[0]].spin;
+        let same = |i: &usize| (self.p.layers[*i].spin - spin).abs() < 0.05;
+        if spin.abs() < 0.05 || !ids.iter().all(same) {
+            return;
+        }
+        let mut back = false;
+        row(ui, "目前", |ui| {
+            back = ui
+                .button("回正")
+                .on_hover_text("轉回 0°。手畫線和匯入針跡會回到原本的落針")
+                .clicked();
+            small(ui, format!("已轉 {spin:+.1}°"));
+        });
+        if back {
+            self.apply_shape(ids, [1.; 2], -spin, false);
         }
     }
     /// Checks the values that are typed in but not applied yet.
@@ -246,7 +291,7 @@ impl Studio {
         let state = &mut self.nav.sizing;
         let changed = state.scale != [1.; 2] || state.angle != 0.;
         let (mut run, mut reset) = (false, false);
-        acts(ui, |ui| {
+        ui.horizontal(|ui| {
             ui.add_enabled_ui(changed, |ui| {
                 let why = "寬、高、比例和旋轉都沒有變更";
                 run = tool(ui, "calc", "先看針數變化")
@@ -411,9 +456,27 @@ impl Studio {
             }
             return false;
         }
+        // The same point the change is calculated around.
+        let middle = self.p.pivot_of(&ids).unwrap_or_default();
+        let place = |pivot: usize| {
+            if pivot == 4 {
+                let [x, y] = middle;
+                mid + vec2(x as f32, -y as f32) * k / 10.
+            } else {
+                let side = vec2((pivot % 3) as f32 - 1., (pivot / 3) as f32 - 1.);
+                b.center() + side * b.shrink(6.).size() * 0.5
+            }
+        };
         let pivot = self.bench.pivot;
-        let c = b.center()
-            + vec2((pivot % 3) as f32 - 1., (pivot / 3) as f32 - 1.) * b.shrink(6.).size() * 0.5;
+        // A grip moves away from the other side. With Option it moves both sides.
+        let both = r.ctx.input(|i| i.modifiers.alt);
+        let stay = move |grip: usize| match grip {
+            4 => pivot,
+            _ if pivot != 4 || both => pivot,
+            0..4 => [8, 6, 2, 0][grip],
+            _ => [7, 3, 1, 5][grip - 5],
+        };
+        let c = place(pivot);
         let top = b.center_top();
         let rotate = top - vec2(0., 26.);
         let corners = [
@@ -437,11 +500,7 @@ impl Studio {
                 b.width() > 34. && (q.y - c.y).abs() > 8.6
             }
         };
-        let col = if self.nav.light {
-            Color32::from_rgb(9, 103, 83)
-        } else {
-            Color32::from_rgb(31, 174, 151)
-        };
+        let col = self.mark();
         let stroke = Stroke::new(1.5_f32, col);
         paint.rect_stroke(b, 2., stroke, StrokeKind::Outside);
         paint.line_segment([top, rotate], stroke);
@@ -495,14 +554,15 @@ impl Studio {
             }
         }
         let [w, hgt] = dims(bounds);
-        if r.drag_started()
+        if r.drag_started_by(PointerButton::Primary)
             && let Some(q) = r.ctx.input(|i| i.pointer.press_origin())
             && let Some(grip) = hit(q)
         {
             self.nav.hand = Some(Handle {
                 ids: ids.clone(),
                 bounds,
-                start: q - c,
+                start: q - b.center(),
+                pivot,
                 grip,
                 scale: [1.; 2],
                 angle: 0.,
@@ -510,9 +570,14 @@ impl Studio {
             self.desk.moving.clear();
         }
         let Some(h) = &mut self.nav.hand else {
-            if self.desk.moving.is_empty() {
-                let at = b.center_bottom() + vec2(0., 20.);
-                tag(paint, r.rect, at, &format!("{w:.1} × {hgt:.1} mm"), false);
+            // Values that are typed in but not applied yet.
+            let s = &self.nav.sizing;
+            let same = s
+                .key
+                .as_ref()
+                .is_some_and(|(a, b)| *a == ids && *b == bounds);
+            if same && self.desk.moving.is_empty() && (s.scale != [1.; 2] || s.angle != 0.) {
+                self.ghost(paint, &ids, (mid, k), c, s.scale, s.angle);
             }
             return false;
         };
@@ -521,14 +586,16 @@ impl Studio {
             return true;
         }
         if let Some(p) = r.interact_pointer_pos() {
-            let d = p - c;
+            h.pivot = stay(h.grip);
+            let c = place(h.pivot);
+            let (d, start) = (p - c, b.center() + h.start - c);
             let shift = r.ctx.input(|i| i.modifiers.shift);
             if h.grip == 4 {
-                let deg = turn_angle(d, false) - turn_angle(h.start, false);
+                let deg = turn_angle(d, false) - turn_angle(start, false);
                 let a = (deg + 180.).rem_euclid(360.) - 180.;
                 h.angle = if shift { (a / 15.).round() * 15. } else { a }
             } else {
-                h.scale = grip_ratio(h.grip, h.start, d, self.nav.sizing.free != shift);
+                h.scale = grip_ratio(h.grip, start, d, self.nav.sizing.free != shift);
             }
             let angle = (-h.angle).to_radians();
             let (s, cos) = (angle.sin() as f32, angle.cos() as f32);
@@ -538,6 +605,9 @@ impl Studio {
                 frame.push(c + vec2(t.x * cos - t.y * s, t.x * s + t.y * cos));
             }
             paint.add(Shape::closed_line(frame, Stroke::new(2_f32, ORANGE)));
+            let (scale, turn) = (h.scale, h.angle);
+            self.ghost(paint, &ids, (mid, k), c, scale, turn);
+            let h = self.nav.hand.as_mut().unwrap();
             let text = if h.grip == 4 {
                 format!("{:+.1}°", h.angle)
             } else {
@@ -551,11 +621,14 @@ impl Studio {
                 let size = format!("{:.1} × {:.1} mm　{share}", w * a, hgt * b);
                 size + if end { "　已到極限" } else { "" }
             };
-            tag(paint, r.rect, p + vec2(0., 34.), &text, true);
+            tag(paint, board::open(r.rect), p + vec2(0., 34.), &text, true);
         }
         if r.drag_stopped() {
             let h = self.nav.hand.take().unwrap();
+            // Typed sizes keep the fixed point of the panel.
+            let typed = std::mem::replace(&mut self.bench.pivot, h.pivot);
             self.apply_shape(&ids, h.scale, h.angle, false);
+            self.bench.pivot = typed;
             self.nav.files = false;
             self.desk.design = 1;
         } else if !r.dragged() {
@@ -629,21 +702,22 @@ mod interaction {
             ],
         )];
         let old = app.p.clone();
-        drag(&mut app, pos2(346., 246.), pos2(369., 259.));
-        assert_eq!(app.p.sewn_box(&[0]).unwrap(), [-60, -30, 60, 30]);
+        // The opposite corner stays where it is.
+        drag(&mut app, pos2(346., 246.), pos2(389., 269.));
+        assert_eq!(app.p.sewn_box(&[0]).unwrap(), [-40, -40, 80, 20]);
         assert_eq!(app.history.len(), 1);
         assert!(app.history[0] == old);
-        drag(&mut app, pos2(300., 158.), pos2(365., 220.));
-        assert_eq!(app.p.sewn_box(&[0]).unwrap(), [-30, -60, 30, 60]);
+        drag(&mut app, pos2(320., 168.), pos2(385., 230.));
+        assert_eq!(app.p.sewn_box(&[0]).unwrap(), [-10, -70, 50, 50]);
         assert_eq!(app.history.len(), 2);
         assert!(!app.confirmed);
     }
     /// An edge stretches one direction. Typing the same size gives the same file.
     #[test]
     fn edge_drag_matches_the_typed_size() {
-        for (from, to, want) in [
-            (pos2(346., 220.), pos2(369., 231.), [1.5, 1.]),
-            (pos2(300., 246.), pos2(312., 259.), [1., 1.5]),
+        for (from, to, want, pivot) in [
+            (pos2(346., 220.), pos2(389., 231.), [1.5, 1.], 3),
+            (pos2(300., 246.), pos2(312., 269.), [1., 1.5], 1),
         ] {
             let mut a = Studio::new();
             a.p.layers = vec![Layer::new(
@@ -659,6 +733,7 @@ mod interaction {
             assert_eq!(a.history.len(), 1);
             let mut b = Studio::new();
             b.p = old;
+            b.bench.pivot = pivot;
             b.apply_shape(&[0], want, 0., false);
             assert_eq!(a.p.output("A1").unwrap(), b.p.output("A1").unwrap());
             assert_ne!(

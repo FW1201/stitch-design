@@ -397,11 +397,11 @@ impl Studio {
             self.status = Status::hint("作品已變更，請重新排版");
             return;
         }
-        let width = (ctx.content_rect().width() - 100.).clamp(700., 1100.);
-        let height = (ctx.content_rect().height() - 196.).clamp(342., 650.);
+        let width = (ctx.content_rect().width() - 110.).clamp(700., 1100.);
+        let height = (ctx.content_rect().height() - 224.).clamp(342., 650.);
         let mut cancel = false;
         let mut apply = false;
-        let modal = eg::Modal::new(Id::new("repeat-grid")).show(ctx, |ui| {
+        let modal = eg::Modal::new(Id::new("repeat-grid")).frame(sheet(ctx)).show(ctx, |ui| {
             ui.set_width(width);
             ui.horizontal(|ui| {
                 ui.heading("多件同框");
@@ -416,12 +416,14 @@ impl Studio {
                 ui.allocate_ui_with_layout(vec2(244., height), Layout::top_down(Align::Min), |ui| {
                     ui.set_width(244.);
                     let g = &mut nest.grid;
+                    card(ui, |ui| {
                     num(ui,"橫向件數", &mut g.cols, 1, 20, 0.2, " 件");
                     num(ui,"縱向件數", &mut g.rows, 1, 20, 0.2, " 件");
                     num(ui,"水平間距", &mut g.horizontal, 0.1, 100., 0.1, " mm");
                     num(ui,"垂直間距", &mut g.vertical, 0.1, 100., 0.1, " mm");
                     switch(ui, &mut g.snake, "逐行往返");
                     switch(ui, &mut nest.travel, "顯示移框路徑");
+                    });
                     ui.add_space(8.);
                     small(ui, "整件排列，件與件之間剪線。間距依落針範圍計算，包含原件，可一次復原。");
                     session.update(*g, ctx);
@@ -429,6 +431,7 @@ impl Studio {
                     ui.add_space(10.);
                     apply = ui.add_enabled_ui(valid, |ui| primary(ui, &format!("套用 {} 件", g.rows * g.cols))).inner;
                 });
+                ui.add_space(12.);
                 canvas(ui,vec2(width - 264., height),session.ready.as_ref().map(|v| &v.1),nest.travel);
             });
             ui.add_space(6.);
@@ -557,7 +560,7 @@ mod tests {
         assert_eq!(view.size, [7.2, 14.6]);
         assert_eq!(view.stats.changes, 0);
         assert_eq!(view.stats.stitches, 20);
-        assert_eq!(view.stats.fours, 3);
+        assert_eq!(view.stats.fours, 4);
         p.profile.center = true;
         assert_eq!(bounds(&prepare(&p, grid)?.path)?, [-86, -14, -33, 113]);
         Ok(())
@@ -576,9 +579,12 @@ mod tests {
         app.p.profile.inset = 0.5;
         assert!(prepare(&app.p, grid)?.problem.is_some());
         app.p.profile.inset = 0.;
-        // Origin to first anchor crosses a clamp, even though the four
-        // rectangles of sewn stitches lie outside it.
-        app.p.profile.zones = vec![vec![[-25, 15], [-20, 15], [-20, 20], [-25, 20]]];
+        // The way from the origin to the first needle point crosses a clamp, even
+        // though the four rectangles of sewn stitches lie outside it.
+        let path = prepare(&app.p, grid)?.path;
+        let first = path.iter().find(|p| p.op == Kind::Sew).unwrap();
+        let [x, y] = [first.x / 3, first.y / 3];
+        app.p.profile.zones = vec![vec![[x - 1, y], [x + 1, y - 1], [x + 1, y + 1]]];
         assert!(prepare(&app.p, grid)?.problem.unwrap().contains("禁區"));
         let before = app.p.clone();
         let result = app.apply_nest(prepared(&app, grid), grid);

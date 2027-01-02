@@ -19,9 +19,11 @@ def check_navigation():
         for name in ("docs/功能清單.md", "docs/ui-next/groups.json"):
             (stage / name).parent.mkdir(parents=True, exist_ok=True)
             shutil.copyfile(root / name, stage / name)
-        shutil.copyfile(root / "scripts/navigation.rs", stage / "src/navigation.rs")
+        for name in ("navigation.rs", "functions.rs"):
+            shutil.copyfile(root / "scripts" / name, stage / "src" / name)
+        shutil.copytree(root / "tests/fixtures", stage / "tests/fixtures")
         with (stage / "src/main.rs").open("a", encoding="utf-8") as source:
-            source.write('\ninclude!("navigation.rs");\n')
+            source.write('\ninclude!("navigation.rs");\ninclude!("functions.rs");\n')
         subprocess.run(
             ["cargo", "test", "--locked", "--bin", "stitch-design",
              "--", "full_menu_navigation", "--nocapture"],

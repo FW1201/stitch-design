@@ -137,8 +137,9 @@ fn reusable_art_and_redigitizing() {
     let mut p = mock();
     let mut l=Layer::svg("私人來源.svg",r#"<svg xmlns="http://www.w3.org/2000/svg" width="20mm" height="20mm" viewBox="0 0 20 20"><path id="art" d="M0 0L18 0L18 18L0 18Z" fill="teal"/></svg>"#.into()).unwrap();
     let change = l
-        .redigitize(
+        .digitize(
             0,
+            &Default::default(),
             &Style {
                 spacing: 0.8,
                 angle: 80,

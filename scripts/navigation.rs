@@ -1,21 +1,49 @@
 #[cfg(test)]
 mod ui_smoke {
     use super::*;
-    struct Run {
-        ctx: eg::Context,
-        a: Studio,
-        dims: Vec2,
-        clipped: Vec<bool>,
+    pub(super) struct Run {
+        pub ctx: eg::Context,
+        pub a: Studio,
+        pub dims: Vec2,
+        pub clipped: Vec<bool>,
+        /// Runs the whole program frame instead of the main screens only.
+        pub full: bool,
+        pub time: Option<f64>,
+        pub closing: bool,
+        pub sent: Vec<ViewportCommand>,
+        pub modifiers: Modifiers,
+        pub rings: Vec<(Pos2, f32)>,
     }
     impl Run {
-        fn frame(&mut self, events: Vec<Event>) -> Vec<(String, Pos2)> {
+        pub fn frame(&mut self, events: Vec<Event>) -> Vec<(String, Pos2)> {
             let a = &mut self.a;
+            let full = self.full;
+            let mut viewports = ViewportIdMap::default();
+            viewports.insert(
+                ViewportId::ROOT,
+                ViewportInfo {
+                    events: self
+                        .closing
+                        .then_some(ViewportEvent::Close)
+                        .into_iter()
+                        .collect(),
+                    ..Default::default()
+                },
+            );
+            self.closing = false;
             let raw = RawInput {
+                time: self.time,
+                viewports,
+                modifiers: self.modifiers,
                 screen_rect: Some(Rect::from_min_size(Pos2::ZERO, self.dims)),
                 events,
                 ..Default::default()
             };
             let o = self.ctx.run(raw, |ctx| {
+                if full {
+                    a.frame(ctx);
+                    return;
+                }
                 a.p.sync_colors();
                 a.theme(ctx);
                 a.top(ctx);
@@ -27,6 +55,18 @@ mod ui_smoke {
                 a.review_edits(ctx);
                 a.compare_ui(ctx);
             });
+            if let Some(v) = o.viewport_output.get(&ViewportId::ROOT) {
+                self.sent.extend(v.commands.iter().cloned());
+            }
+            self.rings.clear();
+            for s in &o.shapes {
+                if let eg::Shape::Circle(c) = &s.shape
+                    && c.radius <= 9.
+                    && s.clip_rect.contains(c.center)
+                {
+                    self.rings.push((c.center, c.radius));
+                }
+            }
             self.clipped.clear();
             o.shapes
                 .iter()
@@ -42,7 +82,7 @@ mod ui_smoke {
                 .collect()
         }
         /// Where a label can be clicked now, ignoring text that is scrolled away.
-        fn visible(&mut self, label: &str, partial: bool) -> Option<Pos2> {
+        pub fn visible(&mut self, label: &str, partial: bool) -> Option<Pos2> {
             let found = self.frame(vec![]);
             found
                 .into_iter()
@@ -58,8 +98,8 @@ mod ui_smoke {
                 .map(|((_, at), _)| at)
         }
         /// Scrolls the panels and dialogs until the label comes into view.
-        fn reveal(&mut self, label: &str, partial: bool) -> Option<Pos2> {
-            for x in [self.dims.x * 0.5, self.dims.x - 150., 220.] {
+        pub fn reveal(&mut self, label: &str, partial: bool) -> Option<Pos2> {
+            for x in [0.5, 0.88, 0.18, 0.73].map(|k| self.dims.x * k) {
                 let over = pos2(x, self.dims.y * 0.55);
                 for step in 0..40 {
                     let wheel = Event::MouseWheel {
@@ -78,7 +118,7 @@ mod ui_smoke {
             }
             None
         }
-        fn new(dims: Vec2) -> Self {
+        pub fn new(dims: Vec2) -> Self {
             let ctx = eg::Context::default();
             setup(&ctx);
             let mut a = Studio::new();
@@ -90,23 +130,53 @@ mod ui_smoke {
                 a,
                 dims,
                 clipped: vec![],
+                full: false,
+                time: None,
+                closing: false,
+                sent: vec![],
+                modifiers: Modifiers::default(),
+                rings: vec![],
             }
         }
-        fn click(&mut self, label: &str, partial: bool) {
+        /// Nodes on the canvas that are not chosen.
+        pub fn nodes(&mut self) -> Vec<Pos2> {
+            self.frame(vec![]);
+            self.rings
+                .iter()
+                .filter(|r| r.1 == 3.)
+                .map(|r| r.0)
+                .collect()
+        }
+        /// The ring around the chosen needle point.
+        pub fn circle(&mut self) -> Option<Pos2> {
+            self.frame(vec![]);
+            self.rings.iter().find(|r| r.1 == 6.).map(|r| r.0)
+        }
+        pub fn click(&mut self, label: &str, partial: bool) {
             for _ in 0..3 {
                 self.frame(vec![]);
             }
-            let target = self
+            let mut target = self
                 .visible(label, partial)
                 .or_else(|| self.reveal(label, partial))
                 .unwrap_or_else(|| panic!("no {label}, got {:?}", self.frame(vec![])));
+            // A panel may still be scrolling after the last step. Press once it stands still.
+            for _ in 0..60 {
+                let now = self
+                    .visible(label, partial)
+                    .or_else(|| self.reveal(label, partial));
+                match now {
+                    Some(at) if at != target => target = at,
+                    _ => break,
+                }
+            }
             assert!(
                 Rect::from_min_size(Pos2::ZERO, self.dims).contains(target),
                 "{label} hidden at {target:?}"
             );
             self.press(target);
         }
-        fn press(&mut self, target: Pos2) {
+        pub fn press(&mut self, target: Pos2) {
             let event = |pressed| Event::PointerButton {
                 pos: target,
                 button: PointerButton::Primary,
@@ -827,7 +897,7 @@ mod ui_smoke {
             assert!(r.a.zoom > 1.);
             r.frame(vec![Event::Zoom(0.3)]);
             assert!(r.a.zoom < 1.);
-            // A drag on an empty spot moves the surface too, also while text is unfinished.
+            // With the hand, a drag moves the surface, and without it while text is unfinished.
             let button = |pos, pressed| Event::PointerButton {
                 pos,
                 button: PointerButton::Primary,
@@ -836,6 +906,8 @@ mod ui_smoke {
             };
             for draft in [false, true] {
                 r.a.work.draft = draft;
+                r.a.board.hand = !draft;
+                r.frame(vec![]);
                 let old = r.a.pan;
                 r.frame(vec![button(empty, true)]);
                 for n in 1..=4 {
@@ -846,6 +918,7 @@ mod ui_smoke {
                 assert!((r.a.pan - old).length() > 20., "draft {draft}");
             }
             r.a.work.draft = false;
+            r.a.board.hand = false;
             assert!(r.a.p == saved && r.a.history.len() == steps);
             r.a.nav.fit = true;
             r.frame(vec![]);
@@ -858,7 +931,20 @@ mod ui_smoke {
             assert!(r.visible("「山海工坊」超出繡框", false).is_some());
             r.click("移回繡框內", false);
             assert!(r.a.strays().is_empty() && r.visible("移回繡框內", false).is_none());
-            r.click("移除", false);
+            // The button has room for its name on a wide canvas only.
+            if r.visible("移除", false).is_some() {
+                r.click("移除", false);
+            } else {
+                for pressed in [true, false] {
+                    r.frame(vec![Event::Key {
+                        key: Key::Delete,
+                        physical_key: None,
+                        pressed,
+                        repeat: false,
+                        modifiers: Default::default(),
+                    }]);
+                }
+            }
             assert!(r.a.p.layers.is_empty());
             r.a.text.clear();
             r.click("打字", false);

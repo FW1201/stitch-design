@@ -6,8 +6,13 @@ pub mod finishing;
 pub mod glyph;
 pub mod migration;
 pub mod model;
+pub mod order;
+pub mod recast;
 pub mod repair;
+pub mod steer;
 pub mod transfer;
+pub mod turning;
+pub mod typeface;
 pub mod zones;
 
 pub mod edit;

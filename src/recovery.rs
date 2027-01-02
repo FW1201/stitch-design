@@ -16,6 +16,11 @@ pub struct Backup {
 }
 
 pub(super) fn directory() -> Option<PathBuf> {
+    if cfg!(test) {
+        // Tests keep away from the real snapshots and preferences.
+        let name = format!("stitch-design-test-{}/Recovery", std::process::id());
+        return Some(std::env::temp_dir().join(name));
+    }
     let root = if cfg!(windows) {
         PathBuf::from(std::env::var_os("LOCALAPPDATA")?)
     } else {

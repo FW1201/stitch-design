@@ -2,6 +2,7 @@
 # Run on macOS after rustup target add aarch64-apple-darwin x86_64-apple-darwin
 set -euo pipefail
 source scripts/version.sh
+source scripts/sign-mac.sh
 case "$(rustc -vV | awk '/^host:/ {print $2}')" in
   aarch64-apple-darwin) guest=x86_64-apple-darwin ;;
   x86_64-apple-darwin) guest=aarch64-apple-darwin ;;
@@ -17,4 +18,8 @@ ln -s /Applications "$stage/Applications"
 cp README.md "$stage/使用說明.md"
 disk="$OUT/Stitch-Design-macOS-Universal.dmg"
 hdiutil create -ov -volname "Stitch Design" -srcfolder "$stage" -format UDZO -fs HFS+ "$disk"
+if [[ "$SIGN_ID" != "-" ]]; then
+  sign "$disk"
+  notarize "$disk" "$disk"
+fi
 hdiutil verify "$disk"

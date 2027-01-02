@@ -84,6 +84,8 @@ pub struct Profile {
     pub center: bool,
     pub offset: [i32; 2],
     pub min_trim: f32,
+    /// Inside an object, leave the thread over moves shorter than this. 0 cuts all.
+    pub near: f32,
     pub bridge: f32,
     pub min_stitch: f32,
     pub max_stitch: f32,
@@ -119,6 +121,7 @@ impl Default for Profile {
             center: false,
             offset: [0, 0],
             min_trim: 3.,
+            near: 0.,
             bridge: 2.5,
             min_stitch: 0.4,
             max_stitch: 12.,
@@ -155,6 +158,7 @@ impl Profile {
             self.angle < 4
                 && self.offset.iter().all(|n| n.unsigned_abs() <= 9999)
                 && (0.1..=100.).contains(&self.min_trim)
+                && (0.0..=12.).contains(&self.near)
                 && (0.5..=10.).contains(&self.bridge)
                 && (0.1..=self.max_stitch).contains(&self.min_stitch)
                 && (0.5..=12.1).contains(&self.max_stitch)
@@ -408,81 +412,154 @@ impl Layer {
         self.inks = old.inks.clone();
         self.link = old.link.clone();
         self.baseline = old.baseline;
+        self.spin = old.spin;
     }
     pub fn parts(&self) -> usize {
         1 + self.points.iter().filter(|p| p.op == Kind::Color).count()
     }
 }
 pub fn route(layers: &[Layer], settings: &Profile) -> Result<Vec<Point>> {
-    route_indexed(layers, settings, |_, _, _| {})
+    Ok(Way::plan(layers, settings)?.points)
 }
-fn route_indexed(
-    layers: &[Layer],
-    settings: &Profile,
-    mut record: impl FnMut(usize, usize, usize),
-) -> Result<Vec<Point>> {
-    settings.validate()?;
-    let mut out = Vec::<Point>::new();
-    for (ix, l) in layers.iter().enumerate() {
-        ensure!(
-            l.x.unsigned_abs() <= 10000
-                && l.y.unsigned_abs() <= 10000
-                && l.points
-                    .iter()
-                    .all(|p| p.x.unsigned_abs() <= 99999 && p.y.unsigned_abs() <= 99999),
-            "物件座標無效"
-        );
-        if l.points.is_empty() {
-            continue;
-        }
-        let moved = |p: &Point| Point::new(p.x + l.x, p.y + l.y, p.op);
-        let mut skip = 0;
-        let mut anchor = l.x != 0 || l.y != 0 || !out.is_empty();
-        if let Some(&last) = out.last() {
-            let first = moved(&l.points[0]);
-            let dest = if first.op == Kind::Jump {
-                xy(first)
-            } else {
-                [l.x, l.y]
+/// Marks a command that belongs to no object: trims, thread changes and moves in between.
+const NONE: [u32; 2] = [u32::MAX; 2];
+/// The path over all objects, before long moves are split into single records.
+struct Way {
+    points: Vec<Point>,
+    /// For each command its object and its place in there.
+    from: Vec<[u32; 2]>,
+    /// The first command of each object.
+    starts: Vec<(usize, usize)>,
+}
+impl Way {
+    fn push(&mut self, [x, y]: [i32; 2], op: Kind, from: [u32; 2]) {
+        self.points.push(Point::new(x, y, op));
+        self.from.push(from);
+    }
+    fn plan(layers: &[Layer], settings: &Profile) -> Result<Self> {
+        settings.validate()?;
+        let mut w = Way {
+            points: vec![],
+            from: vec![],
+            starts: vec![],
+        };
+        let sewn = layers.iter().filter(|l| !l.points.is_empty()).count();
+        // The thread is cut at the last command.
+        let mut cut = false;
+        for (ix, l) in layers.iter().enumerate() {
+            ensure!(
+                l.x.unsigned_abs() <= 10000
+                    && l.y.unsigned_abs() <= 10000
+                    && l.points
+                        .iter()
+                        .all(|p| p.x.unsigned_abs() <= 99999 && p.y.unsigned_abs() <= 99999),
+                "物件座標無效"
+            );
+            if l.points.is_empty() {
+                continue;
+            }
+            let id = |i: usize| [ix as u32, i as u32];
+            let place = |p: &Point| [p.x + l.x, p.y + l.y];
+            let old = l.original.is_some();
+            if old && sewn == 1 && !l.modified && (l.x, l.y) == (0, 0) {
+                // An imported file on its own leaves as it came.
+                w.starts.push((ix, 0));
+                w.from = (0..l.points.len()).map(id).collect();
+                w.points.clone_from(&l.points);
+                return Ok(w);
+            }
+            // The moves in front of an object lead to its first needle point. Go there at once,
+            // not by way of the origin of the object.
+            let lead = l.points.iter().take_while(|p| p.op == Kind::Jump).count();
+            let (dest, first) = match lead {
+                0 => (place(&l.points[0]), NONE),
+                n => (place(&l.points[n - 1]), id(n - 1)),
             };
-            let effective = if l.color || last.op == Kind::Trim || l.original.is_some() {
-                Link::Trim
-            } else {
-                l.link.clone()
-            };
-            if effective != Link::Trim {
-                anchor = false;
-                skip = usize::from(first.op == Kind::Jump);
-                let d = span(xy(last), dest);
-                if effective == Link::Sew {
-                    let mut steps = vec![];
-                    advance(xy(last), dest, settings.bridge, &mut steps)?;
-                    out.extend(steps.into_iter().map(|[x, y]| Point::new(x, y, Kind::Sew)));
+            if let Some(&last) = w.points.last() {
+                let here = xy(last);
+                let link = if l.color || cut || old {
+                    Link::Trim
                 } else {
-                    if effective == Link::Auto && d >= settings.min_trim as f64 * 10. {
-                        out.push(Point::new(last.x, last.y, Kind::Trim))
+                    l.link.clone()
+                };
+                let d = span(here, dest);
+                if link == Link::Sew {
+                    let mut steps = vec![];
+                    advance(here, dest, settings.bridge, &mut steps)?;
+                    for q in steps {
+                        w.push(q, Kind::Sew, NONE);
+                    }
+                } else {
+                    if !cut
+                        && (link == Link::Trim
+                            || link == Link::Auto && d >= settings.min_trim as f64 * 10.)
+                    {
+                        w.push(here, Kind::Trim, NONE);
+                    }
+                    if l.color {
+                        w.push(here, Kind::Color, NONE);
                     }
                     if d > 0. {
-                        out.push(Point::new(dest[0], dest[1], Kind::Jump))
+                        w.push(dest, Kind::Jump, first);
                     }
                 }
             } else {
-                if last.op != Kind::Trim {
-                    out.push(Point::new(last.x, last.y, Kind::Trim))
-                }
-                if l.color {
-                    out.push(Point::new(last.x, last.y, Kind::Color))
+                w.push(dest, Kind::Jump, first);
+            }
+            w.starts.push((ix, w.points.len()));
+            let last = l.points.iter().rposition(|p| p.op == Kind::Sew);
+            let end = match last {
+                Some(i) if old => i + 1,
+                _ => l.points.len(),
+            };
+            for (i, p) in l.points.iter().enumerate().take(end).skip(lead) {
+                if p.op != Kind::Trim || old || !near(&l.points, i, settings.near) {
+                    w.push(place(p), p.op, id(i));
                 }
             }
+            cut = w.points.last().is_some_and(|p| p.op == Kind::Trim);
+            if end < l.points.len() {
+                // Files return to the middle after the last needle point. Cut the thread before
+                // moving on. A cut the file brought along, a few moves of no length, is kept.
+                let at = place(&l.points[end - 1]);
+                let tail = &l.points[end..];
+                let still = tail
+                    .iter()
+                    .take_while(|p| p.op == Kind::Jump && place(p) == at)
+                    .count();
+                for i in end..end + still {
+                    w.push(at, Kind::Jump, id(i));
+                }
+                if still < 3 {
+                    w.push(at, Kind::Trim, NONE);
+                }
+                cut = true;
+                for (i, _) in tail.iter().enumerate().filter(|(_, p)| p.op == Kind::Color) {
+                    w.push(at, Kind::Color, id(end + i));
+                }
+            }
+            ensure!(w.points.len() <= MAX, "合併後指令超出上限");
         }
-        if anchor {
-            out.push(Point::new(l.x, l.y, Kind::Jump))
+        // Cut the thread before the frame goes home.
+        if !cut
+            && let Some(&p) = w.points.last()
+            && p.op == Kind::Sew
+        {
+            w.push(xy(p), Kind::Trim, NONE);
         }
-        record(ix, out.len(), skip);
-        out.extend(l.points.iter().skip(skip).map(moved));
-        ensure!(out.len() <= MAX, "合併後指令超出上限");
+        Ok(w)
     }
-    Ok(out)
+}
+/// Whether the needle goes on so close to the trim at `i` that the thread may stay.
+fn near(v: &[Point], i: usize, mm: f32) -> bool {
+    if mm <= 0. || i == 0 || v[i - 1].op != Kind::Sew {
+        return false;
+    }
+    let moves = v[i + 1..].iter().take_while(|p| p.op == Kind::Jump).count();
+    let next = i + 1 + moves;
+    moves > 0
+        && v.get(next).is_some_and(|p| p.op == Kind::Sew)
+        && span(xy(v[i - 1]), xy(v[next - 1])) < mm as f64 * 10.
 }
 impl Project {
     pub fn planned(&self, layers: &[Layer]) -> Result<Vec<Point>> {
@@ -508,6 +585,24 @@ impl Project {
             }
         }
         colors
+    }
+    /// How many jump commands in a row lead to an object that is reached without a cut.
+    pub fn hops(&self, i: usize) -> usize {
+        let sewn = |l: &Layer, last: bool| {
+            let mut v = l.points.iter().filter(|p| p.op == Kind::Sew);
+            let p = if last { v.next_back() } else { v.next() }?;
+            Some(Point::new(p.x + l.x, p.y + l.y, Kind::Sew))
+        };
+        let a = self.layers[..i].iter().rev().find_map(|l| sewn(l, true));
+        let b = self.layers.get(i).and_then(|l| sewn(l, false));
+        let (Some(a), Some(b)) = (a, b) else {
+            return 0;
+        };
+        if (a.x, a.y) == (b.x, b.y) {
+            return 0;
+        }
+        let way = [Kind::Jump, Kind::Sew].map(|op| Point::new(b.x - a.x, b.y - a.y, op));
+        expand(&way, self.trim).map_or(0, |v| v.iter().take_while(|p| p.op == Kind::Jump).count())
     }
     pub fn sync_colors(&mut self) {
         let seq = self.schedule(&self.layers);
@@ -640,18 +735,15 @@ impl Line {
 
 impl Project {
     pub fn view_mask(&self) -> Vec<bool> {
-        let mut ranges = vec![];
-        let Ok(v) = route_indexed(&self.layers, &self.profile, |i, start, skip| {
-            ranges.push((i, start, skip))
-        }) else {
+        let Ok(Way {
+            points: v, from, ..
+        }) = Way::plan(&self.layers, &self.profile)
+        else {
             return vec![];
         };
-        let mut visible = vec![true; v.len()];
-        for (i, start, skip) in ranges {
-            if self.layers[i].hidden {
-                visible[start..start + self.layers[i].points.len() - skip].fill(false)
-            }
-        }
+        let visible = from
+            .iter()
+            .map(|f| *f == NONE || !self.layers[f[0] as usize].hidden);
         let mut at = (0, 0);
         let mut mask = vec![];
         for (p, show) in v.iter().zip(visible) {
@@ -667,11 +759,9 @@ impl Project {
         mask
     }
     pub fn link_at(&self, index: usize) -> Option<usize> {
-        let mut starts = vec![];
-        let v = route_indexed(&self.layers, &self.profile, |i, start, _| {
-            starts.push((i, start))
-        })
-        .ok()?;
+        let Way {
+            points: v, starts, ..
+        } = Way::plan(&self.layers, &self.profile).ok()?;
         let mut prev = (0, 0);
         let mut n = 0;
         for (i, p) in v.iter().enumerate() {
@@ -687,22 +777,16 @@ impl Project {
     }
     /// Map expanded positions to their source, leaving synthesized travel uneditable.
     pub fn source_at(&self, index: usize) -> Option<(usize, usize)> {
-        let mut ranges = vec![];
-        let route = route_indexed(&self.layers, &self.profile, |i, start, skip| {
-            ranges.push((i, start, skip))
-        })
-        .ok()?;
+        let way = Way::plan(&self.layers, &self.profile).ok()?;
         let (mut x, mut y, mut n) = (0i32, 0i32, 0);
-        for (i, p) in route.iter().enumerate() {
+        for (p, from) in way.points.iter().zip(&way.from) {
             n += match p.op {
                 Kind::Trim => self.trim,
                 Kind::Jump => (((p.x - x).abs().max((p.y - y).abs()) + 120) / 121).max(1) as usize,
                 _ => 1,
             };
             if index < n {
-                let &(obj, start, skip) = ranges.iter().rev().find(|(_, start, _)| *start <= i)?;
-                let pos = i - start + skip;
-                return (pos < self.layers[obj].points.len()).then_some((obj, pos));
+                return (*from != NONE).then_some((from[0] as usize, from[1] as usize));
             }
             if p.op != Kind::Trim {
                 x = p.x;

@@ -73,6 +73,7 @@ pub(super) fn svg(ui: &Ui, name: &str, size: f32, col: Color32) -> eg::Image<'st
             "merge"=>"M4 4c0 8 8 6 8 16M20 4c0 8-8 6-8 16m-4-4 4 4 4-4",
             "needle"=>"M18 3 4 18l3 2L21 6q0-4-3-3ZM7 20 3 22M16 8l2-2",
             "grid"=>"M3 3h18v18H3zM3 9h18M3 15h18M9 3v18M15 3v18",
+            "hand"=>"M7 13V6q0-1.500 1.500-1.500T10 6v5V4.500Q10 3 11.500 3T13 4.500V11V5.500Q13 4 14.500 4T16 5.500V12V8q0-1.500 1.500-1.500T19 8v6q0 7-6.500 7-4 0-6-4l-3-5q1-2 3.500 1z",
             "hop"=>"M3 19h.1M21 19h.1M4 15q8-13 15-2m.5-6v6h-6",
             "cloth"=>"M21 12a9 9 0 1 1-18 0a9 9 0 1 1 18 0M12 3v18M12 8h7.5M12 12h9M12 16h7.5",
             "hide"=>"M2 12q10-14 20 0q-10 14-20 0M15 12a3 3 0 1 1-6 0a3 3 0 1 1 6 0M4 3l16 18",
@@ -117,6 +118,9 @@ pub(super) fn svg(ui: &Ui, name: &str, size: f32, col: Color32) -> eg::Image<'st
             "auto"=>"M5 20 12 4l7 16M8 14h8",
             "tip"=>"M3 20 12 4l9 16M8 20l4-8 4 8",
             "miter"=>"M4 20V4h16M4 4l8 8M12 20v-8h8",
+            "aim"=>"M7.5 16.5l9-9M7.500 18.500a2.500 2.500 0 1 1-5 0a2.500 2.500 0 1 1 5 0M21.500 5.500a2.500 2.500 0 1 1-5 0a2.500 2.500 0 1 1 5 0M2.500 10.500l8-8M13.500 21.500l8-8",
+            "ends"=>"M5 3v18M5 4h9l-2.500 3.500L14 11H5M18.500 14.500a3.500 3.500 0 1 1 0 7a3.500 3.500 0 1 1 0-7",
+            "cut"=>"M20 4 8.500 15.500M20 20 8.500 8.500M9 6a3 3 0 1 1-6 0a3 3 0 1 1 6 0M9 18a3 3 0 1 1-6 0a3 3 0 1 1 6 0",
             "bevel"=>"M4 20v-9l7-7h9M12 20v-5l3-3h5",
             _=>unreachable!("missing icon {name}")
         };
@@ -131,7 +135,7 @@ pub(super) fn svg(ui: &Ui, name: &str, size: f32, col: Color32) -> eg::Image<'st
     eg::Image::new((handle.id(), Vec2::splat(size))).tint(col)
 }
 pub(super) fn tool(ui: &mut Ui, name: &str, label: &str) -> Response {
-    ui.add(Button::image_and_text(svg(ui, name, 18., ink(ui)), label).min_size(vec2(0., 34.)))
+    ui.add(Button::image_and_text(svg(ui, name, 18., ink(ui)), label))
         .on_hover_cursor(CursorIcon::PointingHand)
 }
 pub(super) fn symbol(ui: &mut Ui, name: &str, label: &str) -> Response {
@@ -226,12 +230,12 @@ impl Studio {
             .frame(bar(ctx, 7, 8))
             .show(ctx, |ui| {
                 ui.spacing_mut().item_spacing.y = 5.;
-                let h = ((ui.available_height() - 54.) / 8.).clamp(50., 70.);
+                let h = ((ui.available_height() - 86.) / 8.).clamp(50., 70.);
                 for (i, (name, label, hint)) in [
                     ("text", "文字", "文字打版與排版"),
-                    ("layers", "物件", "匯入素材、舊檔與物件清單"),
-                    ("size", "尺寸", "尺寸、方向、對齊與輪廓"),
-                    ("pin", "針法", "填繡與向量針法"),
+                    ("layers", "物件", "物件清單、匯入圖案與舊檔"),
+                    ("size", "尺寸", "尺寸、方向與輪廓"),
+                    ("pin", "針法", "填繡、包針、間距與走向"),
                     ("thread", "配線", "繡線配色與針位"),
                     ("line", "走線", "手畫走線與接線"),
                     ("step", "逐針", "指令、播放與逐針修整"),
@@ -240,7 +244,8 @@ impl Studio {
                 .iter()
                 .enumerate()
                 {
-                    if i == 4 {
+                    // What to sew, how it looks, in which order, and for how many.
+                    if matches!(i, 2 | 5 | 7) {
                         ui.separator();
                     }
                     let tab = [0, 0, 0, 0, 3, 4, 2, 1][i];
@@ -249,7 +254,7 @@ impl Studio {
                             || if self.nav.files {
                                 i == 1
                             } else {
-                                [0, 2, 3, 2][self.desk.design.min(3)] == i
+                                [0, 2, 3, 3][self.desk.design.min(3)] == i
                             });
                     let (r, res) = ui.allocate_exact_size(vec2(62., h), Sense::click());
                     let fg = if selected { accent(ui) } else { muted(ui) };

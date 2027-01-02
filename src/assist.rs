@@ -7,6 +7,8 @@ use stitch_design::{
     matching::Swap,
     repair::{self, Recipe},
 };
+/// Bare stitches into shapes.
+const RECAST: &str = "轉成可編輯圖形";
 #[derive(Default)]
 pub(super) struct Review {
     waiting: Option<std::sync::mpsc::Receiver<Result<(Project, String)>>>,
@@ -64,6 +66,26 @@ impl Review {
             waiting: Some(rx),
             ..Default::default()
         }
+    }
+    /// Measures the shapes behind bare stitches. Large files take a moment.
+    pub(super) fn recast(p: Project, id: usize) -> Self {
+        let mut d = Self::compare_frames(move || {
+            let (next, f) = p.recast(id)?;
+            let kinds = [("填繡", f.fills), ("包針", f.satins), ("走線", f.runs)];
+            let list: Vec<_> = kinds
+                .iter()
+                .filter(|k| k.1 > 0)
+                .map(|(name, n)| format!("{name} {n} 件"))
+                .collect();
+            let same = f.same * 100.;
+            let mut text = format!("找到{}，和原本針跡重合 {same:.0}%。", list.join("、"));
+            if same < 92. {
+                text += "細小或稀疏的部分可能變形，套用後請放大核對。";
+            }
+            Ok((next, text))
+        });
+        d.mode = RECAST;
+        d
     }
     pub(super) fn compare_angles(f: impl FnOnce() -> Result<Vec<Fitted>> + Send + 'static) -> Self {
         let (tx, rx) = std::sync::mpsc::channel();
@@ -518,7 +540,12 @@ impl Studio {
         };
         if let Some(rx) = &d.waiting {
             match rx.try_recv() {
-                Ok(v) => d = Review::fit(v),
+                Ok(v) => {
+                    d = Review {
+                        mode: d.mode,
+                        ..Review::fit(v)
+                    }
+                }
                 Err(std::sync::mpsc::TryRecvError::Empty) => {
                     ctx.request_repaint_after(std::time::Duration::from_millis(60))
                 }
@@ -545,7 +572,9 @@ impl Studio {
         let id = ("edit-review", d.mode);
         let shut = dialog(ctx, id, d.mode, "取消並返回", 560., |ui| {
             if d.waiting.is_some() || d.search.is_some() {
-                let text = if d.search.is_some() {
+                let text = if d.mode == RECAST {
+                    "正在從針跡反推輪廓、針法與走向…"
+                } else if d.search.is_some() {
                     "正在比較所選角度的落針、移框及禁區…"
                 } else {
                     "正在比較兩個方向的落針、移框及禁區…"
@@ -598,6 +627,13 @@ impl Studio {
             }
         } else if let Some(p) = apply {
             self.checkpoint();
+            if d.mode == RECAST {
+                // Every new shape is chosen, ready to be moved or resized together.
+                let n = (p.layers.len() + 1).saturating_sub(self.p.layers.len());
+                self.desk.multi = (self.chosen..self.chosen + n).collect();
+                self.desk.design = 1;
+                self.bench.nodes = false;
+            }
             if d.cut.is_some() {
                 let ids = self.selected();
                 self.chosen = ids[0];
@@ -611,7 +647,12 @@ impl Studio {
             self.nav.sizing = Default::default();
             self.play = false;
             self.progress = 1.;
-            self.status = Status::done(format!("已套用{} · 請核對針距、配線及繡框", d.mode));
+            self.status = Status::done(if d.mode == RECAST {
+                let n = self.desk.multi.len();
+                format!("已轉成 {n} 件圖形，可框選、改尺寸與針法。請核對後試繡")
+            } else {
+                format!("已套用{} · 請核對針距、配線及繡框", d.mode)
+            });
         } else if template {
             self.local_file("Cut.svg", Ok(d.cut.clone().unwrap()));
             self.bench.review = Some(d);
@@ -1416,6 +1457,41 @@ impl Studio {
         let ids = self.selected();
         if !d.info.is_empty() {
             note(ui, &d.info);
+        }
+        if d.mode == RECAST {
+            let n = (next.layers.len() + 1).saturating_sub(self.p.layers.len());
+            let Some(new) = next.layers.get(id..id + n) else {
+                return;
+            };
+            let flat = |layers: &[Layer]| {
+                let mut pts = vec![];
+                for (k, l) in layers.iter().enumerate() {
+                    let Some(first) = l.points.first() else {
+                        continue;
+                    };
+                    let op = if l.color && k > 0 {
+                        Kind::Color
+                    } else {
+                        Kind::Jump
+                    };
+                    pts.push(Point::new(first.x + l.x, first.y + l.y, op));
+                    let moved = |v: &Point| Point::new(v.x + l.x, v.y + l.y, v.op);
+                    pts.extend(l.points.iter().map(moved));
+                }
+                pts
+            };
+            let (old, new) = (flat(&self.p.layers[id..=id]), flat(new));
+            let low = ui.ctx().content_rect().height() < 700.;
+            let sides = [
+                ("原本針跡".into(), old.as_slice()),
+                (format!("轉換後 · {n} 件圖形"), new.as_slice()),
+            ];
+            versus(ui, if low { 130. } else { 200. }, sides);
+            note(
+                ui,
+                "每個形狀會成為一個物件，可改尺寸、節點、針法與配色。起收針和接線會重新計算，請試繡後再生產。",
+            );
+            return;
         }
         if let Ok([x, y, u, v]) = next.sewn_box(&ids) {
             let (w, h) = ((u - x) as f32 / 10., (v - y) as f32 / 10.);

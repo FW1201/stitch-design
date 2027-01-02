@@ -320,7 +320,10 @@ impl Library {
                 reload |= ui.selectable_value(&mut self.tab, 4, "傳入").clicked();
             }
             ui.separator();
-            reload |= limited(ui, &mut self.query, "搜尋檔名", 194., 120).changed();
+            let find = ui.allocate_ui(vec2(200., 32.), |ui| {
+                search(ui, &mut self.query, "搜尋檔名")
+            });
+            reload |= find.inner.changed();
             if ui.button("選擇資料夾…").clicked()
                 && let Some(p) = FileDialog::new().pick_folder()
             {
@@ -366,7 +369,8 @@ impl Library {
         }
         if !self.error.is_empty() {
             ui.horizontal(|ui| {
-                caution(ui, &self.error);
+                ui.add(svg(ui, "warn", 16., warn(ui)));
+                ui.colored_label(warn(ui), &self.error);
                 if ui.button("知道了").clicked() {
                     self.error.clear()
                 }
@@ -374,7 +378,8 @@ impl Library {
         }
         ui.separator();
         let mut toggle = None;
-        let height = (ui.ctx().content_rect().height() - 290.).clamp(205., 410.);
+        let extra = if self.error.is_empty() { 300. } else { 342. };
+        let height = (ui.ctx().content_rect().height() - extra).clamp(205., 410.);
         ScrollArea::vertical().id_salt(("works",self.tab,self.page,&self.query)).max_height(height).auto_shrink([false,false]).show(ui,|ui|{
             if self.cards.is_empty(){
                 ui.add_space(50.);

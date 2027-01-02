@@ -1,41 +1,10 @@
 //! Compare real stitch runs without replacing a recipe, font or batch until confirmed.
 use super::*;
 use anyhow::ensure;
-use std::{collections::BTreeSet, fs, path::Path, sync::Arc, thread::JoinHandle, time::Duration};
-use stitch_design::model::Style;
+use std::{collections::BTreeSet, path::Path, sync::Arc, thread::JoinHandle, time::Duration};
+use stitch_design::{model::Style, typeface};
 
-const FONT_LIMIT: u64 = 96 * 1024 * 1024;
-
-#[derive(Default, serde::Deserialize, serde::Serialize)]
-struct Picks {
-    stars: BTreeSet<PathBuf>,
-    recent: Vec<PathBuf>,
-}
-impl Picks {
-    fn location() -> Option<PathBuf> {
-        Some(recovery::directory()?.parent()?.join("font-picks.json"))
-    }
-    fn load() -> Self {
-        let read = || {
-            let path = Self::location()?;
-            if fs::metadata(&path).ok()?.len() > 1_000_000 {
-                return None;
-            }
-            serde_json::from_slice(&fs::read(path).ok()?).ok()
-        };
-        read().unwrap_or_default()
-    }
-    fn save(&self) -> Result<()> {
-        let path = Self::location().context("無法取得字型偏好目錄")?;
-        fs::create_dir_all(path.parent().context("偏好資料夾不存在")?)?;
-        stitch_design::transfer::store(&path, &serde_json::to_vec(self)?, true)
-    }
-    fn remember(&mut self, path: PathBuf) {
-        self.recent.retain(|p| p != &path);
-        self.recent.insert(0, path);
-        self.recent.truncate(15);
-    }
-}
+use super::fonts::Picks;
 
 #[derive(Clone)]
 enum Source {
@@ -78,9 +47,9 @@ impl Face {
                 "針跡"
             }
             Source::Current(_) => "目前",
-            Source::File(p) => match suffix(p).as_str() {
+            Source::File(p) => match suffix(&typeface::locate(p).0).as_str() {
                 "bx" | "stitchfont" => "針跡",
-                "ttc" => "TTC 1",
+                "ttc" => "TTC",
                 "otf" => "OTF",
                 _ => "TTF",
             },
@@ -91,9 +60,8 @@ impl Face {
             Source::Builtin => std::borrow::Cow::Borrowed(FONT),
             Source::Current(v) => std::borrow::Cow::Borrowed(v.as_slice()),
             Source::File(file) => {
-                let m = fs::metadata(file).context("無法讀取，請重新選取字型檔")?;
-                ensure!(m.is_file() && m.len() <= FONT_LIMIT, "字型須小於 96 MB");
-                std::borrow::Cow::Owned(fs::read(file)?)
+                let (path, index) = typeface::locate(file);
+                std::borrow::Cow::Owned(typeface::load(&path, index)?)
             }
         })
     }
@@ -104,72 +72,6 @@ fn suffix(p: &Path) -> String {
         .to_string_lossy()
         .to_ascii_lowercase()
 }
-fn scan_fonts(dir: &Path, depth: usize, out: &mut BTreeSet<PathBuf>) {
-    let Ok(entries) = fs::read_dir(dir) else {
-        return;
-    };
-    for entry in entries.flatten() {
-        if out.len() >= 8192 {
-            break;
-        }
-        let Ok(kind) = entry.file_type() else {
-            continue;
-        };
-        let p = entry.path();
-        if kind.is_dir() && depth > 0 {
-            scan_fonts(&p, depth - 1, out);
-        } else if kind.is_file() && matches!(suffix(&p).as_str(), "ttf" | "otf" | "ttc") {
-            out.insert(p);
-        }
-    }
-}
-fn system_fonts() -> Vec<Face> {
-    let mut paths = BTreeSet::new();
-    #[cfg(target_os = "macos")]
-    {
-        for dir in ["/System/Library/Fonts", "/Library/Fonts"] {
-            scan_fonts(Path::new(dir), 2, &mut paths);
-        }
-        if let Some(home) = std::env::var_os("HOME") {
-            scan_fonts(&PathBuf::from(home).join("Library/Fonts"), 2, &mut paths);
-        }
-    }
-    #[cfg(windows)]
-    {
-        for (root, sub) in [
-            ("WINDIR", "Fonts"),
-            ("LOCALAPPDATA", "Microsoft/Windows/Fonts"),
-        ] {
-            if let Some(base) = std::env::var_os(root) {
-                scan_fonts(&PathBuf::from(base).join(sub), 2, &mut paths);
-            }
-        }
-    }
-    #[cfg(not(any(windows, target_os = "macos")))]
-    scan_fonts(Path::new("/usr/share/fonts"), 3, &mut paths);
-    let mut fonts = paths.into_iter().map(Face::file).collect::<Vec<_>>();
-    // Offer common CJK choices first, while still verifying every glyph against the file.
-    fonts.sort_by_cached_key(|f| {
-        let s = f.name.to_lowercase();
-        let rank = [
-            "songti",
-            "msjh",
-            "stheiti medium",
-            "mingliu",
-            "pingfang",
-            "msyh",
-            "hiragino sans gb",
-            "arial unicode",
-            "arial",
-        ]
-        .iter()
-        .position(|x| s == *x)
-        .unwrap_or(99);
-        (rank, s)
-    });
-    fonts
-}
-
 #[derive(Default)]
 struct Sample {
     text: String,
@@ -432,11 +334,10 @@ impl FontBook {
                     3 => f.kind() == "針跡",
                     _ => true,
                 };
-                let title = match &f.source {
-                    Source::File(p) => p.file_name().and_then(|s| s.to_str()).unwrap_or(&f.name),
-                    _ => &f.name,
-                };
-                (listed && (q.is_empty() || title.to_lowercase().contains(&q))).then_some(i)
+                let file = f.key();
+                let file = file.file_name().unwrap_or_default().to_string_lossy();
+                let hit = |s: &str| s.to_lowercase().contains(&q);
+                (listed && (q.is_empty() || hit(&f.name) || hit(&file))).then_some(i)
             })
             .collect();
         if self.filter == 2 {
@@ -453,7 +354,7 @@ impl FontBook {
         let mut clicked = None;
         ScrollArea::vertical()
             .id_salt("font-directory")
-            .max_height(324.)
+            .max_height(rows(ui) - 166.)
             .auto_shrink([false, false])
             .show_rows(ui, LINE, ids.len(), |ui, range| {
                 for j in range {
@@ -476,6 +377,7 @@ impl FontBook {
         if let Some(id) = clicked {
             self.choose(id);
         }
+        ui.add_space(4.);
         if tool(ui, "folder", "加入字型檔").clicked()
             && let Some(path) = FileDialog::new()
                 .add_filter("字型", &["ttf", "ttc", "otf", "bx", "stitchfont"])
@@ -493,7 +395,6 @@ impl FontBook {
                 self.choose(id);
             }
         }
-        small(ui, "TTC 預覽第一款字型");
     }
 
     fn compare(&mut self, ui: &mut Ui) -> Option<usize> {
@@ -541,18 +442,18 @@ impl FontBook {
                 Frame::new()
                     .fill(look(ui).card)
                     .corner_radius(10)
-                    .inner_margin(10)
+                    .inner_margin(12)
                     .show(ui, |ui| {
                         ui.set_width(ui.available_width());
                         ui.horizontal(|ui| {
-                            let width = ui.available_width() - 149.;
+                            let width = ui.available_width() - 168.;
                             ui.add_sized(
-                                [width, 25.],
+                                [width, 30.],
                                 Label::new(RichText::new(&face.name).strong()).truncate(),
                             )
                             .on_hover_text(path.display().to_string());
                             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                                if ui.small_button("移除").clicked() {
+                                if ui.button("移除").clicked() {
                                     remove = Some(slot.id);
                                 }
                                 let star = self.picks.stars.contains(&path);
@@ -605,11 +506,14 @@ impl FontBook {
                                     )
                                     .on_hover_text(&proof.note);
                                     if ui
-                                        .add_enabled(
+                                        .add_enabled_ui(
                                             !needs_consent(proof) || self.replace,
-                                            Button::new(action)
-                                                .min_size(vec2(ui.available_width(), 32.)),
+                                            |ui| {
+                                                let size = vec2(ui.available_width(), 32.);
+                                                ui.add_sized(size, Button::new(action))
+                                            },
                                         )
+                                        .inner
                                         .clicked()
                                     {
                                         chosen = Some(slot.id);
@@ -626,13 +530,17 @@ impl FontBook {
         chosen
     }
 }
+/// Height of the comparisons, all three of them when the window has room.
+fn rows(ui: &Ui) -> f32 {
+    (ui.ctx().content_rect().height() - 200.).clamp(440., 484.)
+}
 impl Studio {
     pub(super) fn font_book_button(&mut self, ui: &mut Ui) {
         pad(ui, |ui| {
             if ui
-                .add(
-                    Button::image_and_text(svg(ui, "text", 18., accent(ui)), "比較字型與試排")
-                        .min_size(vec2(ui.available_width(), 34.)),
+                .add_sized(
+                    vec2(ui.available_width(), 34.),
+                    Button::image_and_text(svg(ui, "text", 18., accent(ui)), "比較字型與試排"),
                 )
                 .clicked()
             {
@@ -650,7 +558,7 @@ impl Studio {
         };
         let mut book = FontBook {
             open: true,
-            picks: Picks::load(),
+            picks: self.fonts.picks.clone(),
             sample,
             ..Default::default()
         };
@@ -666,16 +574,27 @@ impl Studio {
                 source: Source::Current(Arc::new(data.clone())),
             });
         }
-        let system = system_fonts();
-        let defaults = book.catalog.len() + system.len();
-        book.catalog.extend(system);
+        let list = self.fonts.all();
+        // The first comparison shows the plain weights of the families at the top.
+        let mut first: Vec<_> = (0..book.catalog.len()).collect();
+        for family in list.chunk_by(|a, b| a.family == b.family) {
+            if first.len() < 3 {
+                let plain = fonts::regular(family);
+                let at = family.iter().position(|t| t == plain).unwrap_or(0);
+                first.push(book.catalog.len() + at);
+            }
+            book.catalog.extend(family.iter().map(|t| Face {
+                name: fonts::title(t),
+                source: Source::File(t.key()),
+            }));
+        }
         // Only re-open remembered paths through a user's explicit selection.
         for path in book.picks.recent.iter().chain(&book.picks.stars) {
             if path.is_absolute() && !book.catalog.iter().any(|f| f.key() == *path) {
                 book.catalog.push(Face::file(path.clone()));
             }
         }
-        for id in 0..defaults.min(3) {
+        for id in first {
             book.choose(id);
         }
         self.work.fonts = book;
@@ -734,8 +653,16 @@ impl Studio {
             self.p.external_font = self.p.custom.then_some(proof.crc);
             self.font = self.p.custom.then(|| bytes.into_owned());
             self.font_name = face.name.clone();
+            match face.source {
+                Source::File(_) => self.p.font_label.clone_from(&face.name),
+                Source::Builtin => self.p.font_label.clear(),
+                Source::Current(_) => {}
+            }
         }
-        book.picks.remember(face.key());
+        if matches!(face.source, Source::File(_)) {
+            book.picks.remember(face.key(), proof.crc);
+        }
+        self.fonts.picks = book.picks.clone();
         Ok(())
     }
     pub(super) fn font_book_dialog(&mut self, ctx: &eg::Context) {
@@ -746,62 +673,64 @@ impl Studio {
         book.poll(ctx);
         let mut close = false;
         let mut apply = None;
-        let modal = eg::Modal::new(Id::new("font-compare")).show(ctx, |ui| {
-            ui.set_width(906.);
-            ui.horizontal(|ui| {
-                ui.heading("字型比較");
-                small(
-                    ui,
+        let modal = eg::Modal::new(Id::new("font-compare"))
+            .frame(sheet(ctx))
+            .show(ctx, |ui| {
+                ui.set_width(906.);
+                ui.horizontal(|ui| {
+                    ui.heading("字型比較");
+                    small(
+                        ui,
+                        format!(
+                            "{} 款  ·  字高 {:.1} mm  ·  行長上限 {:.1} mm",
+                            book.catalog.len(),
+                            book.sample.style.height,
+                            book.sample.style.width
+                        ),
+                    );
+                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                        close = ui.button("取消").clicked();
+                    });
+                });
+                let sample = if let Some(i) = book.sample.row {
                     format!(
-                        "{} 款  ·  字高 {:.1} mm  ·  行長上限 {:.1} mm",
-                        book.catalog.len(),
-                        book.sample.style.height,
-                        book.sample.style.width
-                    ),
-                );
-                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                    close = ui.button("取消").clicked();
+                        "以第 {} 筆試排「{}」 · 同時檢查 {} 筆未完成名單缺字",
+                        i + 1,
+                        book.sample.text,
+                        book.sample.rows.len()
+                    )
+                } else {
+                    format!(
+                        "同一比例預覽「{}」 · 比較文字本身的落針範圍",
+                        book.sample.text
+                    )
+                };
+                ui.add(Label::new(RichText::new(&sample).color(accent(ui))).truncate())
+                    .on_hover_text(sample);
+                ui.add_space(4.);
+                ui.horizontal_top(|ui| {
+                    ui.vertical(|ui| book.listing(ui));
+                    ui.add_space(6.);
+                    ui.vertical(|ui| {
+                        ui.set_width(632.);
+                        ScrollArea::vertical()
+                            .id_salt("font-comparisons")
+                            .max_height(rows(ui))
+                            .show(ui, |ui| {
+                                apply = book.compare(ui);
+                            });
+                    });
                 });
+                ui.separator();
+                if !book.issue.is_empty() {
+                    caution(ui, &book.issue);
+                } else {
+                    small(
+                        ui,
+                        "選取最多三款，額滿時替換第三款。收藏與最近使用只在本機記錄字型位置。",
+                    );
+                }
             });
-            let sample = if let Some(i) = book.sample.row {
-                format!(
-                    "以第 {} 筆試排「{}」 · 同時檢查 {} 筆未完成名單缺字",
-                    i + 1,
-                    book.sample.text,
-                    book.sample.rows.len()
-                )
-            } else {
-                format!(
-                    "同一比例預覽「{}」 · 比較文字本身的落針範圍",
-                    book.sample.text
-                )
-            };
-            ui.add(Label::new(RichText::new(&sample).color(accent(ui))).truncate())
-                .on_hover_text(sample);
-            ui.add_space(4.);
-            ui.horizontal_top(|ui| {
-                ui.vertical(|ui| book.listing(ui));
-                ui.add_space(6.);
-                ui.vertical(|ui| {
-                    ui.set_width(632.);
-                    ScrollArea::vertical()
-                        .id_salt("font-comparisons")
-                        .max_height(472.)
-                        .show(ui, |ui| {
-                            apply = book.compare(ui);
-                        });
-                });
-            });
-            ui.separator();
-            if !book.issue.is_empty() {
-                caution(ui, &book.issue);
-            } else {
-                small(
-                    ui,
-                    "選取最多三款，額滿時替換第三款。收藏與最近使用只在本機記錄字型位置。",
-                );
-            }
-        });
         if let Some(id) = apply {
             match self.commit_font(&mut book, id) {
                 Ok(()) => {
@@ -822,6 +751,7 @@ impl Studio {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::fs;
     fn built_in(app: &Studio) -> Result<FontBook> {
         let sample = Sample::from_app(app)?;
         let font = Face {
@@ -940,7 +870,7 @@ mod tests {
         assert!(!app.p.custom && app.font.is_none() && app.p.rows == before.rows);
         assert_eq!(app.p.layers[0].font_id, Some(crc32fast::hash(&data)));
         book.picks.stars.insert(path.clone());
-        book.picks.remember(path.clone());
+        book.picks.remember(path.clone(), 1);
         let prefs: Picks = serde_json::from_slice(&serde_json::to_vec(&book.picks)?)?;
         assert!(prefs.stars.contains(&path));
         assert_eq!(prefs.recent, [path]);
@@ -978,13 +908,10 @@ mod tests {
         Ok(())
     }
     #[test]
-    fn file_extensions_are_case_insensitive_and_third_slot_is_replaceable() -> Result<()> {
+    fn third_slot_is_replaceable_and_broken_files_give_no_proof() -> Result<()> {
         let dir = tempfile::tempdir()?;
-        fs::write(dir.path().join("A.TTF"), b"bad")?;
-        fs::write(dir.path().join("extra.exe"), b"skip")?;
-        let mut files = BTreeSet::new();
-        scan_fonts(dir.path(), 2, &mut files);
-        assert_eq!(files.len(), 1);
+        let bad = dir.path().join("A.TTF");
+        fs::write(&bad, b"bad")?;
         let mut book = FontBook::default();
         for i in 0..4 {
             book.choose(i);
@@ -993,7 +920,7 @@ mod tests {
             book.slots.iter().map(|s| s.id).collect::<Vec<_>>(),
             [0, 1, 3]
         );
-        let f = Face::file(files.pop_first().unwrap());
+        let f = Face::file(bad);
         assert!(Sample::default().proof(&f).is_err());
         Ok(())
     }

@@ -10,7 +10,7 @@ pub(super) struct Flow {
     points: Rc<Result<Vec<Point>>>,
 }
 /// Height of a name in the batch table.
-const BATCH_ROW: f32 = 40.;
+const BATCH_ROW: f32 = 42.;
 impl Studio {
     /// The stitches in sewing order, as the machine gets them when `planned`.
     /// They are computed again only after something they depend on has changed.
@@ -61,19 +61,13 @@ impl Studio {
                     });
                 });
         }
-        if !compact_review && (review || self.tab == 3) {
+        if !compact_review && review {
             SidePanel::left("navigator")
-                .exact_width(if review { workspace::MACHINE } else { 322. })
+                .exact_width(workspace::MACHINE)
                 .resizable(false)
                 .frame(frame())
                 .show(ctx, |ui| {
-                    body(ui, ("nav", self.tab, review), |ui| {
-                        if review {
-                            self.machine(ui)
-                        } else {
-                            self.color_list(ui)
-                        }
-                    });
+                    body(ui, ("nav", self.tab), |ui| self.machine(ui));
                 });
         }
         self.p.sync_colors();
@@ -85,12 +79,14 @@ impl Studio {
         {
             self.inspect_color(v, slot);
         }
-        if !focus && (review || self.tab != 3) {
+        if !focus {
             SidePanel::right("properties")
                 .exact_width(if review {
                     workspace::OUTPUT
                 } else if self.tab == 1 {
                     (ctx.content_rect().width() * 0.33).clamp(308., 420.)
+                } else if plan.compact {
+                    workspace::SLIM
                 } else {
                     workspace::INSPECTOR
                 })
@@ -122,7 +118,7 @@ impl Studio {
                 .show(ctx, |ui| self.rail(ui, &points));
         }
         CentralPanel::default()
-            .frame(Frame::new().fill(l.stage).inner_margin(14))
+            .frame(Frame::new().fill(l.stage).inner_margin(16))
             .show(ctx, |ui| {
                 if compact_review {
                     self.machine_summary(ui);
@@ -149,19 +145,33 @@ impl Studio {
         match self.tab {
             0 if self.nav.files => self.files(ui),
             0 => {
-                self.selection_summary(ui);
+                // A new text is not about the chosen object.
+                if self.bare() && self.desk.design != 0 {
+                    card(ui, |ui| {
+                        note(ui, "點一下物件，或在空白處拖曳框選。\n這裡會顯示它的設定。")
+                    });
+                    return;
+                }
+                let l = self.subject();
+                if self.desk.design != 0 || l.is_some_and(|l| l.recipe.is_some()) {
+                    self.selection_summary(ui);
+                }
                 let repair = self.p.layers.get(self.chosen).is_some_and(|l| {
                     l.source.is_none() && (l.original.is_some() || l.modified) && !l.locked
                 });
+                if self.desk.design == 0 {
+                    self.tools(ui);
+                    return;
+                }
                 if repair {
+                    // Bare stitches have no settings to sew by, only ways to rebuild them.
+                    if self.desk.design == 2 {
+                        self.desk.design = 3;
+                    }
                     let pages = [(1, "尺寸與方向"), (3, "重建 DST")];
                     card(ui, |ui| pick(ui, &mut self.desk.design, &pages));
                 } else if self.desk.design == 3 {
                     self.desk.design = 1;
-                }
-                if self.desk.design == 0 {
-                    self.tools(ui);
-                    return;
                 }
                 if self.desk.design == 1 {
                     self.properties(ui);
@@ -170,6 +180,7 @@ impl Studio {
                 }
             }
             1 => self.batch_panel(ui),
+            3 => self.color_list(ui),
             4 => {
                 if let Some((at, layer)) = self.work.return_at
                     && ui.button("返回逐針定位").clicked()
@@ -380,6 +391,7 @@ impl Studio {
         add
     }
     pub(super) fn nodes(&mut self, ui: &mut Ui) {
+        self.load_method();
         let Some(l) = self.p.layers.get(self.chosen) else {
             return;
         };
@@ -393,10 +405,9 @@ impl Studio {
         }
         let mut edit = None;
         let mut restyle = false;
-        fold(ui, "nodes", "向量節點與控制柄", "", false, |ui| {
+        fold(ui, "nodes", "用座標改節點", "", false, |ui| {
             note(ui, "編號由 1 開始。位移以毫米計，Y 正值向上。");
             for (text, value) in [
-                ("圖形", &mut self.ctl.shape),
                 ("輪廓", &mut self.ctl.subpath),
                 ("節點", &mut self.ctl.node),
             ] {
@@ -429,13 +440,8 @@ impl Studio {
             });
             acts(ui, |ui| {
                 hue(ui, &mut c.swatch);
-                restyle = ui.button("套用上方針法及此線色").clicked();
+                restyle = ui.button("換成此線色").clicked();
             });
-            if l.modified || l.recipe.is_some() {
-                pad(ui, |ui| {
-                    check(ui, &mut c.overwrite, "轉輪廓重算，取代文字與手改針跡")
-                });
-            }
         });
         if restyle || edit.is_some() {
             if (l.modified || l.recipe.is_some()) && !self.ctl.overwrite {
@@ -443,7 +449,8 @@ impl Studio {
                 return;
             }
             let result = if restyle {
-                l.redigitize(self.ctl.shape, &self.p.style, self.ctl.swatch)
+                l.method(self.ctl.shape)
+                    .and_then(|m| l.digitize(self.ctl.shape, &m.ops, &m.style, self.ctl.swatch))
             } else {
                 l.edited(
                     self.ctl.shape,
@@ -453,16 +460,9 @@ impl Studio {
                 )
             };
             match result {
-                Ok(mut next) => {
-                    if restyle && next.parts() == 1 {
-                        let mut s = Spool::new(0);
-                        s.rgb = self.ctl.swatch;
-                        s.name = "自訂".into();
-                        next.inks = vec![s];
-                        next.color = self.chosen > 0;
-                    }
+                Ok(next) => {
                     self.checkpoint();
-                    self.p.layers[self.chosen] = next;
+                    self.p.replace(self.chosen, next);
                     self.ctl.overwrite = false;
                     self.status = Status::done("已重算選定物件，其他物件保留")
                 }
@@ -592,11 +592,11 @@ impl Studio {
             return;
         }
         self.cursor_ui(ui, v);
-        self.issues_ui(ui, v);
         let edit = open && !self.play && !self.ctl.automatic;
         if edit {
             self.needle(ui, &mut action);
         }
+        self.issues_ui(ui, v);
         group(ui, "來源", |ui| {
             if self.play {
                 note(ui, "暫停後即可編輯目前針點。");
@@ -726,7 +726,6 @@ impl Studio {
                 self.point = i;
                 self.ctl.hotspot = None;
                 if r.drag_started() {
-                    self.checkpoint();
                     self.ctl.drag = Some((self.chosen, i));
                 }
             }
@@ -909,17 +908,21 @@ impl Studio {
             self.proof_inspector(ui);
         }
         self.row_preview(ui);
-        group(ui, "工單設定", |ui| {
+        group(ui, "名單來源", |ui| {
             if acts(ui, |ui| tool(ui, "folder", "匯入 CSV 或 Excel").clicked()) {
                 self.import_names();
             }
             switch(ui, &mut self.p.print_id, "姓名後加編號");
-            switch(ui, &mut self.strict, "有異常就整批暫停");
-            self.batch_colors(ui);
+        });
+        group(ui, "每一件的樣子", |ui| {
             fold(ui, "shared", "共用排版與字型", "", false, |ui| {
                 note(ui, "共用圖案會繡在每一件，請勿留下範例姓名。");
                 self.letters(ui)
             });
+            self.batch_colors(ui);
+        });
+        group(ui, "檢查與報告", |ui| {
+            switch(ui, &mut self.strict, "有異常就整批暫停");
             fold(ui, "report", "樣張與報告", "", false, |ui| {
                 if tool(ui, "thread", "整批換線與停機表").clicked() {
                     self.bench.order = Some(OrderDialog::new(&self.bench));
@@ -1598,6 +1601,18 @@ impl Studio {
                             .unwrap(),
                     ));
                 }
+                "DST19" => {
+                    let svg = "<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 90 60' width='90mm' height='60mm'><path fill='#2f7f86' d='M30 4Q58 28 30 56Q2 28 30 4Z'/><circle cx='30' cy='28' r='8' fill='#e0a020'/><path fill='#c0503c' d='M62 8H86V13H62ZM62 44C68 34 80 34 86 46L82 48C78 40 70 40 66 48Z'/><path fill='none' stroke='#303a48' stroke-width='.3' d='M60 30L66 22L72 30L78 22L84 30'/></svg>";
+                    let full = Layer::svg("圖", svg.into()).unwrap();
+                    let data = encode(&full.points, "SAMPLE", 4).unwrap();
+                    let mut l = Layer::new("SAMPLE.DST", read(&data).unwrap().points);
+                    l.inks = full.inks.clone();
+                    l.original = Some(data);
+                    self.p.layers = vec![l];
+                    self.chosen = 0;
+                    self.p.sync_colors();
+                    self.desk.design = 3;
+                }
                 "PATCH9" => {
                     self.desk.design = 1;
                     self.bench.review = Some(assist::Review::applique(
@@ -1654,6 +1669,27 @@ impl Studio {
                     next.reshape(&[self.chosen], [1.2, 1.2], 15., true, true)
                         .unwrap();
                     self.bench.review = Some(assist::Review::change("尺寸與針數試算", Ok(next)));
+                }
+                "AIM19" | "BEND19" | "ENDS19" | "CUT19" | "TEXT19" => {
+                    let svg = "<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 90 60' width='90mm' height='60mm'><path fill='#c0503c' d='M28 4C10 4 2 18 2 30S12 56 28 56 50 44 50 30 44 4 28 4Z'/><path fill='#2f7f86' d='M58 8H88V52H58Z'/></svg>";
+                    self.p.layers = vec![Layer::svg("葉片", svg.into()).unwrap()];
+                    self.chosen = 0;
+                    if scene == "TEXT19" {
+                        self.p.layers = vec![lettering("山海", &self.p.style, TC).unwrap()];
+                    }
+                    self.p.sync_colors();
+                    if scene == "BEND19" {
+                        let line = [[-430., 120.], [-160., -140.], [100., 120.]]
+                            .map(|[x, y]| zigzag_core::geom::P::new(x, y));
+                        let l = self.p.layers[0].steer(0, false, &line).unwrap();
+                        self.p.replace(0, l);
+                    }
+                    self.desk.design = 2;
+                    self.take(match scene.as_str() {
+                        "ENDS19" => aid::Tool::Ends,
+                        "CUT19" | "TEXT19" => aid::Tool::Cut,
+                        _ => aid::Tool::Aim,
+                    });
                 }
                 "SAM" => {
                     self.nav.files = true;

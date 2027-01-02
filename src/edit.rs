@@ -79,33 +79,6 @@ impl Layer {
     pub fn doc(&self) -> Result<Document> {
         Document::from_svg(self.source.as_deref().context("沒有向量來源")?, "ART", None)
     }
-    pub fn redigitize(&self, shape: usize, s: &Style, thread: [u8; 3]) -> Result<Self> {
-        use zigzag_core::params::Kind as Fill;
-        let mut d = self.doc()?;
-        let item = d.shapes.get_mut(shape).context("圖形編號超出範圍")?;
-        let p = &mut item.params;
-        p.kind = Some(match s.mode {
-            0 => Fill::Fill,
-            1 => Fill::Satin,
-            _ => Fill::Run,
-        });
-        if s.length > 0. {
-            p.len = Some(s.length as f64)
-        }
-        p.spacing = Some(s.spacing as f64);
-        p.angle = Some(s.angle as f64);
-        p.pull = Some(s.pull as f64);
-        p.underlay = Some(s.underlay);
-        p.thread = Some(thread);
-        item.color = thread;
-        let mut result = Self::svg(&self.name, d.to_svg()?)?;
-        result.keep_properties(self);
-        result.x = self.x;
-        result.y = self.y;
-        result.color = self.color;
-        result.raster = self.raster.clone();
-        Ok(result)
-    }
     pub fn edited(&self, shape: usize, part: usize, index: usize, edit: Edit) -> Result<Self> {
         let mut d = self.doc()?;
         ensure!(shape < d.shapes.len(), "找不到選定的圖形");

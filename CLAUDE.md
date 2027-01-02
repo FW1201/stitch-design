@@ -4,6 +4,8 @@
 
 **0.18.1 Windows 交接**　先看[協作日誌](docs/協作日誌.md#w181done)及[Windows 驗收](docs/0.18.1-windows.md)。獨立分支 qa/windows-0.18.1 於 1efd7f8 通過，工作樹位於 target/qa181/branch。使用 dist/0.18.1 的 Windows 原生測試包。未合併、未發布。Mac 已進到 0.19.0。
 
+**0.19.1 畫布、針路、系統字型與 DST 轉圖形**　本機通過，已提交並推送到 feature/studio15，未合併 main、未發布、未公證。等使用者操作與試繡。先看[最新交接](docs/協作日誌.md#s191c)及[操作與驗收](docs/0.19.1.md)。安裝包在 `dist/0.19.1/`。
+
 **0.19.0 Mac 試繡版已合併 main 並發布**　先看[發布紀錄](docs/協作日誌.md#s19rel)、[交接](docs/協作日誌.md#s1906)及[驗收文件](docs/0.19.md)。安裝包在 `dist/0.19.0/`。Windows 相容性修正仍在 qa/windows-0.18.1，尚未併入，這一版不提供 Windows 安裝檔。
 
 **0.18 前版交接**　先看[雙平台 CI 與本機修復](docs/協作日誌.md#s18ci4)。遠端打包修復 f170e03 三項檢查全過。未經授權不推送其他項目、不合併 main 或發布。

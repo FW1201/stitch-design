@@ -242,7 +242,7 @@ fn tile_ui(
     );
     let mut body = ui.new_child(
         UiBuilder::new()
-            .max_rect(rect.shrink2(vec2(10., 7.)))
+            .max_rect(rect.shrink2(vec2(12., 9.)))
             .layout(Layout::top_down(Align::Min)),
     );
     let ui = &mut body;
@@ -429,59 +429,62 @@ impl Studio {
         if let Some(mut edit) = state.adjustment.take() {
             let mut apply = false;
             let mut cancel = false;
-            let modal = eg::Modal::new(Id::new("batch-layout")).show(ui.ctx(), |ui| {
-                ui.set_width(340.);
-                ui.heading(format!("調整 {visible} 筆"));
-                ui.label(format!(
-                    "只改目前看得到的 {visible} 筆，其他列與已送出的不變。"
-                ));
-                ui.horizontal(|ui| {
-                    check(ui, &mut edit.height, "字高");
-                    ui.add_enabled(
-                        edit.height,
-                        DragValue::new(&mut edit.h)
-                            .range(3.0..=100.)
-                            .speed(0.1)
-                            .suffix(" mm"),
-                    );
-                });
-                ui.horizontal(|ui| {
-                    check(ui, &mut edit.width, "行長上限");
-                    ui.add_enabled(
-                        edit.width,
-                        DragValue::new(&mut edit.w)
-                            .range(3.0..=500.)
-                            .speed(0.1)
-                            .suffix(" mm"),
-                    );
-                });
-                ui.horizontal(|ui| {
-                    check(ui, &mut edit.color, "姓名線色");
-                    ui.add_enabled_ui(edit.color, |ui| {
-                        line(ui, &mut edit.rgb, "#106659，留空沿用", 185.)
+            let modal = eg::Modal::new(Id::new("batch-layout"))
+                .frame(sheet(ui.ctx()))
+                .show(ui.ctx(), |ui| {
+                    ui.set_width(350.);
+                    ui.spacing_mut().item_spacing.y = 12.;
+                    ui.heading(format!("調整 {visible} 筆"));
+                    ui.label(format!(
+                        "只改目前看得到的 {visible} 筆，其他列與已送出的不變。"
+                    ));
+                    ui.horizontal(|ui| {
+                        check(ui, &mut edit.height, "字高");
+                        ui.add_enabled(
+                            edit.height,
+                            DragValue::new(&mut edit.h)
+                                .range(3.0..=100.)
+                                .speed(0.1)
+                                .suffix(" mm"),
+                        );
+                    });
+                    ui.horizontal(|ui| {
+                        check(ui, &mut edit.width, "行長上限");
+                        ui.add_enabled(
+                            edit.width,
+                            DragValue::new(&mut edit.w)
+                                .range(3.0..=500.)
+                                .speed(0.1)
+                                .suffix(" mm"),
+                        );
+                    });
+                    ui.horizontal(|ui| {
+                        check(ui, &mut edit.color, "姓名線色");
+                        ui.add_enabled_ui(edit.color, |ui| {
+                            line(ui, &mut edit.rgb, "#106659，留空沿用", 185.)
+                        });
+                    });
+                    let valid = !edit.color
+                        || self
+                            .p
+                            .name_thread(&Row {
+                                name_rgb: edit.rgb.clone(),
+                                ..Default::default()
+                            })
+                            .is_ok();
+                    if !valid {
+                        caution(ui, "請輸入六碼 RGB，有圖案時請開啟「姓名前換色」。");
+                    }
+                    ui.horizontal(|ui| {
+                        cancel = ui.button("取消").clicked();
+                        apply = ui
+                            .add_enabled(
+                                valid && visible > 0 && (edit.height || edit.width || edit.color),
+                                Button::new("套用調整"),
+                            )
+                            .clicked();
                     });
                 });
-                let valid = !edit.color
-                    || self
-                        .p
-                        .name_thread(&Row {
-                            name_rgb: edit.rgb.clone(),
-                            ..Default::default()
-                        })
-                        .is_ok();
-                if !valid {
-                    caution(ui, "請輸入六碼 RGB，有圖案時請開啟「姓名前換色」。");
-                }
-                ui.horizontal(|ui| {
-                    cancel = ui.button("取消").clicked();
-                    apply = ui
-                        .add_enabled(
-                            valid && visible > 0 && (edit.height || edit.width || edit.color),
-                            Button::new("套用調整"),
-                        )
-                        .clicked();
-                });
-            });
             if apply {
                 self.checkpoint();
                 let n = edit.apply(&mut self.p, indices);
@@ -535,10 +538,10 @@ impl Studio {
         area.show_rows(ui, CARD_H, indices.len().div_ceil(cols), |ui, range| {
             let cards = &indices[range.start * cols..(range.end * cols).min(indices.len())];
             queue.visible.retain(|i, _| cards.binary_search(i).is_ok());
-            let width = ((ui.available_width() - 10. * (cols - 1) as f32) / cols as f32).floor();
+            let width = ((ui.available_width() - 12. * (cols - 1) as f32) / cols as f32).floor();
             for chunk in cards.chunks(cols) {
                 ui.horizontal_top(|ui| {
-                    ui.spacing_mut().item_spacing.x = 10.;
+                    ui.spacing_mut().item_spacing.x = 12.;
                     for &i in chunk {
                         ui.push_id(i, |ui| {
                             if tile_ui(

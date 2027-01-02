@@ -1,7 +1,9 @@
 #![cfg_attr(windows, windows_subsystem = "windows")]
 #[cfg(test)]
 mod acceptance;
+mod aid;
 mod assist;
+mod board;
 mod desk;
 mod layers;
 mod library;
@@ -25,6 +27,11 @@ mod studio;
 use look::*;
 use shell::*;
 mod fontbook;
+mod fonts;
+#[cfg(test)]
+mod picked;
+#[cfg(test)]
+use picked::FileDialog;
 mod proof;
 mod render;
 mod workshop;
@@ -32,8 +39,9 @@ mod workspace;
 use anyhow::{Context as _, Result};
 use desk::Desk;
 use eframe::egui::{self as eg, *};
+#[cfg(not(test))]
 use rfd::FileDialog;
-use std::path::PathBuf;
+use std::{path::PathBuf, rc::Rc};
 use stitch_design::jobs::{Job, Update};
 use stitch_design::{
     batch,
@@ -262,6 +270,7 @@ struct Studio {
     quote: quote::Quote,
     nest: nesting::Nest,
     nav: navigator::Navigator,
+    board: board::Board,
     desk: Desk,
     bench: workshop::Bench,
     clipboard: Vec<Layer>,
@@ -276,6 +285,7 @@ struct Studio {
     code: String,
     font: Option<Vec<u8>>,
     font_name: String,
+    fonts: fonts::Fonts,
     status: Status,
     chosen: usize,
     point: usize,
@@ -313,13 +323,14 @@ impl Studio {
             quote: Default::default(),
             nest: Default::default(),
             nav: Default::default(),
+            board: Default::default(),
             desk: Desk::default(),
             bench: Default::default(),
             clipboard: vec![],
             pending: None,
             revision: 0,
             ctl: Controls {
-                draw_grid: false,
+                draw_grid: true,
                 speckle: 0.5,
                 swatch: [54, 171, 149],
                 jump_count: 12,
@@ -329,6 +340,7 @@ impl Studio {
             code: "A0000001".into(),
             font: None,
             font_name: "Noto Sans TC".into(),
+            fonts: fonts::Fonts::new(),
             status: "試驗版   ·   請先核對繡框、原點及剪線設定，再以廢布試繡。".into(),
             chosen: 0,
             point: 0,
@@ -372,6 +384,7 @@ impl Studio {
         self.bench.range_key = None;
         self.bench.drag = None;
         self.bench.nodes = false;
+        self.let_go();
         self.pending = None;
         self.revision += 1;
         self.desk.multi.clear();
@@ -379,13 +392,22 @@ impl Studio {
         self.desk.moving.clear();
         self.nav.hand = None;
         self.nav.sizing = Default::default();
-        if self.p.custom && self.font.as_ref().map(|v| crc32fast::hash(v)) != self.p.external_font {
-            self.font = None;
-            self.font_name = "請重新指定".into()
+        let held =
+            self.p.custom && self.font.as_ref().map(|v| crc32fast::hash(v)) == self.p.external_font;
+        if !held {
+            self.find_font();
+        } else if !self.p.font_label.is_empty() {
+            self.font_name.clone_from(&self.p.font_label);
         }
-        if !self.p.custom {
-            self.font = None;
-            self.font_name = "Noto Sans TC".into()
+    }
+    /// Shows another step of the history. The same objects stay selected.
+    fn return_to(&mut self, p: Project) {
+        let multi = std::mem::take(&mut self.desk.multi);
+        let same = p.layers.len() == self.p.layers.len();
+        self.p = p;
+        self.invalidate();
+        if same {
+            self.desk.multi = multi;
         }
     }
     fn finish_edits(&mut self, revision: u64, pointer_down: bool) {
@@ -573,13 +595,7 @@ impl Studio {
                 self.progress = 1.;
                 self.chosen = 0;
                 self.confirmed = false;
-                self.font = None;
-                self.font_name = if self.p.custom {
-                    "請重新指定"
-                } else {
-                    "Noto Sans TC"
-                }
-                .into();
+                self.find_font();
                 self.bench = Default::default();
                 if let Some(first) = self.p.layers.first() {
                     self.desk.design = if first.original.is_some() && !first.locked {
@@ -741,6 +757,16 @@ impl Studio {
         {
             self.remove_set();
         }
+        if idle
+            && !self.work.draft
+            && self.tab == 0
+            && !self.ctl.review
+            && !self.bench.nodes
+            && self.bench.aid.tool == aid::Tool::Off
+            && !ctx.wants_keyboard_input()
+        {
+            self.nudge(ctx);
+        }
         let mut command = if key(Key::N) {
             1
         } else if key(Key::O) || key(Key::L) {
@@ -756,6 +782,7 @@ impl Studio {
             .frame(bar(ctx, 16, 10))
             .show(ctx, |ui| {
                 ui.horizontal(|ui| {
+                    ui.spacing_mut().item_spacing.x = 10.;
                     ui.add(brand_icon(ui));
                     if !workspace::LayoutPlan::new(ctx.content_rect().width()).compact {
                         ui.label(RichText::new("Stitch Design").size(19.).strong());
@@ -814,8 +841,8 @@ impl Studio {
                             return;
                         }
                         self.redo.push(self.p.clone());
-                        self.p = self.history.pop().unwrap();
-                        self.invalidate();
+                        let old = self.history.pop().unwrap();
+                        self.return_to(old);
                         self.confirmed = false;
                     }
                     if ui
@@ -835,8 +862,8 @@ impl Studio {
                             return;
                         }
                         self.history.push(self.p.clone());
-                        self.p = self.redo.pop().unwrap();
-                        self.invalidate();
+                        let next = self.redo.pop().unwrap();
+                        self.return_to(next);
                         self.confirmed = false;
                     }
                     ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
@@ -992,11 +1019,7 @@ impl Studio {
         self.steps(ctx);
     }
     fn tools(&mut self, ui: &mut Ui) {
-        let editing = self
-            .p
-            .layers
-            .get(self.chosen)
-            .is_some_and(|l| l.recipe.is_some());
+        let editing = self.subject().is_some_and(|l| l.recipe.is_some());
         self.sync_editor();
         let before = self.work.editor.clone();
         group(
@@ -1006,40 +1029,52 @@ impl Studio {
             } else {
                 "新增文字 · 尚未加入"
             },
-            |ui| self.letters(ui),
+            |ui| self.wording(ui),
         );
+        group(ui, "排版", |ui| self.setting(ui));
+        group(ui, "針法", |ui| self.sewing(ui));
         if before != self.work.editor {
             self.work.draft = true;
         }
-        self.shortcuts(ui);
-        let l = self.p.layers.get(self.chosen);
+        let bare = self.bare();
+        let l = self.p.layers.get(self.chosen).filter(|_| !bare);
         let Some((l, (text, style))) = l.and_then(|l| Some((l, l.recipe.as_ref()?))) else {
             if dock(ui, |ui| primary(ui, "＋  加入文字物件")) {
                 self.add_text();
             }
             return;
         };
-        let changed_font = l
-            .font_id
-            .is_some_and(|id| self.font().map_or(true, |f| crc32fast::hash(f) != id));
-        let (mut replace, mut add) = (false, false);
+        let changed_font = self.font_asks(l);
+        let consent = if l.modified {
+            "我知道手改的針跡會被取代"
+        } else {
+            "改用目前的字型"
+        };
+        let former = self.former_font(l).filter(|_| self.font_differs(l));
+        let (mut replace, mut add, mut back) = (false, false, false);
         dock(ui, |ui| {
             if changed_font {
-                caution(ui, "來源字型不同，請重新確認。");
+                caution(ui, "這段文字原本用另一款字型。");
+                back |= former.is_some() && tool(ui, "reset", "用回原本的字型").clicked();
             }
             if l.modified || changed_font {
-                check(ui, &mut self.ctl.overwrite, "我知道手改的針跡會被取代");
+                check(ui, &mut self.ctl.overwrite, consent);
             }
             replace = primary(ui, "更新這段文字");
             ui.horizontal(|ui| {
                 if tool(ui, "reset", "放棄修改").clicked() {
                     self.text = text.clone();
                     self.work.draft = false;
-                    self.work.editor = Some(style.clone())
+                    self.work.editor = Some(style.clone());
+                    back = true;
                 }
                 add = tool(ui, "plus", "另外新增一份").clicked();
             });
         });
+        if let Some(place) = former.filter(|_| back) {
+            self.font_back(place.as_deref());
+            return;
+        }
         if add {
             self.add_text();
             return;
@@ -1049,24 +1084,21 @@ impl Studio {
         }
     }
     fn apply_lettering(&mut self) {
-        let Some(l) = self
-            .p
-            .layers
-            .get(self.chosen)
-            .filter(|l| l.recipe.is_some())
-        else {
+        let Some(l) = self.subject().filter(|l| l.recipe.is_some()) else {
             self.add_text();
             return;
         };
-        let changed_font = l
-            .font_id
-            .is_some_and(|id| self.font().map_or(true, |f| crc32fast::hash(f) != id));
+        let changed_font = self.font_asks(l);
         if l.locked {
             self.status = Status::hint("請先解鎖物件");
             return;
         }
         if (l.modified || changed_font) && !self.ctl.overwrite {
-            self.status = Status::hint("請先確認是否取代手改針跡");
+            self.status = Status::hint(if l.modified {
+                "請先確認是否取代手改針跡"
+            } else {
+                "請先勾選「改用目前的字型」"
+            });
             return;
         }
         match self.font().and_then(|font| {
@@ -1099,8 +1131,16 @@ impl Studio {
             self.work.draft = false;
         }
     }
-    /// Lettering settings, used for one text and as the shared layout of a name list.
+    /// Lettering settings as the shared layout of a name list, all in one card.
     fn letters(&mut self, ui: &mut Ui) {
+        self.wording(ui);
+        head(ui, "排版");
+        self.setting(ui);
+        head(ui, "針法");
+        self.sewing(ui);
+    }
+    /// What is written and in which font.
+    fn wording(&mut self, ui: &mut Ui) {
         if self.tab != 1 {
             let box_ = pad(ui, |ui| {
                 area(ui, &mut self.text, "在這裡打字", 2, 20., usize::MAX)
@@ -1110,19 +1150,24 @@ impl Studio {
             }
             self.work.draft |= box_.changed();
         }
-        self.font_book_button(ui);
         let font = self.font_name.clone();
         fold(ui, "font", "字型", &font, false, |ui| {
+            self.font_list(ui);
             acts(ui, |ui| self.font_tools(ui));
         });
-        let s = if self.tab == 1 {
+        self.font_book_button(ui);
+    }
+    /// The style of the open text, or the one all names of a list share.
+    fn lettering_style(&mut self) -> &mut stitch_design::model::Style {
+        if self.tab == 1 {
             &mut self.p.style
         } else {
             self.work.editor.as_mut().unwrap_or(&mut self.p.style)
-        };
-        num(ui, "字高", &mut s.height, 3., 100., 0.1, " mm");
-        num(ui, "字距", &mut s.gap, 0., 30., 0.1, " mm");
-        num(ui, "行長上限", &mut s.width, 3., 500., 0.5, " mm");
+        }
+    }
+    /// Direction, size and place of the letters.
+    fn setting(&mut self, ui: &mut Ui) {
+        let s = self.lettering_style();
         let flow = if s.vertical {
             1
         } else if s.arc != 0. || !s.path.is_empty() {
@@ -1136,12 +1181,20 @@ impl Studio {
             s.arc = if n == 2 { 90. } else { 0. };
             s.path.clear();
         }
-        let fills = [
-            (0, "tatami", "填繡"),
-            (1, "satin", "包針"),
-            (2, "run", "走針"),
-        ];
-        pick_tile(ui, &mut s.mode, &fills, 3);
+        num(ui, "字高", &mut s.height, 3., 100., 0.1, " mm");
+        num(ui, "字距", &mut s.gap, 0., 30., 0.1, " mm");
+        num(ui, "行長上限", &mut s.width, 3., 500., 0.5, " mm");
+        let shrink = match (s.fit_gap, s.fit_width) {
+            (false, false) => "不縮",
+            (true, false) => "縮字距",
+            (false, true) => "壓縮字寬",
+            (true, true) => "縮字距、字寬",
+        };
+        fold(ui, "smart", "太長時怎麼縮", shrink, false, |ui| {
+            switch(ui, &mut s.fit_gap, "優先縮減字距");
+            switch(ui, &mut s.fit_width, "允許沿排版方向壓縮");
+            num(ui, "最低比例", &mut s.minimum, 30., 100., 1., "%");
+        });
         let sides = [
             (0, "first", "靠前"),
             (1, "mid", "置中"),
@@ -1166,59 +1219,42 @@ impl Studio {
                     s.path.clear();
                 }
             });
+            pair(ui, "文字位置", &mut s.x, &mut s.y);
         });
-        fold(
-            ui,
-            "smart",
-            "太長時怎麼縮、針法細節",
-            "",
-            false,
-            |ui| {
-                switch(ui, &mut s.fit_gap, "優先縮減字距");
-                switch(ui, &mut s.fit_width, "允許沿排版方向壓縮");
-                num(ui, "最低比例", &mut s.minimum, 30., 100., 1., "%");
-                num(ui, "填繡間距", &mut s.spacing, 0.2, 2., 0.01, " mm");
-                num(ui, "方向", &mut s.angle, -180, 180, 1., "°");
-                num(ui, "拉力補償", &mut s.pull, 0., 2., 0.01, " mm");
-                row(ui, "針距", |ui| {
-                    if s.length == 0. {
-                        if ui.button("自動 · 改手動").clicked() {
-                            s.length = 2.5
-                        }
-                    } else {
-                        entry(ui, &mut s.length, 0.5, 10., 0.1, " mm");
-                        if ui.button("自動").clicked() {
-                            s.length = 0.
-                        }
-                    }
-                });
-                switch(ui, &mut s.underlay, "底針");
-                pair(ui, "文字位置", &mut s.x, &mut s.y);
-            },
-        );
+    }
+    /// How the letters are sewn, in the order of the stitch page.
+    fn sewing(&mut self, ui: &mut Ui) {
+        let s = self.lettering_style();
+        let fills = [
+            (0, "tatami", "填繡"),
+            (1, "satin", "包針"),
+            (2, "run", "走針"),
+        ];
+        pick_tile(ui, &mut s.mode, &fills, 3);
+        num(ui, "填繡間距", &mut s.spacing, 0.2, 2., 0.01, " mm");
+        lean(ui, "走向", &mut s.angle);
+        let open = self.subject();
+        if self.tab != 1 && open.is_some_and(|l| l.recipe.is_some()) {
+            self.ink_row(ui);
+        }
+        let s = self.lettering_style();
+        fold(ui, "fine", "細部設定", "", false, |ui| {
+            pace(ui, &mut s.length);
+            num(ui, "拉力補償", &mut s.pull, 0., 2., 0.01, " mm");
+            switch(ui, &mut s.underlay, "底針");
+        });
     }
     fn font_tools(&mut self, ui: &mut Ui) {
         if ui.button("外加字型").clicked()
             && let Some(path) = FileDialog::new()
                 .add_filter("字型", &["ttf", "otf", "ttc", "bx", "stitchfont"])
                 .pick_file()
+            && self.use_font(&path).is_err()
         {
-            if let Ok(data) = std::fs::read(&path)
-                && stitch_design::glyph::validate(&data)
-            {
-                self.p.external_font = Some(crc32fast::hash(&data));
-                self.font = Some(data);
-                self.font_name = path.file_name().unwrap().to_string_lossy().into_owned();
-                self.p.custom = true;
-            } else {
-                self.status = Status::fail("無法讀取字型")
-            }
+            self.status = Status::fail("無法讀取字型")
         }
         if ui.button("內建").clicked() {
-            self.p.custom = false;
-            self.p.external_font = None;
-            self.font = None;
-            self.font_name = "Noto Sans TC".into()
+            self.own_font();
         }
         let scan = if self.tab == 1 {
             "檢查整份名單缺字"
@@ -1250,27 +1286,6 @@ impl Studio {
         }
     }
     fn files(&mut self, ui: &mut Ui) {
-        group(ui, "匯入素材", |ui| {
-            let open = acts(ui, |ui| {
-                tool(ui, "folder", "匯入圖案或舊繡檔")
-                    .on_hover_text("SVG、PNG、JPEG、DST，或含完整 DST 的 PXP、PFD")
-                    .clicked()
-            });
-            fold(ui, "art", "圖像與 SVG 匯入", "", false, |ui| {
-                switch(ui, &mut self.bench.flatten, "一般 SVG 也轉圖像描圖");
-                note(
-                    ui,
-                    "SVG 文字以內建字轉輪廓。特效與內嵌 PNG、JPEG 會轉圖描繡。請核對字形與尺寸。",
-                );
-                num(ui, "寬度", &mut self.width, 5., 400., 1., " mm");
-                num(ui, "分色", &mut self.colors, 2, 10, 1., " 色");
-                switch(ui, &mut self.white, "移除白色區域");
-            });
-            if open {
-                self.import_art();
-            }
-            self.recovery_ui(ui);
-        });
         let count = self.p.layers.len();
         let tail = if count > 0 {
             format!("{count} 件")
@@ -1286,6 +1301,22 @@ impl Studio {
         if let Some(l) = self.p.layers.get(self.chosen) {
             let name = l.name.clone();
             group_with(ui, "選取的物件", &name, |ui| self.layer(ui));
+        }
+        group(ui, "匯入設定", |ui| {
+            fold(ui, "art", "圖像與 SVG 匯入", "", false, |ui| {
+                switch(ui, &mut self.bench.flatten, "一般 SVG 也轉圖像描圖");
+                note(
+                    ui,
+                    "SVG 文字以內建字轉輪廓。特效與內嵌 PNG、JPEG 會轉圖描繡。請核對字形與尺寸。",
+                );
+                num(ui, "寬度", &mut self.width, 5., 400., 1., " mm");
+                num(ui, "分色", &mut self.colors, 2, 10, 1., " 色");
+                switch(ui, &mut self.white, "移除白色區域");
+            });
+            self.recovery_ui(ui);
+        });
+        if dock(ui, |ui| primary(ui, "匯入圖案或舊繡檔")) {
+            self.import_art();
         }
         if std::mem::take(&mut self.export_library) {
             match stitch_design::glyph::library(&self.p.layers) {
@@ -1364,8 +1395,9 @@ impl Studio {
     }
     fn place(&mut self, ui: &mut Ui, action: &mut u8) {
         let i = self.chosen;
+        let repair = self.tab == 2;
         let l = &mut self.p.layers[i];
-        if l.original.is_none() && l.recipe.is_none() && !l.modified {
+        if !repair && l.original.is_none() && l.recipe.is_none() && !l.modified {
             switch(ui, &mut l.reusable, "共用圖案，存入範本");
             if l.reusable {
                 alert(ui, "請確認圖案未含個資");
@@ -1382,21 +1414,23 @@ impl Studio {
         if !l.note.is_empty() {
             alert(ui, l.note.clone());
         }
-        fold(ui, "own-font", "自建針跡字庫", "", false, |ui| {
-            text(
-                ui,
-                "每個物件分別命名為一字，匯出全體字形。",
-                &mut l.name,
-                "",
-            );
-            num(ui, "基線", &mut l.baseline, -50., 50., 0.1, " mm");
-            acts(ui, |ui| {
-                if ui.button("匯出字庫").clicked() {
-                    self.status = "準備匯出".into();
-                    self.export_library = true;
-                }
+        if !repair {
+            fold(ui, "own-font", "自建針跡字庫", "", false, |ui| {
+                text(
+                    ui,
+                    "每個物件分別命名為一字，匯出全體字形。",
+                    &mut l.name,
+                    "",
+                );
+                num(ui, "基線", &mut l.baseline, -50., 50., 0.1, " mm");
+                acts(ui, |ui| {
+                    if ui.button("匯出字庫").clicked() {
+                        self.status = "準備匯出".into();
+                        self.export_library = true;
+                    }
+                });
             });
-        });
+        }
         if (self.tab != 2 || i == 0) && l.original.is_none() {
             return;
         }
@@ -1568,7 +1602,7 @@ impl Studio {
         {
             self.summary(ui, v)
         }
-        group(ui, "其他", |ui| {
+        group(ui, "更多輸出", |ui| {
             if self.tab != 1 {
                 let used = self.bench.stops.contains(&true);
                 fold(
@@ -1624,7 +1658,7 @@ impl Studio {
                     if ui.button("檢查每一件").clicked() {
                         self.run_batch(false);
                     }
-                } else if ui.small_button("前往修正").clicked() {
+                } else if ui.button("前往修正").clicked() {
                     if !self.bench.polygon.trim().is_empty() {
                         self.work.machine = true;
                     } else if self.tab == 1 || self.p.layers.is_empty() {
@@ -1970,8 +2004,8 @@ impl Studio {
         let stacked = tight && self.tab == 2;
         let below = match (blank, stacked) {
             (true, _) => 0.,
-            (_, true) => 94.,
-            _ => 58.,
+            (_, true) => 98.,
+            _ => 62.,
         };
         let drawing = self.tab == 0 && !self.ctl.review && self.row_view.is_none() && ink.is_none();
         let choosing = drawing && !demo && !self.play && !self.p.layers.is_empty();
@@ -1986,8 +2020,11 @@ impl Studio {
             && self.desk.moving.is_empty()
             && !ui.ctx().wants_keyboard_input()
             && ui.input(|i| i.key_down(Key::Space));
-        let space = held && (res.hovered() || res.dragged());
-        let pan = res.dragged_by(PointerButton::Middle) || (space && res.dragged());
+        let space =
+            (held && (res.hovered() || res.dragged())) || (self.board.hand && self.tab == 0);
+        let pan = res.dragged_by(PointerButton::Middle)
+            || res.dragged_by(PointerButton::Secondary)
+            || (space && res.dragged());
         let moving =
             pan || space || (res.contains_pointer() && ui.input(|i| i.pointer.middle_down()));
         if pan
@@ -2036,17 +2073,17 @@ impl Studio {
             self.show_all(room.size(), base, hoop, v);
         }
         if old != (self.pan, self.zoom) {
-            let hoop = Rect::from_center_size((offset * base).to_pos2(), vec2(w, h) * base);
-            self.keep_in_sight(r.translate(-room.center().to_vec2()), base, hoop, v);
+            self.hold_view();
             self.nav.seen = (self.pan, self.zoom);
         }
         let painter = ui.painter_at(r);
         let mid = room.center() + self.pan;
         let k = base * self.zoom;
+        self.board.view = (mid, k);
         let area = Rect::from_center_size(mid + offset * k, vec2(w * k, h * k));
         let paper = tone(!light);
-        painter.rect_filled(r, 12, surface(light));
-        painter.rect_filled(area, 5., fabric(light));
+        // One cloth without an edge. The hoop only shows what the machine can reach.
+        painter.rect_filled(r, 12, fabric(light));
         let step = self.surface(&painter, r, mid, k, light);
         painter.rect_stroke(
             area,
@@ -2054,19 +2091,13 @@ impl Studio {
             Stroke::new(1.5_f32, Color32::from_rgb(75, 128, 154)),
             StrokeKind::Inside,
         );
-        let mut caption = format!("{w} × {h} mm");
+        // The status bar tells this, so that it never lies on the design.
+        self.board.note = format!("繡框 {w} × {h} mm");
         if self.ctl.draw_grid {
-            caption += &format!("　格線 {step} mm");
+            self.board.note += &format!("　每格 {step} mm");
         }
-        painter.text(
-            area.right_top() - vec2(2., 7.),
-            Align2::RIGHT_BOTTOM,
-            caption,
-            FontId::proportional(14.),
-            paper.sub,
-        );
         if !name.is_empty() {
-            let at = r.left_top() + vec2(14., 11.);
+            let at = r.left_top() + vec2(30., 28.);
             let font = FontId::proportional(14.);
             painter.text(at, Align2::LEFT_TOP, name, font, paper.ink);
         }
@@ -2231,7 +2262,12 @@ impl Studio {
                 painter.circle(xy(p), 5., c, Stroke::new(1.5_f32, BG));
             }
         }
+        let aiding = self.aiding() && ink.is_none();
+        if aiding && !moving {
+            self.aid_canvas(&res, &painter, mid, k);
+        }
         if self.tab == 0
+            && !aiding
             && !self.ctl.review
             && self.row_view.is_none()
             && !self.bench.nodes
@@ -2241,6 +2277,20 @@ impl Studio {
             && !self.handles(&res, &painter, mid, k)
         {
             self.select_canvas(&res, &painter, mid, k);
+        }
+        if matches!(self.tab, 3 | 4)
+            && !self.desk.drawing
+            && !self.ctl.review
+            && self.row_view.is_none()
+            && ink.is_none()
+            && !self.p.layers.is_empty()
+            && !moving
+        {
+            self.point_out(&res, &painter, mid, k);
+        }
+        if matches!(self.tab, 0 | 4) && !self.ctl.review && self.row_view.is_none() && ink.is_none()
+        {
+            self.numbers(&painter, mid, k);
         }
         let strays = if drawing && !demo {
             self.strays()
@@ -2295,13 +2345,29 @@ impl Studio {
         if n < v.len() {
             painter.circle_filled(prev, 4., FG);
         }
+        if self.ctl.draw_grid && !blank {
+            self.rulers(&painter, r, mid, k, light);
+        }
         let strip =
             |y: f32| Rect::from_min_size(pos2(r.left() + 8., y), vec2(r.width() - 16., 42.));
         if choosing {
-            self.select_tools(ui, strip(r.top() + 8.));
+            self.select_tools(ui, strip(r.top() + 26.));
         }
-        let low = strip(r.top() + if choosing { 56. } else { 8. });
-        self.stray_note(ui, low, &strays);
+        let hoop = Rect::from_center_size((offset * base).to_pos2(), vec2(w, h) * base);
+        let lost = !blank && self.lost(r.translate(-mid.to_vec2()), base, hoop, v);
+        let picked = choosing && !self.selected().is_empty();
+        let second = strip(r.top() + if picked { 73. } else { 26. });
+        let low = strip(r.bottom() - 97.);
+        if self.aiding() {
+            self.aid_bar(ui, second);
+        } else if lost {
+            self.way_home(ui, low);
+        } else {
+            self.stray_note(ui, low, &strays);
+        }
+        if choosing && !self.aiding() && !self.work.draft && !self.bench.nodes {
+            self.size_card(ui, second);
+        }
         let preview = !demo && !self.ctl.review && self.row_view.is_none() && ink.is_none();
         self.view_tools(ui, strip(r.bottom() - 50.), light, preview && !v.is_empty());
         if blank {
@@ -2417,9 +2483,16 @@ impl Studio {
                     if !icon.is_empty() {
                         ui.add(svg(ui, icon, 16., col));
                     }
-                    let text = RichText::new(&*self.status).color(col);
-                    ui.add(Label::new(text).truncate().show_tooltip_when_elided(false))
-                        .on_hover_text(&*self.status);
+                    let right = Layout::right_to_left(Align::Center);
+                    ui.with_layout(right, |ui| {
+                        small(ui, &self.board.note);
+                        let left = Layout::left_to_right(Align::Center);
+                        ui.with_layout(left, |ui| {
+                            let text = RichText::new(&*self.status).color(col);
+                            ui.add(Label::new(text).truncate().show_tooltip_when_elided(false))
+                                .on_hover_text(&*self.status);
+                        });
+                    });
                 });
             });
     }
@@ -2559,6 +2632,12 @@ impl eframe::App for Studio {
         self.menu_input(ctx, raw);
     }
     fn update(&mut self, ctx: &eg::Context, _: &mut eframe::Frame) {
+        self.frame(ctx);
+    }
+}
+impl Studio {
+    /// Everything one frame does. Tests call it without a window.
+    fn frame(&mut self, ctx: &eg::Context) {
         if ctx.input(|i| i.viewport().close_requested())
             && !self.ctl.allow_close
             && (self.ctl.job.is_some() || self.unsaved() || self.work.draft)
@@ -2642,7 +2721,8 @@ impl eframe::App for Studio {
             self.desk.speed = 120;
         }
         self.p.sync_colors();
-        if std::env::var_os("STITCH_UI_CHECK").is_none() {
+        // Tests must not leave snapshots in the real recovery folder.
+        if std::env::var_os("STITCH_UI_CHECK").is_none() && !cfg!(test) {
             self.recovery.tick(ctx, &self.p, &self.saved);
         }
         if (self.desk.edit_line.is_some() || self.desk.patch.is_some()) && self.tab != 4 {

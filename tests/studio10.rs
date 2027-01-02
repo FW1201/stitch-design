@@ -76,7 +76,7 @@ fn mixed_rows_boundaries_and_atomic_edit() {
     }
     let data = p.output("MIX10").unwrap();
     let s = stats(&read(&data).unwrap().points);
-    assert_eq!((s.changes, s.fours), (1, 1));
+    assert_eq!((s.changes, s.fours), (1, 2));
     l.locked = true;
     assert!(l.refit_fills(&ranges, 0.4, 2., true).is_err());
 }
