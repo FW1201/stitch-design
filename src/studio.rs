@@ -1203,7 +1203,12 @@ impl Studio {
                 ui.add(svg(ui, icon, 16., col));
             }
             let own = if r.layout.is_some() { " · 個別" } else { "" };
-            let text = text.trim_start_matches("異常 · ").trim_end_matches(" mm");
+            let text = text.trim_start_matches("異常 · ");
+            // A passed line shows its size. The stitch count is in the hint.
+            let text = text
+                .split_once(" mm")
+                .filter(|_| !bad)
+                .map_or(text, |t| t.0);
             let text = text.to_owned() + own;
             let label = Label::new(RichText::new(text).color(col)).truncate();
             active |= ui
